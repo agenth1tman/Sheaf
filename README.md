@@ -32,6 +32,10 @@ Home has a **Notebooks** shelf above Recent. **New Notebook** asks for a name, a
 lined, narrow lined, grid, maths grid, dotted, Cornell notes or music, in white, cream, pale blue, pale green or
 dark) and the page size. Notebooks open with the pen ready, on the page you left them at.
 
+| A notebook | Ruler, protractor and compass |
+| --- | --- |
+| ![A notebook](docs/screenshots/notebook.png) | ![The protractor on a page](docs/screenshots/notebook-tools.png) |
+
 - **Saves as you write.** A notebook saves itself a few seconds after you stop (at least every 20 seconds while you
   keep going), and when its tab closes; the Save button says Saved. Saving writes beside the file and then swaps it
   in, so a crash or power cut never leaves half a notebook. **Turn Autosave Off** in the bottom bar makes notebooks
