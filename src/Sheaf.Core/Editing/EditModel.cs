@@ -24,7 +24,10 @@ public enum MarkKind
 public enum LineEnd { None, Arrow, Triangle, Dot, Bar }
 
 /// <summary>How a pen stroke is laid down.</summary>
-public enum PenKind { Pen, Pencil, Marker, Brush, Highlighter, Crayon, PaintBrush, Watercolor }
+public enum PenKind { Pen, Pencil, Marker, Brush, Highlighter, Crayon, PaintBrush, Watercolor, Calligraphy }
+
+/// <summary>The ruling printed on a blank page, as on paper notebooks.</summary>
+public enum PaperStyle { Plain, Lined, NarrowLined, Grid, MathsGrid, Dotted, Cornell, Music }
 
 /// <summary>The shape of a redaction mark; a Text mark covers words and takes only their letters out when applied.</summary>
 public enum RedactShape { Rectangle, Ellipse, Freeform, Text }
@@ -231,6 +234,30 @@ public sealed record TextSpan
     public string Font { get; set; } = "";
 }
 
+/// <summary>
+/// What makes a PDF a notebook to Sheaf, stored in it: the cover's colour, the page it was left open at, and its
+/// sections (which every PDF reader also shows, as bookmarks).
+/// </summary>
+public sealed class NotebookMeta
+{
+    public int Cover { get; set; } = unchecked((int)0xFF3E63DD);
+
+    /// <summary>The page in view when it was last saved, from 0.</summary>
+    public int LastPage { get; set; }
+
+    public List<NotebookSection> Sections { get; set; } = [];
+
+    public NotebookMeta Clone()
+    {
+        var copy = (NotebookMeta)MemberwiseClone();
+        copy.Sections = [.. Sections.Select(section => section with { })];
+        return copy;
+    }
+}
+
+/// <summary>A named part of a notebook, starting at a page (by the page's id, so it follows the page when pages move).</summary>
+public sealed record NotebookSection(Guid PageId, string Name);
+
 /// <summary>A page of the working document: a page of one of the source files, or a blank page.</summary>
 public sealed class PageEntry
 {
@@ -244,6 +271,15 @@ public sealed class PageEntry
 
     /// <summary>The paper colour of a blank page (ARGB); white unless chosen.</summary>
     public int Background { get; set; } = unchecked((int)0xFFFFFFFF);
+
+    /// <summary>The ruling of a blank page: lines, a grid, dots and so on.</summary>
+    public PaperStyle Paper { get; set; }
+
+    /// <summary>The distance between the ruling's lines in points; 0 for the style's usual spacing.</summary>
+    public float PaperSpacing { get; set; }
+
+    /// <summary>The colour of the ruling (ARGB); 0 for a soft colour that suits the paper.</summary>
+    public int PaperLines { get; set; }
 
     /// <summary>Size of the page as shown in its source (or of the blank page), in points.</summary>
     public float Width { get; set; }
@@ -263,12 +299,19 @@ public sealed class PageEntry
 
     public List<PageObject> Objects { get; set; } = [];
 
+    /// <summary>The words read from the page's handwriting, with boxes in page points; searchable, and saved as hidden text.</summary>
+    public List<PageWord> Handwriting { get; set; } = [];
+
+    /// <summary>Which writing <see cref="Handwriting"/> was read from (<see cref="Notes.HandwritingReader.Signature"/>); empty when never read.</summary>
+    public string HandwritingSignature { get; set; } = "";
+
     public bool IsBlank => SourcePage < 0;
 
     public PageEntry Clone()
     {
         var copy = (PageEntry)MemberwiseClone();
         copy.Objects = [.. Objects.Select(o => o.Clone())];
+        copy.Handwriting = [.. Handwriting];
         return copy;
     }
 }
@@ -297,8 +340,12 @@ public sealed class EditDocument
     /// <summary>Values typed into form fields, by field name.</summary>
     public Dictionary<string, string> FieldValues { get; set; } = [];
 
+    /// <summary>Set for a notebook: its cover, where it was left open, and its sections.</summary>
+    public NotebookMeta? Notebook { get; set; }
+
     public EditDocument Clone() => new()
     {
+        Notebook = Notebook?.Clone(),
         Sources = [.. Sources],
         Pages = [.. Pages.Select(page => page.Clone())],
         Password = Password,

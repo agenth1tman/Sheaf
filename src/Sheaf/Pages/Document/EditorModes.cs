@@ -34,6 +34,7 @@ internal static class EditorModes
     // as does the one that moves the points of a shape or line.
     static readonly RailTool SelectText = new(EditTool.SelectText, "select-text", "Select Text", Keys.None);
     static readonly RailTool VertexSelect = new(EditTool.VertexSelect, "vertex-select", "Vertex Select", Keys.D);
+    static readonly RailTool Lasso = new(EditTool.Lasso, "lasso", "Lasso", Keys.Q);
     static readonly RailTool Pen = new(EditTool.Draw, "draw", "Pen", Keys.P);
     static readonly RailTool PathPen = new(EditTool.PenPath, "pen-path", "Path Pen", Keys.B);
     static readonly RailTool[] Erasers =
@@ -50,7 +51,7 @@ internal static class EditorModes
     {
         DocumentMode.Edit =>
         [
-            [Select, VertexSelect, SelectText], [Hand, Zoom],
+            [Select, Lasso, VertexSelect, SelectText], [Hand, Zoom],
             [new(EditTool.Text, "text", "Text", Keys.T)],
             [
                 new(EditTool.Rectangle, "rect", "Rectangle", Keys.R),
@@ -78,7 +79,7 @@ internal static class EditorModes
         ],
         DocumentMode.Comment =>
         [
-            [Select, SelectText], [Hand, Zoom],
+            [Select, Lasso, SelectText], [Hand, Zoom],
             [new(EditTool.Highlight, "highlight", "Highlight", Keys.M)],
             [new(EditTool.Underline, "underline", "Underline", Keys.U)],
             [new(EditTool.Strikeout, "strike", "Strike Through", Keys.K)],
@@ -277,6 +278,7 @@ internal sealed class ToolStyles
             PenKind.Crayon => "Crayon drawing",
             PenKind.PaintBrush => "Painting",
             PenKind.Watercolor => "Watercolour",
+            PenKind.Calligraphy => "Calligraphy",
             _ => "Drawing",
         },
         MarkKind.Image => "Image",

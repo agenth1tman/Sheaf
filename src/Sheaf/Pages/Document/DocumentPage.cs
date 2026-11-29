@@ -2,6 +2,7 @@ using System.Globalization;
 using Sheaf.Core;
 using Sheaf.Core.Editing;
 using Sheaf.Core.IO;
+using Sheaf.Core.Notes;
 using Sheaf.Core.Rendering;
 using Sheaf.Platform;
 using Sheaf.Shell;
@@ -37,7 +38,25 @@ internal sealed class DocumentPage : TabContent
     readonly SignPanel _signPanel = new() { Dock = DockStyle.Right, Width = Theme.InspectorWidth, Visible = false };
     readonly RedactPanel _redactPanel = new() { Dock = DockStyle.Right, Width = Theme.InspectorWidth, Visible = false };
     readonly Surface _redactBar = new() { Dock = DockStyle.Top, Height = Theme.ContextBarHeight, Borders = AnchorStyles.Bottom, Visible = false };
+    // Ctrl+F: finds words in the file's own text, in text boxes and in handwriting.
+    readonly Surface _findBar = new() { Dock = DockStyle.Top, Height = Theme.ContextBarHeight, Borders = AnchorStyles.Bottom, Visible = false };
+    readonly InputBox _findBox = Make.Input("Find text and handwriting", maxLength: 100);
+    readonly TextLabel _findCount = new("", Tone.Tertiary) { Font = AppFonts.Small, Margin = new Padding(10, 9, 8, 0) };
+    readonly AppButton _findPrevious = new("", ButtonKind.Quiet, "chevron-up") { LogicalHeight = 28, AccessibleName = "Previous Match" };
+    readonly AppButton _findNext = new("", ButtonKind.Quiet, "chevron-down") { LogicalHeight = 28, AccessibleName = "Next Match" };
+    readonly AppButton _findClose = new("", ButtonKind.Quiet, "close") { LogicalHeight = 28, AccessibleName = "Close Find" };
+    List<(int Page, RectangleF Box)> _matches = [];
+    int _match = -1, _findRun;
+    // Handwriting is read a moment after it changes, page by page, off the UI thread.
+    readonly System.Windows.Forms.Timer _reading = new() { Interval = 4000 };
+    // Tidying as you write: a moment after the pen lifts, what was just written is lined up with the rest.
+    readonly System.Windows.Forms.Timer _tidyTimer = new() { Interval = 1200 };
+    bool _readingNow;
+    static readonly Lazy<bool> CanReadHandwriting = new(() => HandwritingReader.Available);
+    // A search asked for before the file finished opening (from Home's results).
+    (string Query, int Page)? _pendingFind;
     readonly ColorButton _pagePaper = new("Page colour", Color.White) { AllowNone = true, LogicalHeight = 28 };
+    readonly DropDown<PaperStyle> _pageRuling = new("Ruling", [.. PaperPattern.Styles]) { LogicalHeight = 28 };
     readonly AppButton _preview = new("Preview Result", ButtonKind.Quiet, "eye") { LogicalHeight = 28, Margin = new Padding(0, 2, 4, 0) };
     readonly Dictionary<int, Task<List<List<PageWord>>>> _words = [];
     readonly StyleBar _styleBar;
@@ -74,12 +93,23 @@ internal sealed class DocumentPage : TabContent
     DocumentMode _mode;
     readonly bool _modeChosen;
     long _state, _savedState, _nextState;
+    // A notebook from the library: it saves itself a moment after each change, keeps everything editable, and
+    // opens where it was left, with the pen ready.
+    readonly bool _notebook;
+    // Saves a few seconds after the last change; while changes keep coming, at least every 20 seconds.
+    readonly System.Windows.Forms.Timer _autosave = new() { Interval = 3000 };
+    long _unsavedSince;
+    const int AutosaveAtLeastMs = 20_000;
+    readonly AppButton _autosaveToggle = new("", ButtonKind.Quiet) { LogicalHeight = 24 };
+    // The file write under way, so closing can wait for it rather than refuse.
+    Task? _writing;
     bool _saving, _loaded, _failed;
     string _notice = "";
 
-    public DocumentPage(IShell shell, string? path, string? mode, ImageStart? image = null, BlankChoice? blank = null) : base(shell)
+    public DocumentPage(IShell shell, string? path, string? mode, ImageStart? image = null, BlankChoice? blank = null, bool notebook = false) : base(shell)
     {
         _path = path;
+        _notebook = notebook && path is not null;
         _image = image;
         _blank = blank;
         _mode = EditorModes.Parse(mode);
@@ -203,7 +233,9 @@ internal sealed class DocumentPage : TabContent
 
         BuildPageBar();
         BuildRedactBar();
+        BuildFindBar();
         Controls.Add(body);
+        Controls.Add(_findBar);
         Controls.Add(_redactBar);
         Controls.Add(_pageBar);
         Controls.Add(_styleBar);
@@ -211,6 +243,16 @@ internal sealed class DocumentPage : TabContent
         Controls.Add(_busy);
         Controls.Add(BuildStatusBar());
     }
+
+    // The bar at the top, and how it fits a narrow or upright window: on two rows, or one that scrolls sideways.
+    Surface? _header;
+    TableLayoutPanel? _headerLayout;
+    FlowLayoutPanel? _headerRight;
+    readonly AppButton _headerBack = new("", ButtonKind.Quiet, "chevron-left") { LogicalHeight = 28, AccessibleName = "Show earlier buttons", TabStop = false, Visible = false };
+    readonly AppButton _headerMore = new("", ButtonKind.Quiet, "chevron-right") { LogicalHeight = 28, AccessibleName = "Show more buttons", TabStop = false, Visible = false };
+    int _headerScroll;
+    // Whether the window is narrow or upright, and how the bars are laid out for it; null before the first fitting.
+    (bool Compact, bool TwoRows)? _barLayout;
 
     Control BuildHeader()
     {
@@ -220,6 +262,15 @@ internal sealed class DocumentPage : TabContent
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        _header = header;
+        _headerLayout = layout;
+        header.Controls.Add(_headerBack);
+        header.Controls.Add(_headerMore);
+        _headerBack.Click += (_, _) => ScrollHeader(-header.ClientSize.Width * 2 / 3);
+        _headerMore.Click += (_, _) => ScrollHeader(header.ClientSize.Width * 2 / 3);
+        header.MouseWheel += (_, e) => ScrollHeader(-Math.Sign(e.Delta) * LogicalToDeviceUnits(120));
+        layout.MouseWheel += (_, e) => ScrollHeader(-Math.Sign(e.Delta) * LogicalToDeviceUnits(120));
+        header.Resize += (_, _) => PlaceHeader();
         _file.Margin = new Padding(0, 0, 12, 0);
         _pagesToggle.Margin = new Padding(0, 0, 4, 0);
         _sideToggle.Margin = new Padding(8, 0, 0, 0);
@@ -236,6 +287,7 @@ internal sealed class DocumentPage : TabContent
         _save.Margin = Padding.Empty;
         var right = Make.Row(_undo, _redo, _history, _export, _save, _sideToggle);
         right.Anchor = AnchorStyles.Right;
+        _headerRight = right;
         layout.Controls.Add(left, 0, 0);
         layout.Controls.Add(right, 2, 0);
         header.Controls.Add(layout);
@@ -258,6 +310,9 @@ internal sealed class DocumentPage : TabContent
         }
         _pagePaper.Margin = new Padding(0, 2, 4, 0);
         _pagePaper.Changed += (_, _) => PaintPages(_pagePaper.Color);
+        _pageRuling.Margin = new Padding(0, 2, 4, 0);
+        _pageRuling.Changed += (_, _) => RulePages(_pageRuling.Value);
+        Tips.Shared.SetToolTip(_pageRuling, "Lines, a grid or dots on the blank pages chosen");
         Tips.Shared.SetToolTip(_pagePaper, "Colours the blank pages chosen\nPages from a PDF keep their own paper");
         var size = new Slider { Minimum = 96, Maximum = 280, Width = 120, Margin = new Padding(8, 6, 0, 0), AccessibleName = "Thumbnail size" };
         size.Value = _grid.ThumbWidth;
@@ -277,6 +332,8 @@ internal sealed class DocumentPage : TabContent
             new Divider(vertical: true) { Margin = new Padding(8, 8, 8, 0) },
             new TextLabel("Page colour", Tone.Tertiary) { Font = AppFonts.Small, Margin = new Padding(0, 9, 6, 0) },
             _pagePaper,
+            new TextLabel("Ruling", Tone.Tertiary) { Font = AppFonts.Small, Margin = new Padding(12, 9, 6, 0) },
+            _pageRuling,
             new TextLabel("Size", Tone.Tertiary) { Font = AppFonts.Small, Margin = new Padding(16, 9, 0, 0) },
             size,
         ]);
@@ -299,6 +356,324 @@ internal sealed class DocumentPage : TabContent
         _redactBar.Controls.Add(row);
     }
 
+    void BuildFindBar()
+    {
+        _findBox.Icon = "search";
+        _findBox.Clearable = true;
+        _findBox.Width = 280;
+        _findBox.Margin = new Padding(0, 2, 0, 0);
+        _findBox.Caption = "Find text and handwriting";
+        foreach (AppButton button in new[] { _findPrevious, _findNext, _findClose }) button.Margin = new Padding(0, 2, 2, 0);
+        Tips.Shared.SetToolTip(_findPrevious, "Previous (Shift+Enter)");
+        Tips.Shared.SetToolTip(_findNext, "Next (Enter)");
+        Tips.Shared.SetToolTip(_findClose, "Close (Esc)");
+        _findBox.TextChanged += (_, _) => _ = FindAsync(keepPlace: false);
+        _findBox.Box.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter) { StepFind(e.Shift ? -1 : 1); e.Handled = e.SuppressKeyPress = true; }
+            else if (e.KeyCode == Keys.Escape) { CloseFind(); e.Handled = e.SuppressKeyPress = true; }
+        };
+        _findPrevious.Click += (_, _) => StepFind(-1);
+        _findNext.Click += (_, _) => StepFind(1);
+        _findClose.Click += (_, _) => CloseFind();
+        var row = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(12, 4, 12, 0) };
+        row.Controls.AddRange([_findBox, _findCount, _findPrevious, _findNext, _findClose]);
+        _findBar.Controls.Add(row);
+        _reading.Tick += (_, _) => _ = ReadHandwritingAsync();
+    }
+
+    void OpenFind()
+    {
+        _findBar.Visible = true;
+        _findBox.Focus();
+        _findBox.Box.SelectAll();
+        if (_findBox.Text.Length > 0) _ = FindAsync(keepPlace: true);
+    }
+
+    void CloseFind()
+    {
+        _findBar.Visible = false;
+        _findRun++;
+        _matches = [];
+        _match = -1;
+        _canvas.ShowFound([], -1);
+        _canvas.Focus();
+    }
+
+    /// <summary>Opens the find bar with <paramref name="query"/> and shows its first match on or after a page (from Home's search).</summary>
+    public void ShowFind(string query, int page)
+    {
+        if (!_loaded)
+        {
+            _pendingFind = (query, page);
+            return;
+        }
+        _canvas.GoToPage(page);
+        _findBar.Visible = true;
+        _findBox.Text = query;
+        _findBox.Focus();
+    }
+
+    /// <summary>
+    /// Every place the words in the box appear: the file's own text, text boxes, and handwriting as read so far.
+    /// With <paramref name="keepPlace"/> the current match stays where it was (the search ran again as handwriting
+    /// was read); otherwise it's the first one from the page in view.
+    /// </summary>
+    async Task FindAsync(bool keepPlace)
+    {
+        int run = ++_findRun;
+        string query = _findBox.Text.Trim();
+        var found = new List<(int Page, RectangleF Box)>();
+        if (query.Length > 0 && _document is { } document)
+        {
+            for (int i = 0; i < document.Pages.Count; i++)
+            {
+                PageEntry entry = document.Pages[i];
+                if (!entry.IsBlank)
+                {
+                    List<List<PageWord>> words;
+                    try { words = await WordsAsync(entry.Source); }
+                    catch (Exception ex) when (ex is ToolException or IOException or InvalidOperationException) { words = []; }
+                    if (run != _findRun || _document != document) return;
+                    if (entry.SourcePage < words.Count)
+                        found.AddRange(Finders.FindText([words[entry.SourcePage]], query).Select(match => (i, PagePainter.Unmirror(entry, match.Bounds))));
+                }
+                found.AddRange(Finders.FindText([entry.Handwriting], query).Select(match => (i, match.Bounds)));
+                foreach (PageObject item in entry.Objects)
+                    if (item.Kind == MarkKind.Text && !item.Hidden && item.Text.Contains(query, StringComparison.CurrentCultureIgnoreCase))
+                        found.Add((i, ShapeGeometry.VisibleBounds(item)));
+            }
+        }
+        if (run != _findRun) return;
+        found = [.. found.OrderBy(match => match.Page).ThenBy(match => match.Box.Top).ThenBy(match => match.Box.Left)];
+        (int Page, RectangleF Box)? was = keepPlace && _match >= 0 && _match < _matches.Count ? _matches[_match] : null;
+        _matches = found;
+        _match = found.Count == 0 ? -1
+            : was is { } place ? Math.Max(0, found.FindIndex(match => match.Page > place.Page || match.Page == place.Page && match.Box.Top >= place.Box.Top - 1))
+            : Math.Max(0, found.FindIndex(match => match.Page >= _canvas.CurrentPage));
+        ShowMatch(reveal: !keepPlace);
+    }
+
+    void StepFind(int step)
+    {
+        if (_matches.Count == 0) return;
+        _match = (_match + step + _matches.Count) % _matches.Count;
+        ShowMatch(reveal: true);
+    }
+
+    void ShowMatch(bool reveal)
+    {
+        string query = _findBox.Text.Trim();
+        _findCount.Text = query.Length == 0 ? "" : _matches.Count == 0 ? "No matches" : $"{_match + 1} of {_matches.Count}";
+        _findPrevious.Enabled = _findNext.Enabled = _matches.Count > 1;
+        _canvas.ShowFound(_matches, _match, reveal);
+        if (query.Length > 0) ScreenReader.Say(this, _findCount.Text);
+    }
+
+    // Tidying handwriting -----------------------------------------------------------------------
+
+    // Strokes already tidied, or written before tidying as you write was on: left alone by it.
+    readonly HashSet<Guid> _tidied = [];
+
+    void MarkTidied(EditDocument document)
+    {
+        foreach (PageObject item in document.Pages.SelectMany(page => page.Objects)) _tidied.Add(item.Id);
+    }
+
+    /// <summary>
+    /// Tidying as you write: a moment after the pen lifts, what was written since is lined up with what's already on
+    /// its line (or set on the ruling), at the page's size. Its own undo step, so Ctrl+Z gives the writing back.
+    /// </summary>
+    void TidyAsYouWrite()
+    {
+        _tidyTimer.Stop();
+        if (!Shell.Settings.TidyAsYouWrite || _document is not { } document || IsDisposed) return;
+        if (_canvas.IsInteracting)
+        {
+            _tidyTimer.Start();
+            return;
+        }
+        var pages = document.Pages.Where(page => HandwritingReader.Writing(page).Any(item => !_tidied.Contains(item.Id))).ToList();
+        if (pages.Count == 0) return;
+        PushUndo();
+        // The undo step above copied the document; the tidy changes the pages in use now.
+        foreach (PageEntry page in pages)
+        {
+            var writing = HandwritingReader.Writing(page).ToList();
+            var fresh = writing.Where(item => !_tidied.Contains(item.Id)).Select(item => item.Id).ToHashSet();
+            List<PageWord> known = page.HandwritingSignature.Length > 0 ? page.Handwriting : [];
+            HandwritingTidy.Tidy(writing, known, HandwritingTidy.Ruling(page), only: fresh);
+            _tidied.UnionWith(fresh);
+        }
+        AfterChange();
+    }
+
+    /// <summary>The words in some writing: the page's, when read since it last changed, or read now.</summary>
+    async Task<List<PageWord>> WordsInAsync(PageEntry page, IReadOnlyList<PageObject> writing, bool pageWords)
+    {
+        if (pageWords && page.Handwriting.Count > 0 && page.HandwritingSignature == HandwritingReader.Signature(page)) return page.Handwriting;
+        if (!CanReadHandwriting.Value) return [];
+        List<PageObject> copies = [.. writing.Select(item => item.Clone())];
+        try { return await Task.Run(() => HandwritingReader.ReadAsync(copies)); }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException) { return []; }
+    }
+
+    /// <summary>The chosen pen strokes, and their page, while they are all still there.</summary>
+    (int Page, List<PageObject> Writing)? ChosenWriting()
+    {
+        if (_document is null || _canvas.Selection.Count == 0) return null;
+        int page = _canvas.SelectionPage;
+        var writing = _canvas.Selection.Where(DocumentCanvas.IsWriting).ToList();
+        return page < 0 || page >= _document.Pages.Count || writing.Count == 0 ? null : (page, writing);
+    }
+
+    async Task TidySelectionAsync()
+    {
+        if (ChosenWriting() is not var (page, writing)) return;
+        EditDocument document = _document!;
+        List<PageWord> words = await WordsInAsync(document.Pages[page], writing, pageWords: true);
+        if (_document != document || IsDisposed) return;
+        var live = writing.Where(document.Pages[page].Objects.Contains).ToList();
+        if (live.Count == 0) return;
+        PushUndo();
+        int tidied = HandwritingTidy.Tidy(live, words, HandwritingTidy.Ruling(document.Pages[page]));
+        foreach (PageObject item in live) _tidied.Add(item.Id);
+        AfterChange();
+        _canvas.Select(page, live, withGroups: false);
+        Notify(tidied == 0 ? "Nothing there to tidy." : $"Tidied {Words.Count(tidied, "word", "words")}. Ctrl+Z puts it back as written.");
+    }
+
+    /// <summary>Replaces the chosen handwriting with a text box of what it says, where it was and about its size.</summary>
+    async Task ConvertSelectionToTextAsync()
+    {
+        if (ChosenWriting() is not var (page, writing)) return;
+        if (!CanReadHandwriting.Value)
+        {
+            Notify("Windows has no handwriting recogniser for your language. Add one in Settings › Time & language › Language.");
+            return;
+        }
+        EditDocument document = _document!;
+        List<PageWord> words = await WordsInAsync(document.Pages[page], writing, pageWords: false);
+        if (_document != document || IsDisposed) return;
+        if (words.Count == 0)
+        {
+            Notify("Couldn’t read any words there.");
+            return;
+        }
+        // Lines top to bottom, words left to right.
+        float height = words.Select(word => word.Bounds.Height).Order().ElementAt(words.Count / 2);
+        var lines = new List<List<PageWord>>();
+        foreach (PageWord word in words.OrderBy(word => word.Bounds.Top + word.Bounds.Height / 2))
+        {
+            float middle = word.Bounds.Top + word.Bounds.Height / 2;
+            if (lines.LastOrDefault() is { } line && Math.Abs(line.Average(other => other.Bounds.Top + other.Bounds.Height / 2) - middle) < height * 0.6f) line.Add(word);
+            else lines.Add([word]);
+        }
+        string text = string.Join("\n", lines.Select(line => string.Join(" ", line.OrderBy(word => word.Bounds.Left).Select(word => word.Text))));
+        RectangleF area = writing.Select(item => item.Bounds).Aggregate(RectangleF.Union);
+        if (_styles.Create(EditTool.Text) is not { } box) return;
+        float size = Math.Clamp(MathF.Round(height * 0.8f), 6, 96);
+        box.Text = text;
+        box.FontSize = size;
+        box.StrokeColor = writing[0].StrokeColor;
+        box.Bounds = new RectangleF(area.X, area.Y, Math.Max(area.Width + size, size * 6), Math.Max(area.Height, lines.Count * size * 1.5f));
+        var live = writing.Where(document.Pages[page].Objects.Contains).ToList();
+        PushUndo();
+        foreach (PageObject item in live) document.Pages[page].Objects.Remove(item);
+        document.Pages[page].Objects.Add(box);
+        AfterChange();
+        _canvas.Select(page, [box]);
+        Notify($"Turned the writing into text: “{(text.Length > 40 ? text[..40] + "…" : text)}”");
+    }
+
+    // Handwriting -------------------------------------------------------------------------------
+
+    void QueueReading()
+    {
+        if (!CanReadHandwriting.Value || _document is null) return;
+        _reading.Stop();
+        _reading.Start();
+    }
+
+    /// <summary>
+    /// Reads the handwriting of pages whose writing changed since it was last read. A page written on again while
+    /// it is read keeps its new state; it's read again next time.
+    /// </summary>
+    async Task ReadHandwritingAsync()
+    {
+        _reading.Stop();
+        if (_readingNow || _document is not { } document || IsDisposed) return;
+        if (_canvas.IsInteracting)
+        {
+            _reading.Start();
+            return;
+        }
+        _readingNow = true;
+        bool changed = false;
+        try
+        {
+            foreach (PageEntry page in document.Pages.ToList())
+            {
+                string signature = HandwritingReader.Signature(page);
+                if (signature == page.HandwritingSignature) continue;
+                var current = HandwritingReader.Writing(page).ToList();
+                // Only the lines that changed are read again: a page full of writing takes the recogniser seconds of
+                // every core. The first reading of a page reads all of it.
+                RectangleF? band = page.HandwritingSignature.Length > 0 && _readStrokes.TryGetValue(page.Id, out var known) ? ChangedBand(page, current, known) : null;
+                List<PageObject> writing = band is { } area
+                    ? [.. current.Where(item => item.Bounds.Bottom >= area.Top && item.Bounds.Top <= area.Bottom).Select(item => item.Clone())]
+                    : [.. current.Select(item => item.Clone())];
+                // Grown to the whole of every stroke read, so no word is both kept and read again.
+                if (band is not null && writing.Count > 0)
+                    band = RectangleF.FromLTRB(0, Math.Min(band.Value.Top, writing.Min(item => item.Bounds.Top)), page.Width, Math.Max(band.Value.Bottom, writing.Max(item => item.Bounds.Bottom)));
+                List<PageWord> words;
+                try { words = writing.Count == 0 ? [] : await Task.Run(() => HandwritingReader.ReadAsync(writing)); }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+                {
+                    ActivityLog.Error("reading handwriting", ex);
+                    return;
+                }
+                if (IsDisposed || _document != document) return;
+                // The page as it is now: written on meanwhile, it waits for the next reading.
+                if (document.Pages.FirstOrDefault(entry => entry.Id == page.Id) is not { } now || HandwritingReader.Signature(now) != signature) continue;
+                if (band is { } read)
+                    words = [.. now.Handwriting.Where(word => word.Bounds.Top + word.Bounds.Height / 2 is var middle && (middle < read.Top || middle > read.Bottom)), .. words];
+                now.Handwriting = words;
+                now.HandwritingSignature = signature;
+                NoteRead(now);
+                changed = true;
+            }
+        }
+        finally { _readingNow = false; }
+        if (!changed || IsDisposed) return;
+        if (_findBar.Visible) _ = FindAsync(keepPlace: true);
+        // A notebook saves the words with it, so other apps can search them and Sheaf needn't read them again.
+        if (_notebook)
+        {
+            _state = ++_nextState;
+            UpdateState();
+        }
+    }
+
+    // For each page, the strokes its words were read from and where they were, so a change re-reads only its lines.
+    readonly Dictionary<Guid, Dictionary<Guid, RectangleF>> _readStrokes = [];
+
+    void NoteRead(PageEntry page) => _readStrokes[page.Id] = HandwritingReader.Writing(page).ToDictionary(item => item.Id, item => item.Bounds);
+
+    /// <summary>
+    /// The band of the page (its full width) where writing was added, moved, changed or erased since it was read,
+    /// half a line taller at either side; null when nothing there changed.
+    /// </summary>
+    static RectangleF? ChangedBand(PageEntry page, List<PageObject> current, Dictionary<Guid, RectangleF> known)
+    {
+        var ids = current.Select(item => item.Id).ToHashSet();
+        var boxes = current.Where(item => !known.TryGetValue(item.Id, out RectangleF was) || was != item.Bounds).Select(item => item.Bounds)
+            .Concat(known.Where(pair => !ids.Contains(pair.Key)).Select(pair => pair.Value)).ToList();
+        if (boxes.Count == 0) return null;
+        float line = page.Handwriting.Count > 0 ? page.Handwriting.Select(word => word.Bounds.Height).Order().ElementAt(page.Handwriting.Count / 2) : 20;
+        return RectangleF.FromLTRB(0, boxes.Min(box => box.Top) - line / 2, page.Width, boxes.Max(box => box.Bottom) + line / 2);
+    }
+
     Control BuildStatusBar()
     {
         var bar = new Surface { Dock = DockStyle.Bottom, Height = Theme.StatusBarHeight, Borders = AnchorStyles.Top };
@@ -312,7 +687,9 @@ internal sealed class DocumentPage : TabContent
         _zoomBox.Box.MaxLength = 3;
         foreach (Control control in new Control[] { _zoomOut, _zoomBox, _zoomIn, _fit }) control.Margin = Padding.Empty;
         _zoomBox.Margin = new Padding(4, 0, 0, 0);
-        _zoomBar = Make.Row(_zoomOut, _zoomBox, _zoomUnit, _zoomIn, _fit);
+        _autosaveToggle.Margin = new Padding(0, 0, 12, 0);
+        _autosaveToggle.Click += (_, _) => ToggleAutosave();
+        _zoomBar = Make.Row(_autosaveToggle, _zoomOut, _zoomBox, _zoomUnit, _zoomIn, _fit);
         _zoomBar.Anchor = AnchorStyles.Right;
         layout.Controls.Add(_status, 0, 0);
         layout.Controls.Add(_zoomBar, 1, 0);
@@ -369,7 +746,44 @@ internal sealed class DocumentPage : TabContent
         _rail.ToolChosen += (_, tool) => ChooseTool(tool, announce: true);
         _modes.Changed += (_, _) => SetMode(_modes.Value);
         _inspector.KeepEditableChanged += (_, _) => _canvas.Focus();
+        _canvas.AddPageRequested += (_, _) => AppendPage();
+        _canvas.TidyRequested += (_, _) => _ = TidySelectionAsync();
+        _canvas.ConvertToTextRequested += (_, _) => _ = ConvertSelectionToTextAsync();
+        _styleBar.TidyRequested += (_, _) => _ = TidySelectionAsync();
+        _styleBar.ConvertToTextRequested += (_, _) => _ = ConvertSelectionToTextAsync();
+        _styleBar.TidyAsYouWrite = () => Shell.Settings.TidyAsYouWrite;
+        _styleBar.TidyAsYouWriteToggled += (_, _) =>
+        {
+            Shell.Settings.TidyAsYouWrite = !Shell.Settings.TidyAsYouWrite;
+            Shell.SaveSettings();
+            // What's already written stays as it is; from now on, new writing is tidied a moment after each pause.
+            if (_document is not null) MarkTidied(_document);
+            Notify(Shell.Settings.TidyAsYouWrite ? "Handwriting is tidied a moment after you pause." : "Handwriting stays as you write it.");
+        };
+        // The first time a pen is used on this PC, fingers stop drawing (unless that was turned off).
+        _canvas.PenUsed += (_, _) =>
+        {
+            if (Shell.Settings.PenSeen) return;
+            Shell.Settings.PenSeen = true;
+            Shell.SaveSettings();
+        };
+        _styleBar.PenSeen = () => Shell.Settings.PenSeen;
+        _styleBar.PenOnlyToggled += (_, _) =>
+        {
+            Shell.Settings.PenOnly = !Shell.Settings.PenOnly;
+            Shell.SaveSettings();
+            Notify(Shell.Settings.PenOnly ? "Fingers scroll and zoom; the pen draws." : "Fingers draw too.");
+        };
+        SettingsStore.Saved += OnSettingsSaved;
+        ApplyPenSettings();
+        foreach (PageStrip strip in new[] { _strip, _grid })
+            strip.SectionAt = index => _document?.Notebook is { } notebook && index < _document.Pages.Count
+                ? notebook.Sections.FirstOrDefault(section => section.PageId == _document.Pages[index].Id)?.Name : null;
+        _autosave.Tick += (_, _) => _ = AutosaveAsync();
+        _tidyTimer.Tick += (_, _) => TidyAsYouWrite();
         _inspector.PaperChosen += (_, color) => PaintPage(_canvas.CurrentPage, color);
+        _inspector.RulingChosen += (_, change) => RulePage(_canvas.CurrentPage, change);
+        _inspector.PaperToAllRequested += (_, _) => PaperToAll(_canvas.CurrentPage);
 
         foreach (PageStrip strip in new[] { _strip, _grid })
         {
@@ -447,6 +861,10 @@ internal sealed class DocumentPage : TabContent
     void Show(EditDocument document)
     {
         _document = document;
+        MarkTidied(document);
+        // Pages whose words were saved with them: what they were read from is what's there now.
+        foreach (PageEntry entry in document.Pages.Where(entry => entry.HandwritingSignature.Length > 0 && entry.HandwritingSignature == HandwritingReader.Signature(entry)))
+            NoteRead(entry);
         _renderer?.Dispose();
         _renderer = new PageRenderer(source => _document!.Sources[source]) { ThumbnailWidth = 360 };
         _renderer.ThumbnailReady += (_, _) => { _strip.Invalidate(); _grid.Invalidate(); };
@@ -456,9 +874,31 @@ internal sealed class DocumentPage : TabContent
         _signPanel.Sync(document);
         _loaded = true;
         if (document.Fields.Count > 0 && !_modeChosen) _mode = DocumentMode.Sign;
+        if (_notebook)
+        {
+            document.Notebook ??= new NotebookMeta();
+            _inspector.NotebookMode = true;
+            _canvas.ShowAddPage = true;
+        }
         SetMode(_mode);
         SyncPanels();
         UpdateState();
+        if (_notebook && _mode == DocumentMode.Edit)
+        {
+            // Where it was left, once the pages are laid out at the window's width.
+            int last = document.Notebook!.LastPage;
+            BeginInvoke(() =>
+            {
+                if (IsDisposed || _document != document) return;
+                if (last > 0 && _pendingFind is null) _canvas.GoToPage(last);
+                ChooseTool(EditTool.Draw);
+            });
+        }
+        if (_pendingFind is var (query, page))
+        {
+            _pendingFind = null;
+            BeginInvoke(() => { if (!IsDisposed) ShowFind(query, page); });
+        }
         if (_path is not null) ActivityLog.Write($"Opened {_path} ({Words.Pages(document.Pages.Count)}, {Words.Count(document.ObjectCount, "object", "objects")} kept editable)");
     }
 
@@ -495,7 +935,10 @@ internal sealed class DocumentPage : TabContent
         Control[] changing = [_body, _styleBar, _redactBar, _pageBar];
         bool frozen = IsHandleCreated && Visible;
         if (frozen) foreach (Control part in changing) Native.PauseDrawing(part);
+        // The panels are laid out once, in their new places: laid out after each one shows or hides, the page
+        // would stretch to the full width and back, and its pages be measured for each step.
         SuspendLayout();
+        _body.SuspendLayout();
         _modes.Value = mode;
         bool pages = mode == DocumentMode.Pages;
         bool ready = !_failed;
@@ -510,7 +953,7 @@ internal sealed class DocumentPage : TabContent
         _canvas.Visible = ready && !pages;
         _grid.Visible = ready && pages;
         _zoomBar.Visible = !pages;
-        _rail.SetTools(EditorModes.ToolsOf(mode));
+        _rail.SetTools(mode);
         _inspector.ShowComments(mode == DocumentMode.Comment);
         _styleBar.IdleHint = mode switch
         {
@@ -519,6 +962,7 @@ internal sealed class DocumentPage : TabContent
             DocumentMode.Redact => "Mark what to hide with the tools on the left.",
             _ => "Pick a tool on the left, or select something on the page to change it.",
         };
+        _body.ResumeLayout(true);
         ResumeLayout(true);
         ChooseTool(EditTool.Select);
         if (pages)
@@ -527,6 +971,8 @@ internal sealed class DocumentPage : TabContent
             _grid.Focus();
         }
         else if (_loaded) _canvas.Focus();
+        // The pages are placed for the canvas's new size before anything draws, not a moment after it.
+        _canvas.SettleLayout();
         if (frozen) foreach (Control part in changing) if (part.Visible) Native.ResumeDrawing(part); else Native.EnableDrawing(part);
     }
 
@@ -539,6 +985,7 @@ internal sealed class DocumentPage : TabContent
     {
         bool pages = _mode == DocumentMode.Pages;
         SuspendLayout();
+        _body.SuspendLayout();
         _pagesPanel.Visible = !pages && PagesOpen;
         _inspector.Visible = !pages && _mode is not (DocumentMode.Sign or DocumentMode.Redact) && SideOpen;
         _signPanel.Visible = _mode == DocumentMode.Sign && SideOpen;
@@ -547,6 +994,7 @@ internal sealed class DocumentPage : TabContent
         _sideToggle.Selected = SideOpen;
         // Greyed rather than hidden in Pages: hiding them would slide the mode bar along under the pointer.
         _pagesToggle.Enabled = _sideToggle.Enabled = !pages;
+        _body.ResumeLayout(true);
         ResumeLayout(true);
     }
 
@@ -555,11 +1003,73 @@ internal sealed class DocumentPage : TabContent
     /// buttons at the ends of the header bring them back), the Pages bar shows icons only, and the header drops
     /// the buttons that have keys (Ctrl+Z, Ctrl+Y; History stays in the File menu).
     /// </summary>
+    /// <summary>
+    /// Lays the bars out for the window's shape. Upright or narrow, the top bar and the style bar either take two rows
+    /// (or more for the style bar) or keep one row that scrolls sideways, as chosen in Settings; a change of shape
+    /// fades from the old layout to the new.
+    /// </summary>
+    void ApplyBarLayout(int width, int height)
+    {
+        bool compact = height > width || width < 980;
+        bool twoRows = compact && Shell.Settings.BarLayout == BarLayout.TwoRows;
+        if (_barLayout == (compact, twoRows) || _header is null || _headerLayout is null || _headerRight is null) return;
+        bool first = _barLayout is null;
+        void Change()
+        {
+            _barLayout = (compact, twoRows);
+            _headerLayout.SuspendLayout();
+            _headerLayout.RowStyles.Clear();
+            _headerLayout.RowCount = twoRows ? 2 : 1;
+            for (int row = 0; row < _headerLayout.RowCount; row++) _headerLayout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / _headerLayout.RowCount));
+            _headerLayout.SetCellPosition(_headerRight, new TableLayoutPanelCellPosition(twoRows ? 0 : 2, twoRows ? 1 : 0));
+            _headerLayout.SetColumnSpan(_headerRight, twoRows ? 3 : 1);
+            _headerLayout.ResumeLayout(true);
+            _header.Height = LogicalToDeviceUnits(Theme.HeaderHeight) * (twoRows ? 2 : 1) - (twoRows ? LogicalToDeviceUnits(10) : 0);
+            _styleBar.Wrap = twoRows;
+            _headerScroll = 0;
+            PlaceHeader();
+        }
+        // Not while the window is being dragged to a new size, nor the first time.
+        if (first || Control.MouseButtons != MouseButtons.None || !IsHandleCreated || !Visible || !Motion.Enabled) Change();
+        else LayoutFade.Run(this, Change);
+    }
+
+    /// <summary>One scrolling row: the top bar's buttons slide sideways within it, with arrows at the ends while some are out of sight.</summary>
+    void PlaceHeader()
+    {
+        if (_header is null || _headerLayout is null) return;
+        bool scrolls = _barLayout is { Compact: true, TwoRows: false };
+        int needed = _headerLayout.GetPreferredSize(new Size(0, _header.ClientSize.Height)).Width;
+        int overflow = scrolls ? Math.Max(0, needed - _header.ClientSize.Width) : 0;
+        _headerScroll = Math.Clamp(_headerScroll, 0, overflow);
+        if (overflow > 0)
+        {
+            _headerLayout.Dock = DockStyle.None;
+            _headerLayout.SetBounds(-_headerScroll, 0, needed, _header.ClientSize.Height - 1);
+        }
+        else _headerLayout.Dock = DockStyle.Fill;
+        int arrow = LogicalToDeviceUnits(28), top = (_header.ClientSize.Height - _headerBack.Height) / 2;
+        _headerBack.SetBounds(0, top, arrow, _headerBack.Height);
+        _headerMore.SetBounds(_header.ClientSize.Width - arrow, top, arrow, _headerMore.Height);
+        _headerBack.Visible = overflow > 0 && _headerScroll > 0;
+        _headerMore.Visible = overflow > 0 && _headerScroll < overflow;
+        _headerBack.BringToFront();
+        _headerMore.BringToFront();
+    }
+
+    void ScrollHeader(int by)
+    {
+        if (_barLayout is not { Compact: true, TwoRows: false }) return;
+        _headerScroll += by;
+        PlaceHeader();
+    }
+
     void FitToWidth()
     {
         if (!_built) return;
         int width = (int)Math.Round(Width * 96f / Math.Max(96, DeviceDpi));
         if (width <= 0) return;
+        ApplyBarLayout(width, (int)Math.Round(Height * 96f / Math.Max(96, DeviceDpi)));
         bool narrowPages = width < 1150, narrowSide = width < 940, narrowBars = width < 1120, narrowHeader = width < 900;
         if (narrowPages != _narrowPages || narrowSide != _narrowSide)
         {
@@ -573,12 +1083,14 @@ internal sealed class DocumentPage : TabContent
             foreach (var (button, text) in _pageBarButtons) button.Text = narrowBars ? "" : text;
             if (_redactHint is not null) _redactHint.Visible = !narrowBars;
         }
-        if (narrowHeader != _narrowHeader)
+        // Room on two rows, or a row that scrolls, keeps every button; one fixed row lets the keyed ones go.
+        bool roomy = _barLayout is { Compact: true };
+        if (narrowHeader != _narrowHeader || roomy)
         {
             _narrowHeader = narrowHeader;
-            _history.Visible = !narrowHeader;
+            _history.Visible = !narrowHeader || roomy;
         }
-        _undo.Visible = _redo.Visible = width >= 840;
+        _undo.Visible = _redo.Visible = width >= 840 || roomy;
     }
 
     protected override void OnSizeChanged(EventArgs e)
@@ -771,6 +1283,8 @@ internal sealed class DocumentPage : TabContent
         if (pairs.Any(pair => pair.First.Rotation != pair.Second.Rotation)) return "Turned Pages";
         if (pairs.Any(pair => pair.First.MirrorX != pair.Second.MirrorX || pair.First.MirrorY != pair.Second.MirrorY)) return "Mirrored Pages";
         if (pairs.Any(pair => pair.First.Background != pair.Second.Background)) return "Paper Colour";
+        if (pairs.Any(pair => (pair.First.Paper, pair.First.PaperSpacing, pair.First.PaperLines) != (pair.Second.Paper, pair.Second.PaperSpacing, pair.Second.PaperLines))) return "Paper Lines";
+        if (!(before.Notebook?.Sections ?? []).SequenceEqual(after.Notebook?.Sections ?? [])) return "Sections";
 
         var old = before.Pages.SelectMany(page => page.Objects).ToDictionary(item => item.Id);
         var now = after.Pages.SelectMany(page => page.Objects).ToDictionary(item => item.Id);
@@ -819,9 +1333,9 @@ internal sealed class DocumentPage : TabContent
         UpdateState();
     }
 
-    void ReloadViews()
+    void ReloadViews(bool keepOffset = false)
     {
-        _canvas.Reload(_document!);
+        _canvas.Reload(_document!, keepOffset);
         _strip.Load(_document!, _renderer!);
         _grid.Load(_document!, _renderer!);
         _signPanel.Sync(_document!);
@@ -1181,13 +1695,34 @@ internal sealed class DocumentPage : TabContent
         ? (SelectedPages.Count > 0 ? SelectedPages.Max() + 1 : _document.Pages.Count)
         : _canvas.CurrentPage + 1;
 
+    /// <summary>
+    /// Adds a page after the last one, like it in size, colour and ruling: the notebook's next sheet. The view stays
+    /// where it is, so the new page appears in place of the "Add Page" sheet and a stroke started there goes on it.
+    /// </summary>
+    void AppendPage()
+    {
+        if (_document is null || _document.Pages.Count == 0) return;
+        PageEntry last = _document.Pages[^1];
+        SizeF size = PagePainter.DisplaySize(last);
+        var page = new PageEntry { SourcePage = -1, Width = size.Width, Height = size.Height };
+        if (last.IsBlank) CopyPaper(last, page);
+        _canvas.CommitTextEdit();
+        PushUndo();
+        _document.Pages.Add(page);
+        ReloadViews(keepOffset: true);
+        UpdateState();
+    }
+
     void InsertBlankPage()
     {
         if (_document is null) return;
         int at = Math.Min(InsertionPoint, _document.Pages.Count);
         PageEntry reference = _document.Pages[Math.Max(0, at - 1)];
         SizeF size = PagePainter.DisplaySize(reference);
-        ChangePages(list => list.Insert(at, new PageEntry { SourcePage = -1, Width = size.Width, Height = size.Height }), () => [at]);
+        // A new page continues the one before it: the same colour and ruling, as the next sheet of a notebook.
+        var page = new PageEntry { SourcePage = -1, Width = size.Width, Height = size.Height };
+        if (reference.IsBlank) CopyPaper(reference, page);
+        ChangePages(list => list.Insert(at, page), () => [at]);
     }
 
     async Task InsertFromFileAsync()
@@ -1274,6 +1809,13 @@ internal sealed class DocumentPage : TabContent
         menu.Items.Add(Menus.Item($"Delete {pages}", DeletePages, "Del"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Menus.Item("Insert Blank Page After", InsertBlankPage));
+        if (_document?.Notebook is { } notebook && count == 1)
+        {
+            Guid page = _document.Pages[SelectedPages[0]].Id;
+            NotebookSection? section = notebook.Sections.FirstOrDefault(item => item.PageId == page);
+            menu.Items.Add(Menus.Item(section is null ? "Start a Section Here…" : "Rename Section…", () => NameSection(page)));
+            if (section is not null) menu.Items.Add(Menus.Item("Remove Section", () => ChangeSections(list => list.RemoveAll(item => item.PageId == page))));
+        }
         if (SelectedPages.Count > 0 && SelectedPages.All(index => _document!.Pages[index].IsBlank))
         {
             var paper = new ToolStripMenuItem("Paper Colour") { Padding = new Padding(4, 6, 4, 6) };
@@ -1285,6 +1827,10 @@ internal sealed class DocumentPage : TabContent
                 if (ColorPickerDialog.Pick(FindForm(), Color.FromArgb(_document!.Pages[SelectedPages[0]].Background)) is { } picked) PaintPages(picked);
             }));
             menu.Items.Add(paper);
+            var ruling = new ToolStripMenuItem("Ruling") { Padding = new Padding(4, 6, 4, 6) };
+            foreach (var (name, style) in PaperPattern.Styles)
+                ruling.DropDownItems.Add(Menus.Item(name, () => RulePages(style), isChecked: SelectedPages.All(index => _document!.Pages[index].Paper == style)));
+            menu.Items.Add(ruling);
         }
         menu.Items.Add(Menus.Item("Insert Pages from a File…", () => _ = InsertFromFileAsync()));
         menu.Items.Add(new ToolStripSeparator());
@@ -1307,6 +1853,92 @@ internal sealed class DocumentPage : TabContent
         if (_document.Pages[page].Background == argb) return;
         ChangePages(list => list[page].Background = argb, () => [page]);
         _canvas.Focus();
+    }
+
+    void OnSettingsSaved(object? sender, EventArgs e)
+    {
+        if (IsDisposed) return;
+        ApplyPenSettings();
+        FitToWidth();
+    }
+
+    void ApplyPenSettings()
+    {
+        _canvas.PenOnly = Shell.Settings.PenOnly && Shell.Settings.PenSeen;
+        _styleBar.PenOnly = Shell.Settings.PenOnly;
+        _styleBar.Sync();
+    }
+
+    /// <summary>Starts a notebook section at a page, or renames the one that starts there.</summary>
+    void NameSection(Guid page)
+    {
+        NotebookSection? section = _document?.Notebook?.Sections.FirstOrDefault(item => item.PageId == page);
+        if (NameDialog.Ask(FindForm(), section is null ? "New Section" : "Rename Section", "Sections show on the pages here, and as bookmarks in every PDF reader.",
+            "Name", section?.Name ?? "", section is null ? "Start Section" : "Rename") is not { } name || name == section?.Name) return;
+        ChangeSections(list =>
+        {
+            list.RemoveAll(item => item.PageId == page);
+            list.Add(new NotebookSection(page, name));
+        });
+    }
+
+    void ChangeSections(Action<List<NotebookSection>> change)
+    {
+        if (_document?.Notebook is not { } notebook) return;
+        PushUndo();
+        change(notebook.Sections);
+        _strip.Invalidate();
+        _grid.Invalidate();
+        UpdateState();
+    }
+
+    /// <summary>Changes the ruling of one blank page.</summary>
+    void RulePage(int page, Action<PageEntry> change)
+    {
+        if (_document is null || page < 0 || page >= _document.Pages.Count || !_document.Pages[page].IsBlank) return;
+        ChangePages(list => change(list[page]), () => [page]);
+        _canvas.Focus();
+    }
+
+    /// <summary>Rules the selected blank pages, keeping each one's spacing and line colour.</summary>
+    void RulePages(PaperStyle style)
+    {
+        if (_document is null) return;
+        var pages = SelectedPages.Where(index => _document.Pages[index].IsBlank && _document.Pages[index].Paper != style).ToList();
+        if (pages.Count == 0) return;
+        ChangePages(list =>
+        {
+            foreach (int index in pages)
+            {
+                PageEntry entry = list[index];
+                float usual = PaperPattern.DefaultSpacing(entry.Paper);
+                float scale = entry.PaperSpacing > 0 && usual > 0 ? entry.PaperSpacing / usual : 1;
+                entry.Paper = style;
+                entry.PaperSpacing = scale == 1 ? 0 : PaperPattern.DefaultSpacing(style) * scale;
+            }
+        }, () => pages);
+    }
+
+    /// <summary>Gives every blank page the colour and ruling of <paramref name="page"/>.</summary>
+    void PaperToAll(int page)
+    {
+        if (_document is null || page < 0 || page >= _document.Pages.Count || !_document.Pages[page].IsBlank) return;
+        PageEntry model = _document.Pages[page];
+        var pages = Enumerable.Range(0, _document.Pages.Count).Where(index => _document.Pages[index].IsBlank && !SamePaper(_document.Pages[index], model)).ToList();
+        if (pages.Count == 0) return;
+        ChangePages(list => { foreach (int index in pages) CopyPaper(model, list[index]); }, () => pages);
+        _canvas.Focus();
+    }
+
+    static bool SamePaper(PageEntry a, PageEntry b) =>
+        (a.Background, a.Paper, a.PaperSpacing, a.PaperLines) == (b.Background, b.Paper, b.PaperSpacing, b.PaperLines);
+
+    static void CopyPaper(PageEntry from, PageEntry to)
+    {
+        to.Background = from.Background;
+        to.Paper = from.Paper;
+        to.PaperSpacing = from.PaperSpacing;
+        to.PaperLines = from.PaperLines;
     }
 
     /// <summary>Sets the paper colour of the selected blank pages (pages from a file keep their own).</summary>
@@ -1351,6 +1983,7 @@ internal sealed class DocumentPage : TabContent
         var show = Menus.Item("Show in Folder", () => Native.ShowInExplorer(_path!));
         show.Enabled = _path is not null && File.Exists(_path);
         menu.Items.Add(show);
+        if (!_notebook && !IsImage) menu.Items.Add(Menus.Item("Make a Notebook of This", () => _ = MakeNotebookAsync()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Menus.Item("Insert Blank Page", InsertBlankPage));
         menu.Items.Add(Menus.Item("Insert Pages from a File…", () => _ = InsertFromFileAsync()));
@@ -1419,6 +2052,7 @@ internal sealed class DocumentPage : TabContent
         if (blank is null) return DocumentStore.CreateBlank(folder);
         EditDocument document = DocumentStore.CreateBlank(folder, blank.Size.Width, blank.Size.Height);
         document.Pages[0].Background = blank.Background;
+        document.Pages[0].Paper = blank.Paper;
         return document;
     }
 
@@ -1610,27 +2244,34 @@ internal sealed class DocumentPage : TabContent
         }
     }
 
-    /// <summary>Writes a snapshot next to its work files, then copies it over the target in one step.</summary>
-    async Task<bool> WriteAsync(EditDocument snapshot, string target, bool keepEditable, string busyText)
+    /// <summary>
+    /// Writes a snapshot next to its work files, then puts it in place of the target in one step: copied beside the
+    /// target first and renamed over it, so a crash or a full disk mid-save never leaves half a file. Quiet saves
+    /// (a notebook's own) show nothing but the Save button's word.
+    /// </summary>
+    async Task<bool> WriteAsync(EditDocument snapshot, string target, bool keepEditable, string busyText, bool quiet = false)
     {
         _saving = true;
-        SetBusy(true, busyText);
+        if (!quiet) SetBusy(true, busyText);
         UpdateState();
         string temp = Path.Combine(_workFolder, $"save-{Guid.NewGuid():N}.pdf");
         try
         {
-            await Task.Run(() =>
+            _writing = Task.Run(() =>
             {
                 DocumentStore.Save(snapshot, temp, keepEditable);
-                File.Copy(temp, target, overwrite: true);
+                PutInPlace(temp, target);
             });
+            await _writing;
             ActivityLog.Write($"Saved {target} ({Words.Pages(snapshot.Pages.Count)}{(keepEditable ? ", kept editable" : ", flattened")})");
             return true;
         }
         catch (Exception ex)
         {
             ActivityLog.Error($"saving {target}", ex);
-            string reason = ex is IOException && File.Exists(target) ? "The file is open in another app. Close it there, then save again." : ex.Message;
+            string reason = Refused(ex)
+                ? "Windows didn’t let Sheaf write in this folder. If Windows Security warned about ransomware protection, allow Sheaf there (Windows Security › Virus & threat protection › Ransomware protection › Allow an app), or save somewhere else."
+                : ex is IOException && File.Exists(target) ? "The file is open in another app. Close it there, then save again." : ex.Message;
             Notify($"Couldn’t save {Path.GetFileName(target)}. {reason}");
             return false;
         }
@@ -1638,12 +2279,78 @@ internal sealed class DocumentPage : TabContent
         {
             TryDelete(temp);
             _saving = false;
+            _writing = null;
             if (!IsDisposed)
             {
-                SetBusy(false, "");
+                if (!quiet) SetBusy(false, "");
                 UpdateState();
             }
         }
+    }
+
+    /// <summary>
+    /// Puts a copy of this PDF, as it is now, in the notebook library and opens it as a notebook: saving itself,
+    /// with the pen ready. This file stays as it is.
+    /// </summary>
+    async Task MakeNotebookAsync()
+    {
+        if (_document is null) return;
+        _canvas.CommitTextEdit();
+        string root = NotebookLibrary.Root(Shell.Settings);
+        string target = Core.Notes.Notebooks.UniquePath(root, BaseName);
+        EditDocument copy = _document.Clone();
+        copy.Notebook ??= new NotebookMeta();
+        Directory.CreateDirectory(root);
+        if (!await WriteAsync(copy, target, keepEditable: true, "Making a notebook…")) return;
+        NotebookLibrary.NotifyChanged();
+        Shell.OpenDocument(target);
+    }
+
+    /// <summary>Whether a save failed because writing there was refused (a protected folder, a read-only file).</summary>
+    static bool Refused(Exception ex) =>
+        ex is UnauthorizedAccessException || ex.InnerException is UnauthorizedAccessException || ex.HResult == unchecked((int)0x80070005);
+
+    /// <summary>Copies a finished file beside the target, then renames it over the target, which happens all at once.</summary>
+    static void PutInPlace(string finished, string target)
+    {
+        string beside = target + ".saving";
+        File.Copy(finished, beside, overwrite: true);
+        File.Move(beside, target, overwrite: true);
+    }
+
+    /// <summary>
+    /// Whether this file saves itself: notebooks unless turned off, other PDFs once turned on (the bottom bar's
+    /// button), and only files that have a place on disk.
+    /// </summary>
+    bool Autosaves => _path is not null && !IsImage && (_notebook ? Shell.Settings.AutosaveNotebooks : Shell.Settings.AutosaveFiles);
+
+    void ToggleAutosave()
+    {
+        if (_notebook) Shell.Settings.AutosaveNotebooks = !Shell.Settings.AutosaveNotebooks;
+        else Shell.Settings.AutosaveFiles = !Shell.Settings.AutosaveFiles;
+        Shell.SaveSettings();
+        Notify(Autosaves ? (_notebook ? "Notebooks save themselves again." : "PDFs now save themselves a moment after each change.")
+            : (_notebook ? "Notebooks wait for Save (Ctrl+S) now." : "PDFs wait for Save (Ctrl+S) again."));
+        UpdateState();
+    }
+
+    /// <summary>The file's own save, a moment after a change: not while a stroke or a text box is still going.</summary>
+    async Task AutosaveAsync()
+    {
+        _autosave.Stop();
+        if (!Autosaves || _document is null || _path is null || !IsDirty || IsDisposed) return;
+        if (_saving || _canvas.IsInteracting)
+        {
+            _autosave.Start();
+            return;
+        }
+        long state = _state;
+        EditDocument snapshot = _document.Clone();
+        if (snapshot.Notebook is { } notebook) notebook.LastPage = _canvas.CurrentPage;
+        if (!await WriteAsync(snapshot, _path, keepEditable: _notebook || _inspector.KeepEditable, "Saving…", quiet: true)) return;
+        _savedState = state;
+        if (_notebook) NotebookLibrary.NotifyChanged();
+        if (!IsDisposed) UpdateState();
     }
 
     /// <summary>Saves synchronously while the tab closes.</summary>
@@ -1656,8 +2363,11 @@ internal sealed class DocumentPage : TabContent
         string temp = Path.Combine(_workFolder, "close.pdf");
         try
         {
-            DocumentStore.Save(_document.Clone(), temp, _inspector.KeepEditable);
-            File.Copy(temp, target, overwrite: true);
+            EditDocument snapshot = _document.Clone();
+            if (snapshot.Notebook is { } notebook) notebook.LastPage = _canvas.CurrentPage;
+            DocumentStore.Save(snapshot, temp, _inspector.KeepEditable);
+            PutInPlace(temp, target);
+            if (_notebook) NotebookLibrary.NotifyChanged();
             ActivityLog.Write($"Saved {target} on close");
             return true;
         }
@@ -1676,6 +2386,14 @@ internal sealed class DocumentPage : TabContent
 
     public override bool ConfirmClose()
     {
+        if (Autosaves)
+        {
+            // A file that saves itself: finish the save under way, then write what came after it, without asking.
+            _autosave.Stop();
+            try { _writing?.Wait(TimeSpan.FromSeconds(20)); }
+            catch (AggregateException) { }
+            return !IsDirty || SaveBeforeClose();
+        }
         if (_saving)
         {
             AskDialog.Tell(FindForm(), "Still Saving", "Sheaf is still saving this file. Wait a moment for it to finish, then close the tab.");
@@ -1711,8 +2429,29 @@ internal sealed class DocumentPage : TabContent
         bool ready = _document is not null;
         _undo.Enabled = ready && _undoStack.Count > 0 && !_saving;
         _redo.Enabled = ready && _redoStack.Count > 0 && !_saving;
+        if (ready) QueueReading();
         _save.Enabled = _export.Enabled = ready && !_saving;
-        _save.Text = _saving ? "Saving…" : "Save";
+        // A notebook's button says where its own saving is up to; it still saves at once when pressed.
+        _save.Text = _saving ? "Saving…" : Autosaves && !IsDirty ? "Saved" : "Save";
+        _autosaveToggle.Visible = _path is not null && !IsImage;
+        _autosaveToggle.Text = Autosaves ? "Turn Autosave Off" : "Turn Autosave On";
+        if (!IsDirty) _unsavedSince = 0;
+        if (Autosaves && IsDirty && !_saving && ready)
+        {
+            // Put off while changes keep coming, but not past 20 seconds from the first one not saved.
+            long now = Environment.TickCount64;
+            if (_unsavedSince == 0) _unsavedSince = now;
+            if (now - _unsavedSince < AutosaveAtLeastMs || !_autosave.Enabled)
+            {
+                _autosave.Stop();
+                _autosave.Start();
+            }
+        }
+        if (ready && Shell.Settings.TidyAsYouWrite && _document!.Pages.Any(page => HandwritingReader.Writing(page).Any(item => !_tidied.Contains(item.Id))))
+        {
+            _tidyTimer.Stop();
+            _tidyTimer.Start();
+        }
         _modes.Enabled = ready;
         _pagesHeading.Text = ready ? $"Pages  {_document!.Pages.Count}" : "Pages";
         UpdateStatus();
@@ -1733,7 +2472,7 @@ internal sealed class DocumentPage : TabContent
         SizeF size = PagePainter.DisplaySize(_document.Pages[page]);
         string paper = PaperName(size) is { } name ? $"{name} · " : "";
         var parts = new List<string> { $"Page {page + 1} of {_document.Pages.Count}", $"{paper}{size.Width:0} × {size.Height:0} pt" };
-        if (IsDirty) parts.Add("Unsaved changes");
+        if (IsDirty && !Autosaves) parts.Add("Unsaved changes");
         if (_notice.Length > 0) parts.Add(_notice);
         _status.Text = string.Join("  ·  ", parts);
     }
@@ -1761,6 +2500,9 @@ internal sealed class DocumentPage : TabContent
         switch (keyData)
         {
             case Keys.Control | Keys.S: _ = SaveAsync(); return true;
+            case Keys.Control | Keys.F when _mode != DocumentMode.Pages && _loaded: OpenFind(); return true;
+            case Keys.F3 when _findBar.Visible: StepFind(1); return true;
+            case Keys.Shift | Keys.F3 when _findBar.Visible: StepFind(-1); return true;
             case Keys.Control | Keys.Shift | Keys.S: _ = SaveAsAsync(); return true;
             case Keys.Control | Keys.Z when !typing: Undo(); return true;
             case Keys.Control | Keys.Y or Keys.Control | Keys.Shift | Keys.Z when !typing: Redo(); return true;
@@ -1768,6 +2510,14 @@ internal sealed class DocumentPage : TabContent
         if (!typing && _mode != DocumentMode.Pages && (keyData & Keys.Modifiers) == Keys.None && _rail.FindByKey(keyData) is { } tool)
         {
             ChooseTool(tool.Tool, announce: true);
+            return true;
+        }
+        // 1 to 5: the kept pens, picking the pen tool if another is in use.
+        if (!typing && _mode is DocumentMode.Edit or DocumentMode.Comment && keyData is >= Keys.D1 and <= Keys.D5 && _canvas.Selection.Count == 0)
+        {
+            if (_canvas.Tool != EditTool.Draw) ChooseTool(EditTool.Draw);
+            _styleBar.UsePen(keyData - Keys.D1);
+            ScreenReader.Say(this, $"Pen {keyData - Keys.D1 + 1}");
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
@@ -1782,6 +2532,10 @@ internal sealed class DocumentPage : TabContent
     {
         if (disposing)
         {
+            _autosave.Dispose();
+            _tidyTimer.Dispose();
+            _reading.Dispose();
+            SettingsStore.Saved -= OnSettingsSaved;
             _renderer?.Dispose();
             try { if (Directory.Exists(_workFolder)) Directory.Delete(_workFolder, recursive: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ActivityLog.Error("removing a work folder", ex); }

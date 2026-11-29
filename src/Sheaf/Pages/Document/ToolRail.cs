@@ -13,7 +13,9 @@ internal sealed class ToolRail : Surface
     // About as long as Photoshop waits before a held tool opens its others.
     const int ButtonSize = 36, HoldMs = 250;
     ContextMenuStrip? _flyout;
-    readonly List<(RailTool[] Family, AppButton Button)> _buttons = [];
+    List<(RailTool[] Family, AppButton Button)> _buttons = [];
+    // Each mode's buttons, built the first time the mode shows and kept, so switching modes only swaps them.
+    readonly Dictionary<DocumentMode, (List<(RailTool[] Family, AppButton Button)> Buttons, Divider? Divider)> _sets = [];
     // The tool each shared button shows, kept across modes and documents' visits to them.
     readonly Dictionary<EditTool, RailTool> _shown = [];
     Divider? _divider;
@@ -93,13 +95,32 @@ internal sealed class ToolRail : Surface
 
     public event EventHandler<EditTool>? ToolChosen;
 
-    public void SetTools(IReadOnlyList<RailTool[]> families)
+    /// <summary>Shows the mode's tools.</summary>
+    public void SetTools(DocumentMode mode)
     {
         SuspendLayout();
-        foreach (var (_, button) in _buttons) button.Dispose();
-        _buttons.Clear();
-        Controls.Clear();
-        _divider?.Dispose();
+        foreach (var (_, button) in _buttons) button.Visible = false;
+        if (_divider is not null) _divider.Visible = false;
+        if (_sets.TryGetValue(mode, out var set))
+        {
+            (_buttons, _divider) = set;
+            if (_divider is not null) _divider.Visible = true;
+            // A tool picked from a shared button in another mode shows here too.
+            foreach (var (family, button) in _buttons) Describe(button, family, ShownOf(family));
+        }
+        else
+        {
+            Build(EditorModes.ToolsOf(mode));
+            _sets[mode] = (_buttons, _divider);
+        }
+        if (!Controls.Contains(_overflow)) Controls.Add(_overflow);
+        LayOut();
+        ResumeLayout(true);
+    }
+
+    void Build(IReadOnlyList<RailTool[]> families)
+    {
+        _buttons = [];
         _divider = null;
         for (int i = 0; i < families.Count; i++)
         {
@@ -158,9 +179,6 @@ internal sealed class ToolRail : Surface
             Controls.Add(button);
             _buttons.Add((family, button));
         }
-        Controls.Add(_overflow);
-        LayOut();
-        ResumeLayout(true);
     }
 
     RailTool ShownOf(RailTool[] family) => _shown.GetValueOrDefault(family[0].Tool) ?? family[0];
@@ -199,6 +217,34 @@ internal sealed class ToolRail : Surface
         }
         menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
         Menus.Show(menu, button, new Point(button.Width + LogicalToDeviceUnits(6), 0));
+        if (held) FollowSlide(menu);
+    }
+
+    /// <summary>
+    /// While the press that opened the menu goes on, the highlight follows the pointer (or pen) over the tools, and
+    /// letting go picks the one under it. Followed by looking where the pointer is, as an open menu keeps the pointer's
+    /// messages from the button still being held.
+    /// </summary>
+    static void FollowSlide(ContextMenuStrip menu)
+    {
+        var follow = new System.Windows.Forms.Timer { Interval = 15 };
+        menu.Closed += (_, _) => follow.Dispose();
+        follow.Tick += (_, _) =>
+        {
+            if (menu.IsDisposed || !menu.Visible)
+            {
+                follow.Dispose();
+                return;
+            }
+            ToolStripItem? under = ItemUnder(menu, Control.MousePosition);
+            Menus.GlideTo(menu, under);
+            if ((Control.MouseButtons & MouseButtons.Left) != 0) return;
+            follow.Dispose();
+            if (under is null) return;
+            menu.Close();
+            under.PerformClick();
+        };
+        follow.Start();
     }
 
     public void Show(EditTool tool)

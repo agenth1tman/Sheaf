@@ -98,18 +98,72 @@ internal static class PagePainter
     {
         if (IsSeeThrough(entry))
         {
-            if (!checkered) return;
-            g.FillRectangle(Brushes.White, bounds);
-            using var checks = new System.Drawing.Drawing2D.HatchBrush(HatchStyle.LargeCheckerBoard, Color.FromArgb(225, 225, 228), Color.White);
-            GraphicsState state = g.Save();
-            // Checks a fixed size on screen, whatever the zoom.
-            g.RenderingOrigin = Point.Empty;
-            g.FillRectangle(checks, bounds);
-            g.Restore(state);
-            return;
+            if (checkered)
+            {
+                g.FillRectangle(Brushes.White, bounds);
+                using var checks = new System.Drawing.Drawing2D.HatchBrush(HatchStyle.LargeCheckerBoard, Color.FromArgb(225, 225, 228), Color.White);
+                GraphicsState state = g.Save();
+                // Checks a fixed size on screen, whatever the zoom.
+                g.RenderingOrigin = Point.Empty;
+                g.FillRectangle(checks, bounds);
+                g.Restore(state);
+            }
         }
-        using var paper = new SolidBrush(entry.IsBlank ? Color.FromArgb(255, Color.FromArgb(entry.Background)) : Color.White);
-        g.FillRectangle(paper, bounds);
+        else
+        {
+            using var paper = new SolidBrush(entry.IsBlank ? Color.FromArgb(255, Color.FromArgb(entry.Background)) : Color.White);
+            g.FillRectangle(paper, bounds);
+        }
+        if (entry.IsBlank && entry.Paper != PaperStyle.Plain) DrawRuling(g, entry);
+    }
+
+    // The ruling of each kind of page drawn lately, as one path per colour and width (a dotted page is thousands of dots).
+    static readonly Dictionary<(PaperStyle, float, int, float, float), List<(GraphicsPath Path, Color Color, float Width, bool Dots)>> Rulings = [];
+
+    /// <summary>A blank page's lines, grid or dots, from <see cref="PaperPattern"/> as the saved PDF has them.</summary>
+    static void DrawRuling(Graphics g, PageEntry entry)
+    {
+        var key = (entry.Paper, PaperPattern.SpacingOf(entry), PaperPattern.LineColorOf(entry), entry.Width, entry.Height);
+        if (!Rulings.TryGetValue(key, out var parts))
+        {
+            if (Rulings.Count > 24)
+            {
+                foreach (var part in Rulings.Values.SelectMany(list => list)) part.Path.Dispose();
+                Rulings.Clear();
+            }
+            parts = [];
+            foreach (var group in PaperPattern.Marks(entry).GroupBy(mark => (mark.Color, mark.Width, mark.Dot)))
+            {
+                var path = new GraphicsPath();
+                foreach (PaperMark mark in group)
+                {
+                    if (mark.Dot) path.AddEllipse(mark.From.X - mark.Width / 2, mark.From.Y - mark.Width / 2, mark.Width, mark.Width);
+                    else
+                    {
+                        path.StartFigure();
+                        path.AddLine(mark.From, mark.To);
+                    }
+                }
+                parts.Add((path, Color.FromArgb(group.Key.Color), group.Key.Width, group.Key.Dot));
+            }
+            Rulings[key] = parts;
+        }
+        SmoothingMode smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        foreach (var (path, color, width, dots) in parts)
+        {
+            if (dots)
+            {
+                using var brush = new SolidBrush(color);
+                g.FillPath(brush, path);
+            }
+            else
+            {
+                using var pen = new Pen(color, width);
+                g.DrawPath(pen, path);
+            }
+        }
+        g.SmoothingMode = smoothing;
     }
 
     static void Mirror(Graphics g, PageEntry entry)

@@ -116,6 +116,14 @@ internal sealed class MainWindow : Form, IShell
     {
         base.OnShown(e);
         _shown = true;
+        if (_settings.UseTablet) Wintab.Start();
+        if (NotebookLibrary.MoveOutOfDocuments(_settings) is { } library)
+        {
+            NotebookLibrary.NotifyChanged();
+            BeginInvoke(() => AskDialog.Tell(this, "Your Notebooks Have Moved",
+                $"Sheaf keeps notebooks in {library} now, outside Documents, where Windows’ ransomware protection warned about it at every save. " +
+                $"They were copied there; once you’ve looked them over, the old folder ({AppPaths.OldNotebookFolder}) can be deleted."));
+        }
         using var process = System.Diagnostics.Process.GetCurrentProcess();
         ActivityLog.Write($"Window shown {(DateTime.Now - process.StartTime).TotalMilliseconds:0} ms after launch");
     }
@@ -287,8 +295,22 @@ internal sealed class MainWindow : Form, IShell
             if (mode is not null) ((DocumentPage)open.Page).SetMode(mode);
             return;
         }
-        Open(new DocumentPage(this, full, mode));
+        Open(new DocumentPage(this, full, mode, notebook: NotebookLibrary.Contains(Settings, full)));
         History.Remember(full);
+    }
+
+    public void OpenDocumentAt(string path, int page, string find)
+    {
+        OpenDocument(path);
+        string full = Path.GetFullPath(path);
+        if (_titleBar.Tabs.FirstOrDefault(tab => tab.Page is DocumentPage document && string.Equals(document.FilePath, full, StringComparison.OrdinalIgnoreCase))?.Page is DocumentPage opened)
+            opened.ShowFind(find, page);
+    }
+
+    public bool IsOpen(string path)
+    {
+        string full = Path.GetFullPath(path);
+        return _titleBar.Tabs.Any(tab => tab.Page is DocumentPage document && string.Equals(document.FilePath, full, StringComparison.OrdinalIgnoreCase));
     }
 
     public void OpenBlankDocument(BlankChoice? choice = null)
@@ -417,6 +439,18 @@ internal sealed class MainWindow : Form, IShell
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);
+    }
+
+    protected override void OnActivated(EventArgs e)
+    {
+        base.OnActivated(e);
+        Wintab.BringToTop();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        Wintab.Stop();
+        base.OnFormClosed(e);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)

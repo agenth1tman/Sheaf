@@ -1,6 +1,7 @@
 using System.Globalization;
 using Sheaf.Core.Editing;
 using Sheaf.Core.Fonts;
+using Sheaf.Platform;
 using SystemFonts = Sheaf.Core.Fonts.SystemFonts;
 using Sheaf.Ui;
 using Sheaf.Ui.Controls;
@@ -45,6 +46,15 @@ internal sealed class StyleBar : Surface
     readonly DropDown<LineEnd> _startEnd = new("Start of the line", EndChoices) { LogicalHeight = 28 };
     readonly DropDown<LineEnd> _endEnd = new("End of the line", EndChoices) { LogicalHeight = 28 };
     readonly PenPicker _pens = new();
+    readonly PenSlots _slots = new();
+    readonly AppButton _tidy = new("Tidy", ButtonKind.Quiet, "tidy") { LogicalHeight = 28, AccessibleName = "Tidy Handwriting" };
+    readonly AppButton _toText = new("To Text", ButtonKind.Quiet, "text") { LogicalHeight = 28, AccessibleName = "Convert to Text" };
+    readonly AppButton _tidyAuto = new("Tidy As You Write", ButtonKind.Quiet, "tidy") { LogicalHeight = 28, AccessibleName = "Tidy As You Write" };
+    readonly AppButton _ruler = Toggle("ruler", "Ruler");
+    readonly AppButton _protractor = Toggle("protractor", "Protractor");
+    readonly AppButton _compass = Toggle("compass", "Compass");
+    readonly Divider _split9 = new(vertical: true) { Margin = new Padding(8, 8, 8, 0) };
+    readonly AppButton _penOnly = new("Pen Only", ButtonKind.Quiet, "draw") { LogicalHeight = 28, AccessibleName = "Draw with the pen only" };
     readonly TextLabel _eraserCaption = Caption("Size");
     readonly SliderDrop _eraserSize = new("Eraser size", 2, 120, 1, Points, 4, 8, 16, 32, 64);
     readonly TextLabel _sweepCaption = Caption("Angle");
@@ -139,11 +149,16 @@ internal sealed class StyleBar : Surface
         Tips.Shared.SetToolTip(_bottom, "Text at the bottom of the box");
 
         _row.Controls.AddRange([_kind, _eraserCaption, _eraserSize, _hint, _font, _size, _bold, _italic, _underline, _superscript, _subscript, _symbol, _equation, _split1, _left, _center, _right, _justify, _split5, _top, _middle, _bottom, _split2,
-            _crop, _tintCaption, _tint, _split4, _pens,
+            _crop, _tintCaption, _tint, _split4, _slots, _pens,
             _ink, _fillCaption, _fill, _widthCaption, _width, _endsCaption, _startEnd, _endEnd, _cornersCaption, _corners, _sweepCaption, _sweep,
             _opacityCaption, _opacity, _split3, .. _align.Select(entry => entry.Button), _distributeAcross, _distributeDown, _split6,
             _toFront, _forward, _backward, _toBack, _split7, _turnLeft, _turnRight, _flipAcross, _flipDown, _angleCaption, _angle, _split8,
-            _cut, _copy, _duplicate, _delete]);
+            _cut, _copy, _duplicate, _delete, _split9, _ruler, _protractor, _compass, _tidyAuto, _penOnly]);
+        // Tidy and To Text sit at the front of a chosen drawing's options.
+        _row.Controls.Add(_tidy);
+        _row.Controls.Add(_toText);
+        _row.Controls.SetChildIndex(_tidy, _row.Controls.GetChildIndex(_slots));
+        _row.Controls.SetChildIndex(_toText, _row.Controls.GetChildIndex(_slots));
         foreach (Control control in _row.Controls)
             if (control is AppButton) control.Margin = new Padding(0, 2, 4, 0);
         _fillCaption.Margin = _widthCaption.Margin = _opacityCaption.Margin = _cornersCaption.Margin = _endsCaption.Margin = _sweepCaption.Margin = _tintCaption.Margin = new Padding(8, 9, 6, 0);
@@ -177,6 +192,22 @@ internal sealed class StyleBar : Surface
         _startEnd.Changed += (_, _) => SetEnd(start: true, _startEnd.Value);
         _endEnd.Changed += (_, _) => SetEnd(start: false, _endEnd.Value);
         _pens.Changed += (_, _) => Apply(item => item.Pen = _pens.Value);
+        _slots.Picked += (_, preset) => UsePen(preset);
+        _tidy.Click += (_, _) => TidyRequested?.Invoke(this, EventArgs.Empty);
+        _toText.Click += (_, _) => ConvertToTextRequested?.Invoke(this, EventArgs.Empty);
+        _tidyAuto.Click += (_, _) => TidyAsYouWriteToggled?.Invoke(this, EventArgs.Empty);
+        Tips.Shared.SetToolTip(_tidy, "Tidy handwriting\nSmooths it, levels each line and sets the words on one baseline at one size, on the ruling");
+        Tips.Shared.SetToolTip(_toText, "Convert to text\nReplaces the handwriting with a text box of what it says");
+        Tips.Shared.SetToolTip(_tidyAuto, "Tidy as you write\nA moment after you pause, what you just wrote is lined up with the rest");
+        _ruler.Click += (_, _) => { _canvas.ShowMath(MathTool.Ruler); _canvas.Focus(); };
+        _protractor.Click += (_, _) => { _canvas.ShowMath(MathTool.Protractor); _canvas.Focus(); };
+        _compass.Click += (_, _) => { _canvas.ShowMath(MathTool.Compass); _canvas.Focus(); };
+        _canvas.MathToolChanged += (_, _) => SyncMath();
+        Tips.Shared.SetToolTip(_ruler, "Ruler\nDraw along its edge for a straight line; drag it to move it, turn it by its knob or the wheel");
+        Tips.Shared.SetToolTip(_protractor, "Protractor\nDraw from its centre for an angle, or round its edge for an arc");
+        Tips.Shared.SetToolTip(_compass, "Compass\nDrag its pencil end to set the radius, then draw round the circle");
+        _penOnly.Click += (_, _) => PenOnlyToggled?.Invoke(this, EventArgs.Empty);
+        Tips.Shared.SetToolTip(_penOnly, "Draw with the pen only\nFingers scroll, and pinch to zoom, instead of drawing");
         _turnLeft.Click += (_, _) => { _canvas.RotateSelection(-90); _canvas.Focus(); };
         _turnRight.Click += (_, _) => { _canvas.RotateSelection(90); _canvas.Focus(); };
         _flipAcross.Click += (_, _) => { _canvas.FlipSelection(across: true); _canvas.Focus(); };
@@ -275,9 +306,44 @@ internal sealed class StyleBar : Surface
     // The row's own measure, so it is right even before a hidden bar has been laid out.
     int Overflow => Math.Max(0, _row.PreferredSize.Width - _viewport.ClientSize.Width);
 
+    bool _wrap;
+
+    /// <summary>
+    /// On a narrow or upright window, the options can wrap onto more rows (the bar grows to fit) instead of one row
+    /// that scrolls sideways.
+    /// </summary>
+    public bool Wrap
+    {
+        get => _wrap;
+        set
+        {
+            if (_wrap == value) return;
+            _wrap = value;
+            _scrolling?.Cancel();
+            _scrolling = null;
+            _scroll = 0;
+            UpdateOverflow();
+        }
+    }
+
     /// <summary>Places the row and shows an arrow on each side that has controls out of sight.</summary>
     void UpdateOverflow()
     {
+        int oneRow = LogicalToDeviceUnits(Theme.ContextBarHeight);
+        if (_wrap)
+        {
+            int room = Math.Max(1, _viewport.ClientSize.Width);
+            _row.WrapContents = true;
+            _row.MaximumSize = new Size(room, 0);
+            _row.Location = Point.Empty;
+            _back.Visible = _more.Visible = false;
+            int wanted = Math.Max(oneRow, _row.GetPreferredSize(new Size(room, 0)).Height + LogicalToDeviceUnits(6));
+            if (Height != wanted) Height = wanted;
+            return;
+        }
+        _row.WrapContents = false;
+        _row.MaximumSize = Size.Empty;
+        if (Height != oneRow) Height = oneRow;
         if (_scrolling is null) _scroll = Math.Clamp(_scroll, 0, Overflow);
         _row.Location = new Point(-_scroll, 0);
         int width = LogicalToDeviceUnits(28), top = LogicalToDeviceUnits(6);
@@ -293,7 +359,7 @@ internal sealed class StyleBar : Surface
 
     void ScrollTo(int target)
     {
-        if (target == _scroll && _scrolling is null) return;
+        if (_wrap || target == _scroll && _scrolling is null) return;
         _scrolling?.Cancel();
         int from = _scroll;
         _scrollTarget = target;
@@ -493,6 +559,47 @@ internal sealed class StyleBar : Surface
     }
 
     /// <summary>Shows the controls for the selection, or for the current tool when nothing is selected.</summary>
+    public event EventHandler? TidyRequested;
+
+    public event EventHandler? ConvertToTextRequested;
+
+    public event EventHandler? TidyAsYouWriteToggled;
+
+    /// <summary>Whether new writing is tidied a moment after each pause.</summary>
+    public Func<bool>? TidyAsYouWrite { get; set; }
+
+    /// <summary>Whether a pen has been used on this PC: only then is "Pen Only" offered.</summary>
+    public Func<bool>? PenSeen { get; set; }
+
+    public event EventHandler? PenOnlyToggled;
+
+    public bool PenOnly
+    {
+        get => _penOnly.Selected;
+        set => _penOnly.Selected = value;
+    }
+
+    void SyncMath()
+    {
+        _ruler.Selected = _canvas.MathToolShown == MathTool.Ruler;
+        _protractor.Selected = _canvas.MathToolShown == MathTool.Protractor;
+        _compass.Selected = _canvas.MathToolShown == MathTool.Compass;
+    }
+
+    /// <summary>Picks one of the five kept pens (0 to 4) for drawing.</summary>
+    public void UsePen(int index) => UsePen(_slots[index]);
+
+    void UsePen(PenPreset preset)
+    {
+        PageObject ink = _styles.Ink;
+        ink.Pen = preset.Kind;
+        ink.StrokeColor = preset.Color;
+        ink.StrokeWidth = preset.Width;
+        ink.Opacity = preset.Opacity;
+        Sync();
+        _canvas.Focus();
+    }
+
     public void Sync()
     {
         IReadOnlyList<PageObject> selection = _canvas.Selection;
@@ -520,6 +627,7 @@ internal sealed class StyleBar : Surface
                 EditTool.PenPath => "Click for corners, drag for curves. Click the first point to close; Enter ends.",
                 EditTool.Zoom => "Drag right to zoom in, left to zoom out. Click to zoom in a step, Alt+click or right-click to zoom out. Ctrl+wheel zooms at the pointer.",
                 EditTool.VertexSelect => "Click a shape, line or drawing, then drag its points. Alt-drag a point for curve handles; double-click the outline to add a point.",
+                EditTool.Lasso => "Draw a loop round handwriting or anything else to choose it, then drag it, resize it or change its colour. A pen's side button picks the lasso too.",
                 EditTool.LiftRectangle or EditTool.LiftFreeform => "Drag around part of the page to cut it out and move it. White is left behind.",
                 EditTool.LiftPen => "Click round the part to lift, point by point (drag to curve). Click the first point (or press Enter) to lift it; Backspace takes a point back.",
                 EditTool.EraseArea => "Rubs out drawings, shapes, lines and pictures under it. Text stays.",
@@ -550,6 +658,17 @@ internal sealed class StyleBar : Surface
         // Shapes and lines can be drawn in any pen too: a circle drawn in pencil stays pencil.
         _pens.Visible = family is StyleFamily.Ink or StyleFamily.Shape or StyleFamily.Line
             && (hasSelection || _canvas.Tool is not (EditTool.Check or EditTool.Cross));
+        // The kept pens, and fingers-or-pen, belong to the pen itself, not to strokes already drawn.
+        bool drawing = !hasSelection && _canvas.Tool == EditTool.Draw;
+        _slots.Visible = drawing;
+        _slots.Current = drawing ? _styles.Ink : null;
+        _slots.Invalidate();
+        _penOnly.Visible = drawing && PenSeen?.Invoke() == true;
+        _ruler.Visible = _protractor.Visible = _compass.Visible = _split9.Visible = drawing || _canvas.MathToolShown != MathTool.None;
+        _tidyAuto.Visible = drawing;
+        _tidyAuto.Selected = TidyAsYouWrite?.Invoke() == true;
+        _tidy.Visible = _toText.Visible = hasSelection && selection.All(DocumentCanvas.IsWriting);
+        SyncMath();
         _sweep.Visible = _sweepCaption.Visible = shape && (hasSelection ? selection.All(item => item.Kind == MarkKind.Pie) : _canvas.Tool == EditTool.Pie);
         bool pictures = image && hasSelection;
         _crop.Visible = hasSelection && selection.Count == 1 && Croppable(selection[0]);

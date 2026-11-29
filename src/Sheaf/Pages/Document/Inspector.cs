@@ -25,9 +25,13 @@ internal sealed class Inspector : Surface
     readonly AppButton _duplicate = LayerButton("copy", "Duplicate");
     readonly AppButton _remove = LayerButton("trash", "Delete");
     readonly TableLayoutPanel _geometry;
-    // In the same place when nothing is chosen: the colour of the page in view.
+    // In the same place when nothing is chosen: the paper of the page in view, its colour and ruling.
     readonly TableLayoutPanel _pageSection;
     readonly ColorButton _paper = new("Page colour", Color.White) { AllowNone = true, LogicalHeight = 32 };
+    readonly DropDown<PaperStyle> _ruling = new("Ruling", [.. PaperPattern.Styles]) { LogicalHeight = 32 };
+    readonly DropDown<float> _spacing = new("Line spacing", [.. SpacingChoices]) { LogicalHeight = 32 };
+    readonly ColorButton _lines = new("Line colour", Color.LightSteelBlue, showHex: false) { LogicalHeight = 32 };
+    readonly AppButton _paperToAll = new("Apply to All Pages", ButtonKind.Quiet) { LogicalHeight = 28 };
     readonly WrapLabel _paperHint = Make.Hint("");
     readonly TableLayoutPanel _commentSection;
     readonly TableLayoutPanel _savingSection;
@@ -65,11 +69,28 @@ internal sealed class Inspector : Surface
         _comment.ContextMenuStrip = Menus.ForText(_comment);
         _geometry = Make.PanelSection("Position and size", GeometryGrid());
         _paper.Anchor = AnchorStyles.Left;
-        _pageSection = Make.PanelSection("Page colour", _paper, _paperHint);
+        _paper.Margin = _ruling.Margin = _spacing.Margin = new Padding(0, 0, 6, 6);
+        _lines.Margin = new Padding(0, 0, 0, 6);
+        _paperToAll.Margin = Padding.Empty;
+        _pageSection = Make.PanelSection("Paper", Make.Row(_paper, _ruling), Make.Row(_spacing, _lines), _paperToAll, _paperHint);
         _pageSection.Dock = DockStyle.Bottom;
         _pageSection.Visible = false;
         Tips.Shared.SetToolTip(_paper, "The colour of this blank page\nNone leaves an image see-through");
         _paper.Changed += (_, _) => { if (!_syncing) PaperChosen?.Invoke(this, _paper.Color); };
+        Tips.Shared.SetToolTip(_ruling, "Lines, a grid or dots on this blank page");
+        Tips.Shared.SetToolTip(_spacing, "How far apart the lines are");
+        Tips.Shared.SetToolTip(_lines, "The colour of the lines");
+        Tips.Shared.SetToolTip(_paperToAll, "Gives every blank page this colour and ruling");
+        // A new ruling keeps the spacing chosen, in proportion: "Large" stays large.
+        _ruling.Changed += (_, _) => RulingChanged(page =>
+        {
+            float scale = SpacingScale(page);
+            page.Paper = _ruling.Value;
+            page.PaperSpacing = scale == 1 ? 0 : PaperPattern.DefaultSpacing(page.Paper) * scale;
+        });
+        _spacing.Changed += (_, _) => RulingChanged(page => page.PaperSpacing = _spacing.Value == 1 ? 0 : PaperPattern.DefaultSpacing(page.Paper) * _spacing.Value);
+        _lines.Changed += (_, _) => RulingChanged(page => page.PaperLines = _lines.Color.A == 0 ? 0 : Color.FromArgb(255, _lines.Color).ToArgb());
+        _paperToAll.Click += (_, _) => PaperToAllRequested?.Invoke(this, EventArgs.Empty);
         _commentSection = Make.PanelSection("Comment", CommentBox());
         _savingHint = Make.Hint("Keep editable stores what you added so Sheaf can change it later. Every app shows it either way.");
         _savingSection = Make.PanelSection("When saving", _keepEditable, _savingHint);
@@ -150,6 +171,16 @@ internal sealed class Inspector : Surface
 
     public event EventHandler? KeepEditableChanged;
 
+    /// <summary>A notebook always keeps what's added editable, so the choice isn't offered.</summary>
+    public bool NotebookMode
+    {
+        set
+        {
+            if (value) _keepEditable.Value = true;
+            _savingSection.Visible = !value;
+        }
+    }
+
     public bool KeepEditable
     {
         get => _keepEditable.Value;
@@ -218,6 +249,26 @@ internal sealed class Inspector : Surface
     /// <summary>A colour was chosen for the page in view (none: see-through).</summary>
     public event EventHandler<Color>? PaperChosen;
 
+    /// <summary>A change to the ruling of the page in view.</summary>
+    public event EventHandler<Action<PageEntry>>? RulingChosen;
+
+    public event EventHandler? PaperToAllRequested;
+
+    static readonly (string Label, float Scale)[] SpacingChoices = [("Small Spacing", 0.75f), ("Usual Spacing", 1), ("Large Spacing", 1.25f), ("Extra Large", 1.5f)];
+
+    void RulingChanged(Action<PageEntry> change)
+    {
+        if (!_syncing) RulingChosen?.Invoke(this, change);
+    }
+
+    /// <summary>The page's spacing as one of the choices: how much wider or narrower than usual.</summary>
+    static float SpacingScale(PageEntry page)
+    {
+        float usual = PaperPattern.DefaultSpacing(page.Paper);
+        float scale = page.PaperSpacing <= 0 || usual <= 0 ? 1 : page.PaperSpacing / usual;
+        return SpacingChoices.MinBy(choice => Math.Abs(choice.Scale - scale)).Scale;
+    }
+
     /// <summary>
     /// The height the panel needs for its sections and about five layer rows; when the window is shorter, the panel
     /// scrolls rather than leave the layers a sliver.
@@ -255,10 +306,14 @@ internal sealed class Inspector : Surface
         if (nothing)
         {
             PageEntry entry = document.Pages[_canvas.CurrentPage];
-            _paper.Enabled = entry.IsBlank;
+            _paper.Enabled = _ruling.Enabled = _paperToAll.Enabled = entry.IsBlank;
             _paper.Color = entry.IsBlank ? Color.FromArgb(entry.Background) : Color.White;
-            _paperHint.Text = entry.IsBlank ? $"Page {_canvas.CurrentPage + 1}. Right-click pages in the strip to colour several."
-                : "Pages from a PDF keep their own paper. Add a blank page (the + by Pages) to choose its colour.";
+            _ruling.Value = entry.IsBlank ? entry.Paper : PaperStyle.Plain;
+            _spacing.Value = SpacingScale(entry);
+            _lines.Color = Color.FromArgb(PaperPattern.LineColorOf(entry));
+            _spacing.Enabled = _lines.Enabled = entry.IsBlank && entry.Paper != PaperStyle.Plain;
+            _paperHint.Text = entry.IsBlank ? $"Page {_canvas.CurrentPage + 1}. Right-click pages in the strip to change several."
+                : "Pages from a PDF keep their own paper. Add a blank page (the + by Pages) to choose its colour and lines.";
             Tips.Shared.SetToolTip(_paper, _paperHint.Text);
         }
         if (_geometry.Height > 0) _pageSection.MinimumSize = new Size(0, _geometry.Height);

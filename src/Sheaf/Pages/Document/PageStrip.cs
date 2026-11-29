@@ -174,6 +174,19 @@ internal sealed class PageStrip : Panel, IItemHost
         else if (cell.Bottom > ClientSize.Height) AutoScrollPosition = new Point(0, -AutoScrollPosition.Y + cell.Bottom - ClientSize.Height + Px(Pad));
     }
 
+    /// <summary>The name of the notebook section that starts at a page, or null: shown as a tag on its thumbnail.</summary>
+    public Func<int, string?>? SectionAt { get; set; }
+
+    void DrawSection(Graphics g, string name, RectangleF thumb)
+    {
+        Palette p = Theme.Current;
+        int inset = Px(4), height = AppFonts.SmallStrong.Height + Px(6);
+        int width = Math.Min(Draw.Measure(name, AppFonts.SmallStrong).Width + Px(14), (int)thumb.Width - 2 * inset);
+        var tag = new Rectangle((int)thumb.X + inset, (int)thumb.Y + inset, width, height);
+        Draw.Box(g, tag, Px(4), p.Accent);
+        Draw.Text(g, name, AppFonts.SmallStrong, tag, Color.White, p.Accent, Draw.Centered | TextFormatFlags.EndEllipsis);
+    }
+
     // Painting ----------------------------------------------------------------------------------
 
     protected override void OnPaint(PaintEventArgs e)
@@ -194,6 +207,7 @@ internal sealed class PageStrip : Panel, IItemHost
             PagePainter.DrawPage(g, entry, _renderer.Thumbnail(entry), thumb);
             using (var edge = new Pen(selected ? p.Accent : p.Line2, selected ? Px(2) : 1))
                 g.DrawRectangle(edge, thumb.X, thumb.Y, thumb.Width, thumb.Height);
+            if (SectionAt?.Invoke(i) is { Length: > 0 } section) DrawSection(g, section, thumb);
             var label = new Rectangle(cell.X, (int)thumb.Bottom + Px(4), cell.Width, Px(LabelHeight) - Px(4));
             string number = (i + 1).ToString(System.Globalization.CultureInfo.CurrentCulture);
             Draw.Text(g, number, AppFonts.MonoSmall, label, selected ? p.Text : p.Text3, Draw.Centered);

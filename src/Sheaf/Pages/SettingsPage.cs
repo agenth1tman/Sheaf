@@ -14,6 +14,12 @@ internal sealed class SettingsPage : TabContent
     readonly TextLabel _folder = Make.Line("", Tone.Secondary);
     readonly AppButton _chooseFolder = new("Choose Folder…");
     readonly Toggle _openFolder = new("Open the folder when a task finishes") { SwitchOnRight = true, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+    readonly TextLabel _library = Make.Line("", Tone.Secondary);
+    readonly AppButton _chooseLibrary = new("Choose Folder…");
+    readonly AppButton _usualLibrary = new("Use the Usual Folder", ButtonKind.Quiet);
+    readonly Toggle _penOnly = new("Draw with the pen only") { SwitchOnRight = true, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+    readonly Toggle _tablet = new("Pen pressure from drawing tablets") { SwitchOnRight = true, Anchor = AnchorStyles.Left | AnchorStyles.Right };
+    readonly ChoiceGroup<BarLayout> _bars = new("Toolbars on a narrow or upright window", horizontal: true, ("Two Rows", BarLayout.TwoRows), ("One Scrolling Row", BarLayout.Scroll));
     bool _loading;
 
     public SettingsPage(IShell shell) : base(shell)
@@ -24,11 +30,21 @@ internal sealed class SettingsPage : TabContent
             Make.Title("Settings"),
             Make.Section("Appearance"),
             new FormField("Theme", _theme),
+            new FormField("Toolbars on a narrow or upright window", _bars),
+            Make.Hint("When the window is upright (a tablet turned portrait) or narrow, the bars at the top of a document can take two rows so every button shows, or stay on one row that scrolls sideways."),
             Make.Section("Saving"),
             new FormField("Save new files", _saveNext),
             _folder,
             Make.Row(_chooseFolder),
             _openFolder,
+            Make.Section("Notebooks"),
+            new FormField("Library folder", _library),
+            Make.Row(_chooseLibrary, _usualLibrary),
+            Make.Hint("Notebooks are PDFs in this folder, and shelves are folders inside it. A folder that OneDrive or another app syncs keeps them on your other PCs too."),
+            _penOnly,
+            Make.Hint("Once a pen has been used on this PC, fingers scroll and pinch to zoom instead of drawing. A hand resting on the screen while the pen is near is ignored either way."),
+            _tablet,
+            Make.Hint("For tablets such as XP-Pen, Wacom and Huion: Sheaf reads how hard the pen presses from the tablet's own driver when Windows Ink doesn't report it. Takes effect the next time Sheaf starts."),
             Make.Section("Office Conversions"),
             ConverterStatus(),
             Make.Hint("Sheaf converts Office files with its own built-in converter, so nothing else is needed. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an exact copy of the layout and for older .doc, .xls and .ppt files."),
@@ -45,9 +61,17 @@ internal sealed class SettingsPage : TabContent
         Controls.Add(scroller);
 
         _theme.Changed += (_, _) => Apply();
+        _bars.Changed += (_, _) => Apply();
+        _bars.Anchor = AnchorStyles.Left;
         _saveNext.Changed += (_, _) => Apply();
         _openFolder.CheckedChanged += (_, _) => Apply();
+        _penOnly.CheckedChanged += (_, _) => Apply();
+        _tablet.CheckedChanged += (_, _) => Apply();
         _chooseFolder.Click += (_, _) => ChooseFolder();
+        _chooseLibrary.Margin = new Padding(0, 8, 8, 8);
+        _usualLibrary.Margin = new Padding(0, 8, 0, 8);
+        _chooseLibrary.Click += (_, _) => ChooseLibrary();
+        _usualLibrary.Click += (_, _) => UseLibrary("");
         SettingsStore.Saved += OnSettingsSaved;
         LoadValues();
         ResumeLayout(false);
@@ -127,10 +151,15 @@ internal sealed class SettingsPage : TabContent
         _loading = true;
         AppSettings settings = Shell.Settings;
         _theme.Value = settings.Theme;
+        _bars.Value = settings.BarLayout;
         bool custom = !settings.SaveNextToOriginal && Directory.Exists(settings.OutputFolder);
         _saveNext.Value = !custom;
         _folder.Text = Directory.Exists(settings.OutputFolder) ? settings.OutputFolder : "No folder chosen yet";
         _openFolder.Checked = settings.OpenFolderWhenDone;
+        _library.Text = NotebookLibrary.Root(settings);
+        _penOnly.Checked = settings.PenOnly;
+        _tablet.Checked = settings.UseTablet;
+        _usualLibrary.Visible = settings.NotebookFolder.Length > 0;
         _loading = false;
     }
 
@@ -145,7 +174,10 @@ internal sealed class SettingsPage : TabContent
         }
         settings.SaveNextToOriginal = _saveNext.Value;
         settings.OpenFolderWhenDone = _openFolder.Checked;
+        settings.PenOnly = _penOnly.Checked;
+        settings.UseTablet = _tablet.Checked;
         settings.Theme = _theme.Value;
+        settings.BarLayout = _bars.Value;
         Theme.Use(settings.Theme);
         Shell.SaveSettings();
     }
@@ -157,6 +189,19 @@ internal sealed class SettingsPage : TabContent
         Shell.Settings.OutputFolder = folder;
         Shell.Settings.SaveNextToOriginal = false;
         Shell.SaveSettings();
+    }
+
+    void ChooseLibrary()
+    {
+        if (Shell.PickFolder("Choose the folder your notebooks live in") is { } folder) UseLibrary(folder);
+    }
+
+    /// <summary>Moves the library to another folder (empty for the usual one); the notebooks already made stay where they are.</summary>
+    void UseLibrary(string folder)
+    {
+        Shell.Settings.NotebookFolder = folder;
+        Shell.SaveSettings();
+        NotebookLibrary.NotifyChanged();
     }
 
     void OnSettingsSaved(object? sender, EventArgs e)

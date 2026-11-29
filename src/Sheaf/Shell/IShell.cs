@@ -13,8 +13,14 @@ internal interface IShell
 
     void ShowHome();
 
-    /// <summary>Opens a PDF in its own tab, or switches to the tab that already has it.</summary>
+    /// <summary>Opens a PDF in its own tab, or switches to the tab that already has it. One in the notebook library opens as a notebook.</summary>
     void OpenDocument(string path, string? mode = null);
+
+    /// <summary>Whether a tab has this file open.</summary>
+    bool IsOpen(string path);
+
+    /// <summary>Opens a PDF (or switches to it) with its find bar showing <paramref name="find"/>, from a page on.</summary>
+    void OpenDocumentAt(string path, int page, string find);
 
     /// <summary>Opens a new blank PDF (A4 and white unless a size and paper are given) or a new blank image.</summary>
     void OpenBlankDocument(Pages.BlankChoice? choice = null);
@@ -44,9 +50,14 @@ internal interface IShell
 /// </summary>
 internal abstract class TabContent : UserControl
 {
+    bool _scaled;
+
     protected TabContent(IShell shell)
     {
         Shell = shell;
+        // WinForms scales only the controls a page already has, so the scaling waits until the page is built and
+        // placed in the window. Without the wait, panel widths and spacing stay at 100% on a scaled screen.
+        SuspendLayout();
         AutoScaleDimensions = new SizeF(96F, 96F);
         AutoScaleMode = AutoScaleMode.Dpi;
         Dock = DockStyle.Fill;
@@ -55,6 +66,14 @@ internal abstract class TabContent : UserControl
     }
 
     protected IShell Shell { get; }
+
+    protected override void OnParentChanged(EventArgs e)
+    {
+        base.OnParentChanged(e);
+        if (_scaled || Parent is null) return;
+        _scaled = true;
+        ResumeLayout();
+    }
 
     public abstract string Title { get; }
 

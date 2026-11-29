@@ -1,8 +1,9 @@
 # Sheaf
 
-A PDF and image workshop for Windows that works offline: edit, draw, comment, fill and sign, redact, scan and
-organize PDFs; open a picture or start a blank one and export it as an image or a PDF; convert, compress and protect
-files in batches. No account, nothing uploaded, one exe.
+A PDF and image workshop and a handwritten notebook for Windows that works offline: take notes with a pen on lined,
+grid or dotted paper and search your handwriting; edit, draw, comment, fill and sign, redact, scan and organize PDFs;
+open a picture or start a blank one and export it as an image or a PDF; convert, compress and protect files in
+batches. No account, nothing uploaded, one exe.
 
 ![Home](docs/screenshots/home.png)
 
@@ -12,8 +13,11 @@ files in batches. No account, nothing uploaded, one exe.
   anything anywhere. Redact a contract, sign a lease or edit a scan of your passport without it leaving the machine.
 - **No subscription, no daily limits, no watermark.** Everything is free and open source under the MIT License.
 - **An editor, not just a viewer.** Most free PDF apps stop at highlighting and a signature. Sheaf has the tools of a
-  drawing app: a vector pen, point-by-point editing of any shape, eight kinds of pen and brush, erasers, layers and
+  drawing app: a vector pen, point-by-point editing of any shape, nine kinds of pen and brush, erasers, layers and
   groups, turning, flipping and cropping, align and distribute, and pictures you can crop, round, fade and recolour.
+- **Notebooks you write in.** Shelves of notebooks with covers, ruled, grid, dotted, Cornell or music paper, pages that
+  appear as you write, sections, and search that finds your handwriting. Each notebook is an ordinary PDF that saves
+  itself, so it opens in any app.
 - **What you add stays editable.** Save, reopen the PDF in Sheaf later, and every shape, text box and drawing can
   still be moved or changed. Every other app shows the same page, flattened in place.
 - **Real redaction.** Marked words are taken out of the PDF's text, not covered with a box that can be lifted off.
@@ -22,10 +26,59 @@ files in batches. No account, nothing uploaded, one exe.
 - **Fast and small.** One self-contained exe that starts in under a second. Nothing to install, nothing running in the
   background.
 
+## Notes
+
+Home has a **Notebooks** shelf above Recent. **New Notebook** asks for a name, a cover colour, the paper (plain,
+lined, narrow lined, grid, maths grid, dotted, Cornell notes or music, in white, cream, pale blue, pale green or
+dark) and the page size. Notebooks open with the pen ready, on the page you left them at.
+
+- **Saves as you write.** A notebook saves itself a few seconds after you stop (at least every 20 seconds while you
+  keep going), and when its tab closes; the Save button says Saved. Saving writes beside the file and then swaps it
+  in, so a crash or power cut never leaves half a notebook. **Turn Autosave Off** in the bottom bar makes notebooks
+  wait for Save; on an ordinary PDF the same button turns saving-as-you-go on.
+- **Pages as you go.** Below the last page is the next sheet: click it, or just start writing on it, and it becomes a
+  page with the same paper.
+- **Paper.** Choose the ruling, its spacing and its colour for a page in the Properties panel (with nothing chosen), or
+  for several from the Pages bar or a right-click on the thumbnails; **Apply to All Pages** does every blank page.
+  The paper stays editable after saving: reopen the notebook and change it.
+- **Sections.** Right-click a page in the thumbnails and **Start a Section Here**. Sections show as tags on the
+  thumbnails and as bookmarks in every PDF reader.
+- **Shelves.** **New Shelf** makes a folder in the library. Drag a notebook onto a shelf to put it there, and onto
+  **All Notebooks** inside a shelf to take it out; the notebooks slide out of a shelf as it opens and back in as it
+  closes. Right-click a notebook to rename it, change its cover, move it or send it to the Recycle Bin. The library is
+  `Sheaf Notebooks` in your user folder unless you pick another in Settings (a OneDrive folder keeps notebooks on your
+  other PCs too). It isn't in Documents, which Windows' ransomware protection guards against apps it doesn't know.
+- **PDFs as notebooks.** **Add a PDF**, or drop PDFs on the notebooks, to make notebooks of them (copies; the PDFs stay
+  as they are); in an open PDF, **File › Make a Notebook of This**.
+- **Writing with a pen.** Pressure changes the line. Once a pen has been used, fingers scroll and pinch to zoom instead
+  of drawing (**Pen Only** on the pen's bar, or in Settings), and a hand resting on the screen while the pen is near is
+  ignored. Turn the pen over to erase whole strokes; its side button picks the lasso.
+- **Five kept pens.** The pen's bar shows five pens: click one or press 1 to 5. Right-click a slot to keep the pen in
+  use there.
+- **Lasso (Q).** Draw a loop round handwriting to choose it, then drag it, resize it or change its colour.
+- **Ruler, protractor and compass.** On the pen's bar. They lie over the page with real centimetre, inch and degree
+  scales; drag one to move it, turn it by its knob or the mouse wheel, or right-click it to type an angle (or a
+  compass's radius). Write along the ruler's edge for a straight
+  line, from the protractor's centre for a line at a whole number of degrees, round its edge for an arc; open the
+  compass by its pencil end and draw round for a circle or an arc. A label shows the length, angle or radius.
+- **Tidy handwriting.** Choose some writing (the lasso is quickest) and press **Tidy**: each line is levelled, its
+  words set on one baseline at one size with even gaps, on the page's ruled line, and the shake smoothed out; the
+  letters stay yours. **Tidy As You Write** on the pen's bar does it a moment after each pause, and **To Text** turns
+  writing into a text box of what it says. Ctrl+Z undoes any of them.
+- **Drawing tablets.** XP-Pen, Wacom, Huion and other tablets draw with pressure, whether their driver's Windows Ink
+  option is on or off (Sheaf reads the driver's own pressure, through Wintab, when Windows doesn't report it).
+  Windows' pen gestures are off over the page, so holding the pen still never becomes a right-click.
+- **Search your handwriting.** Sheaf reads handwriting with the recogniser built into Windows (offline, in the
+  handwriting languages installed in Windows' language settings) and saves the words under the ink as hidden text, so
+  Edge, Acrobat and other apps find them too. **Ctrl+F** finds words in a file's text, its text boxes and its
+  handwriting; the search box on Home looks inside every notebook and opens the page with the words marked.
+
 ## The editor
 
 Documents open in tabs, each in one of five modes: **Edit**, **Comment**, **Fill & Sign**, **Redact** and **Pages**.
 Switch with the bar at the top, or grab its highlight and flick it to the one you want.
+On an upright or narrow window (a tablet turned portrait), the bars at the top take two rows so every button shows,
+or stay on one row that scrolls sideways (Settings › Toolbars), fading from one layout to the other as the window turns.
 
 | Edit | Fill & Sign | Redact |
 | --- | --- | --- |
@@ -55,6 +108,7 @@ Switch with the bar at the top, or grab its highlight and flick it to the one yo
   - **Crayon:** waxy, with the paper showing through.
   - **Paint Brush:** a row of bristles that run dry towards the end.
   - **Watercolour:** thin washes that deepen where they overlap.
+  - **Calligraphy:** a broad nib at 45°, thick and thin as the stroke turns.
 
   A stylus's pressure changes the width, and every pen looks the same in the saved PDF as on screen. A click leaves a
   dot; Shift+click draws a straight line on from where the last stroke ended.
@@ -205,7 +259,9 @@ language › Language).
 | Ctrl+Tab, Ctrl+] and Ctrl+[, Ctrl+1 … 9 | Next tab, next and previous tab, go to tab |
 | Ctrl+O, Ctrl+S, Ctrl+Shift+S | Open, save, save as |
 | Ctrl+Z, Ctrl+Y | Undo, redo |
-| V, D, H, Z, E | Select, vertex select, hand, zoom, eraser |
+| V, Q, D, H, Z, E | Select, lasso, vertex select, hand, zoom, eraser |
+| 1 … 5 | The five kept pens |
+| Ctrl+F, Enter or F3, Shift+Enter or Shift+F3 | Find text and handwriting, next, previous |
 | T, R, O, Y, L, A, C, P, B, I, X | Text, rectangle, ellipse, triangle, line, arrow, curve, pen, path pen, image, lift (Edit) |
 | M, U, K, N | Highlight, underline, strike through, note (Comment) |
 | S, D, X, C | Signature, date, tick, cross (Fill & Sign) |
@@ -288,7 +344,8 @@ Other command-line options: `Sheaf.exe [files…] [--tool <id>]`, for example `-
 
 | Folder | What's there |
 | --- | --- |
-| `src/Sheaf.Core/Editing` | The document model (pages and the objects added to them), shape geometry and pens (`ShapeGeometry`), paths and their points (`PathEditing`), text with styled words, scripts and fractions (`TextLayout`), quick equation typing (`MathText`), recognising held strokes (`ShapeRecognizer`), pictures (`ImageLook`), opening and saving with the editable layer, form fields, finding text and codes, redaction |
+| `src/Sheaf.Core/Editing` | The document model (pages and the objects added to them), shape geometry and pens (`ShapeGeometry`), paths and their points (`PathEditing`), text with styled words, scripts and fractions (`TextLayout`), quick equation typing (`MathText`), recognising held strokes (`ShapeRecognizer`), pictures (`ImageLook`), opening and saving with the editable layer, paper rulings (`PaperPattern`), form fields, finding text and codes, redaction |
+| `src/Sheaf.Core/Notes` | Notebooks (cover, last page and sections stored in the PDF) and reading handwriting with Windows' recogniser |
 | `src/Sheaf.Core/Scanning`, `Ocr` | Page edges, straightening and filters; writing scans; OCR and the invisible text layer |
 | `src/Sheaf.Core/Pdf`, `Rendering`, `Office` | Page operations, taking text out for redaction (`TextRemover`), stamping, compression, encryption, rendering with Windows.Data.Pdf, Office conversion (`Office/BuiltIn`: Sheaf's own Word, Excel, PowerPoint and PDF to Word converters), OneNote |
 | `src/Sheaf/Shell` | The window: custom title bar with tabs |
@@ -328,7 +385,13 @@ The file list, primary button, progress, cancel, result line and Recent files co
 - Protect PDF uses AES-128: AES-256 PDFs don't open in Windows' built-in PDF engine or in older readers.
 - Paths don't take line ends: turning a line or an arrow into a path (by adding a point, pulling out handles or
   closing it) drops its arrowheads.
-- Page colour applies to blank pages; pages from a PDF keep their own paper.
+- Page colour and ruling apply to blank pages; pages from a PDF keep their own paper.
+- Handwriting search needs a handwriting recogniser for your language in Windows (Settings › Time & language ›
+  Language: the language's options). Words are read a few seconds after you stop writing.
+- Pen-only drawing, palm rejection and the pen's eraser end and side button need a pen and a touch screen, and tablet
+  pressure through Wintab needs a tablet driver; they were built to Windows' pen and touch input and to the Wintab
+  interface but tested here with a mouse only.
+- Tidying straightens and evens handwriting; it doesn't redraw letters in a new hand.
 - While you type in a text box, a fraction shows as a raised top and a lowered bottom; it stacks on the page once you
   finish typing.
 

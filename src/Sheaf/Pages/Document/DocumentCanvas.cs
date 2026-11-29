@@ -19,7 +19,7 @@ internal enum EditTool
     RedactRectangle, RedactEllipse, RedactFreeform, RedactText,
     Triangle, SemiCircle, Pie, Curve, SelectText, LiftRectangle, LiftFreeform,
     Heart, Star, Parallelogram,
-    EraseArea, EraseStroke, LiftPen, VertexSelect, PenPath, Zoom,
+    EraseArea, EraseStroke, LiftPen, VertexSelect, PenPath, Zoom, Lasso,
 }
 
 /// <summary>
@@ -47,7 +47,7 @@ internal sealed class DocumentCanvas : Panel
     int _currentPage, _selectionPage = -1;
 
     // Interaction state
-    enum Drag { None, Pan, Move, Resize, Create, Marquee, Text, Rotate, Erase, PenHandle, Points, PointHandle, ResizeMany, ZoomScrub }
+    enum Drag { None, Pan, Move, Resize, Create, Marquee, Text, Rotate, Erase, PenHandle, Points, PointHandle, ResizeMany, ZoomScrub, Lasso, MathMove, MathTurn, MathPencil }
 
     // Scrubby zoom: the zoom when the press began, and whether the pointer has moved far enough to be dragging.
     float _scrubFrom;
@@ -176,6 +176,32 @@ internal sealed class DocumentCanvas : Panel
     public event EventHandler? Changed;
     public event EventHandler? SelectionChanged;
     public event EventHandler? ViewChanged;
+
+    /// <summary>The "Add Page" sheet after the last page was clicked or written on: a page should be added there now.</summary>
+    public event EventHandler? AddPageRequested;
+
+    // Where the "Add Page" sheet sits in the scrolled content, when there is one.
+    RectangleF? _ghost;
+    bool _showAddPage;
+
+    /// <summary>
+    /// Shows a blank sheet after the last page, as the next page of a notebook: clicking it or starting to write on it
+    /// adds the page, and the writing carries on there.
+    /// </summary>
+    public bool ShowAddPage
+    {
+        get => _showAddPage;
+        set
+        {
+            if (_showAddPage == value) return;
+            _showAddPage = value;
+            Relayout();
+            Invalidate();
+        }
+    }
+
+    /// <summary>Whether a drag is under way (a stroke, a move, a pan), so the document shouldn't be saved mid-gesture.</summary>
+    public bool IsInteracting => _drag != Drag.None || _editor is not null;
     public event EventHandler? ToolFinished;
 
     /// <summary>Something was placed with a one-click tool (a note, a signature, a tick).</summary>
@@ -228,7 +254,7 @@ internal sealed class DocumentCanvas : Panel
             _tool = value;
             _anchors.Clear();
             _vertexHover = null;
-            if (value is not (EditTool.Select or EditTool.VertexSelect)) ClearSelection();
+            if (value is not (EditTool.Select or EditTool.VertexSelect or EditTool.Lasso)) ClearSelection();
             if (_textPick is not null) { _textPick = null; Invalidate(); }
             UpdateCursor(null);
         }
@@ -264,7 +290,7 @@ internal sealed class DocumentCanvas : Panel
     }
 
     /// <summary>The model was replaced or reordered (undo, page edits): keep the scroll position, drop the selection.</summary>
-    public void Reload(EditDocument document)
+    public void Reload(EditDocument document, bool keepOffset = false)
     {
         CommitTextEdit();
         Document = document;
@@ -272,8 +298,9 @@ internal sealed class DocumentCanvas : Panel
         _anchors.Clear();
         _selectionPage = -1;
         float anchor = DocumentFraction();
+        int offset = -AutoScrollPosition.Y;
         Relayout();
-        AutoScrollPosition = new Point(-AutoScrollPosition.X, (int)(anchor * AutoScrollMinSize.Height));
+        AutoScrollPosition = new Point(-AutoScrollPosition.X, keepOffset ? offset : (int)(anchor * AutoScrollMinSize.Height));
         AfterScroll();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -342,8 +369,11 @@ internal sealed class DocumentCanvas : Panel
 
     void AfterScroll()
     {
+        DropBackdrop();
         PositionEditor();
-        Invalidate();
+        _scrollOnly = true;
+        try { Invalidate(); }
+        finally { _scrollOnly = false; }
         UpdateCurrentPage();
         RequestRender();
     }
@@ -356,6 +386,7 @@ internal sealed class DocumentCanvas : Panel
 
     void Relayout()
     {
+        DropBackdrop();
         _pages.Clear();
         if (Document is null || Document.Pages.Count == 0)
         {
@@ -384,6 +415,14 @@ internal sealed class DocumentCanvas : Panel
             _pages.Add(new RectangleF(MathF.Round((column - width) / 2), MathF.Round(y), width, height));
             y += height + Px(PageGap);
         }
+        // The next sheet, the size of the last page, where the new page will appear.
+        _ghost = null;
+        if (_showAddPage)
+        {
+            RectangleF last = _pages[^1];
+            _ghost = new RectangleF(last.X, MathF.Round(y), last.Width, last.Height);
+            y += last.Height + Px(PageGap);
+        }
         AutoScrollMinSize = new Size(contentWidth, (int)(y - Px(PageGap) + Px(PageMargin)));
         ViewChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -401,7 +440,13 @@ internal sealed class DocumentCanvas : Panel
         // Scroll bars appearing change the client size while the layout sets them; lay out again afterwards.
         if (Document is null || _relayoutQueued || !IsHandleCreated) return;
         _relayoutQueued = true;
-        BeginInvoke(RelayoutAfterResize);
+        BeginInvoke(() => { if (_relayoutQueued) RelayoutAfterResize(); });
+    }
+
+    /// <summary>Lays the pages out now for a size change still waiting to be handled.</summary>
+    public void SettleLayout()
+    {
+        if (_relayoutQueued && Visible) RelayoutAfterResize();
     }
 
     void RelayoutAfterResize()
@@ -459,7 +504,7 @@ internal sealed class DocumentCanvas : Panel
     }
 
     /// <summary>A screen point in a page's coordinates, even when it is off the page.</summary>
-    PointF ToPagePointFree(int page, Point screen)
+    PointF ToPagePointFree(int page, PointF screen)
     {
         using Matrix matrix = PageMatrix(page);
         matrix.Invert();
@@ -521,6 +566,7 @@ internal sealed class DocumentCanvas : Panel
                     try { await renderer.RenderAsync(entry, width, cancel); }
                     catch (ToolException) { _failedRenders.Add((entry.Source, entry.SourcePage, width)); }
                     if (cancel.IsCancellationRequested) break;
+                    DropBackdrop();
                     Invalidate();
                 }
             } while (_renderAgain);
@@ -542,9 +588,95 @@ internal sealed class DocumentCanvas : Panel
         return null;
     }
 
+    // While something is being drawn, the view behind it as it was when the drawing began.
+    Bitmap? _backdrop;
+
+    void DropBackdrop()
+    {
+        _backdrop?.Dispose();
+        _backdrop = null;
+    }
+
+    // The pages in view as last drawn, objects and all, so scrolling moves pictures of them instead of drawing every
+    // stroke again (a page of crayon or pencil writing is thousands of short lines). Anything that asks for the view to
+    // be drawn again, other than scrolling, lets them go.
+    sealed record PagePicture(Bitmap Bitmap, PageEntry Entry, Bitmap? Render, SizeF Size, PointF Offset, PageObject? Editing, bool Redactions);
+    readonly Dictionary<int, PagePicture> _pictures = [];
+    bool _scrollOnly;
+    const long MaxPicturePixels = 16_000_000;
+
+    protected override void OnInvalidated(InvalidateEventArgs e)
+    {
+        if (!_scrollOnly) DropPictures();
+        base.OnInvalidated(e);
+    }
+
+    void DropPictures()
+    {
+        foreach (PagePicture picture in _pictures.Values) picture.Bitmap.Dispose();
+        _pictures.Clear();
+    }
+
+    /// <summary>A page and its objects, from its picture when nothing has changed since it was taken.</summary>
+    void DrawPageFast(Graphics g, int index, PageEntry entry, Bitmap? render, RectangleF rect)
+    {
+        var whole = new PointF(MathF.Floor(rect.X), MathF.Floor(rect.Y));
+        var offset = new PointF(rect.X - whole.X, rect.Y - whole.Y);
+        int width = (int)Math.Ceiling(rect.Width + offset.X), height = (int)Math.Ceiling(rect.Height + offset.Y);
+        if (entry.Objects.Count == 0 || width <= 0 || height <= 0 || (long)width * height > MaxPicturePixels)
+        {
+            PagePainter.DrawPage(g, entry, render, rect, item => item != _editing, PreviewRedactions);
+            return;
+        }
+        if (!_pictures.TryGetValue(index, out PagePicture? picture) || picture.Entry != entry || picture.Render != render || picture.Size != rect.Size
+            || picture.Offset != offset || picture.Editing != _editing || picture.Redactions != PreviewRedactions)
+        {
+            picture?.Bitmap.Dispose();
+            var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
+            using (Graphics page = Graphics.FromImage(bitmap))
+                PagePainter.DrawPage(page, entry, render, new RectangleF(offset, rect.Size), item => item != _editing, PreviewRedactions);
+            picture = new PagePicture(bitmap, entry, render, rect.Size, offset, _editing, PreviewRedactions);
+            _pictures[index] = picture;
+        }
+        GraphicsState state = g.Save();
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
+        g.PixelOffsetMode = PixelOffsetMode.Half;
+        g.DrawImage(picture.Bitmap, new Rectangle((int)whole.X, (int)whole.Y, width, height), 0, 0, width, height, GraphicsUnit.Pixel);
+        g.Restore(state);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
+        if (Document is null || Renderer is null)
+        {
+            g.Clear(Theme.Current.Canvas);
+            return;
+        }
+        // Nothing else changes while a stroke or shape is drawn, so the pages and everything on them are drawn once,
+        // when it begins, and copied for each frame after: a page full of handwriting doesn't slow the pen down.
+        if (_drag == Drag.Create && _creating is not null && ClientSize is { Width: > 0, Height: > 0 } size)
+        {
+            if (_backdrop?.Size != size)
+            {
+                DropBackdrop();
+                _backdrop = new Bitmap(size.Width, size.Height, PixelFormat.Format32bppPArgb);
+                using Graphics scene = Graphics.FromImage(_backdrop);
+                PaintScene(scene);
+            }
+            g.DrawImageUnscaled(_backdrop, 0, 0);
+        }
+        else
+        {
+            DropBackdrop();
+            PaintScene(g);
+        }
+        PaintOverlays(g);
+    }
+
+    /// <summary>The pages and what is on them: everything but what is being drawn, chosen or pointed at.</summary>
+    void PaintScene(Graphics g)
+    {
         g.Clear(Theme.Current.Canvas);
         if (Document is null || Renderer is null) return;
         var (first, last) = VisibleRange();
@@ -554,9 +686,16 @@ internal sealed class DocumentCanvas : Panel
             PageEntry entry = Document.Pages[i];
             using (var shadow = new SolidBrush(Color.FromArgb(Theme.IsDark ? 120 : 40, 0, 0, 0)))
                 g.FillRectangle(shadow, rect.X, rect.Y + Px(1), rect.Width, rect.Height + Px(1));
-            PagePainter.DrawPage(g, entry, Renderer.BestCached(entry, RenderWidth(i)), rect, item => item != _editing, PreviewRedactions);
+            DrawPageFast(g, i, entry, Renderer.BestCached(entry, RenderWidth(i)), rect);
             DrawFields(g, i);
         }
+        // Pictures of pages scrolled out of view are let go.
+        foreach (int gone in _pictures.Keys.Where(page => page < first || page > last).ToList())
+        {
+            _pictures[gone].Bitmap.Dispose();
+            _pictures.Remove(gone);
+        }
+        if (_ghost is { } ghost) DrawAddPage(g, ghost);
         // A page still shown from a smaller render gets its sharp one, however the view got here.
         if (!_rendering && NextPageToRender() is not null) RequestRender();
         if (_textPick is { } pick && pick.Page < _pages.Count) DrawTextPick(g, pick.Page, pick.Lines);
@@ -570,13 +709,72 @@ internal sealed class DocumentCanvas : Panel
             foreach (PageObject item in _selection.Where(item => !item.Hidden)) PagePainter.DrawObject(g, item);
             g.Restore(lifted);
         }
+    }
+
+    // Find --------------------------------------------------------------------------------------
+
+    IReadOnlyList<(int Page, RectangleF Box)> _found = [];
+    int _foundCurrent = -1;
+
+    /// <summary>Marks what a search found (boxes in page points), the current one stronger, and scrolls it into view.</summary>
+    public void ShowFound(IReadOnlyList<(int Page, RectangleF Box)> found, int current, bool reveal = true)
+    {
+        _found = found;
+        _foundCurrent = current;
+        if (reveal && current >= 0 && current < found.Count) RevealArea(found[current].Page, found[current].Box);
+        Invalidate();
+    }
+
+    /// <summary>Scrolls so an area of a page is in view, a third of the way down, when it isn't already.</summary>
+    void RevealArea(int page, RectangleF box)
+    {
+        if (page < 0 || page >= _pages.Count) return;
+        RectangleF rect = ToScreen(page, box);
+        int x = -AutoScrollPosition.X, y = -AutoScrollPosition.Y;
+        if (rect.Top < 0 || rect.Bottom > ClientSize.Height) y = Math.Max(0, (int)(rect.Top + y - ClientSize.Height / 3f));
+        if (rect.Left < 0 || rect.Right > ClientSize.Width) x = Math.Max(0, (int)(rect.Left + x - ClientSize.Width / 3f));
+        if (x == -AutoScrollPosition.X && y == -AutoScrollPosition.Y) return;
+        AutoScrollPosition = new Point(x, y);
+        AfterScroll();
+    }
+
+    void DrawFound(Graphics g)
+    {
+        var (first, last) = VisibleRange();
+        for (int i = 0; i < _found.Count; i++)
+        {
+            var (page, box) = _found[i];
+            if (page < first || page > last || page >= _pages.Count) continue;
+            RectangleF rect = RectangleF.Inflate(ToScreen(page, box), Px(2), Px(1));
+            bool current = i == _foundCurrent;
+            using var fill = new SolidBrush(current ? Color.FromArgb(110, 249, 115, 22) : Color.FromArgb(80, 250, 204, 21));
+            g.FillRectangle(fill, rect);
+            if (current)
+            {
+                using var edge = new Pen(Color.FromArgb(234, 88, 12), Px(2));
+                g.DrawRectangle(edge, rect.X, rect.Y, rect.Width, rect.Height);
+            }
+        }
+    }
+
+    /// <summary>What goes over the pages: the stroke being drawn, the selection, boxes, loops and cursors.</summary>
+    void PaintOverlays(Graphics g)
+    {
+        if (_found.Count > 0) DrawFound(g);
         if (_creating is not null && _dragPage >= 0) DrawCreating(g);
         if (Tool == EditTool.VertexSelect && !_hideSelection) DrawPoints(g);
         else if (_selectionPage >= 0 && _selectionPage < _pages.Count && !_hideSelection) DrawSelection(g);
         if (_marquee is { } marquee) DrawMarquee(g, marquee);
+        if (_lasso is { Count: > 1 } && _dragPage >= 0 && _dragPage < _pages.Count) DrawLasso(g);
         if (_eraserAt is { } eraser && Tool is EditTool.EraseArea or EditTool.EraseStroke) DrawEraser(g, eraser);
         if (_penPath is { Count: > 0 } && _penPage < _pages.Count) DrawPenPath(g);
         if (_picking is not null && !_hideSelection) DrawLoupe(g);
+        if (_math.Shown != MathTool.None)
+        {
+            _math.Scale(Px, PixelsPerPoint);
+            _math.Paint(g, ClientSize, AppFonts.Small);
+        }
+        if (_readout is { } readout) _math.PaintReadout(g, readout, _readoutAt, AppFonts.Small);
     }
 
     /// <summary>The eraser under the pointer: a ring its size (the stroke eraser's is small: it only has to touch).</summary>
@@ -1341,6 +1539,12 @@ internal sealed class DocumentCanvas : Panel
             }
             if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
         }
+        if (any && _selection.All(IsWriting))
+        {
+            Add("Tidy Handwriting", () => TidyRequested?.Invoke(this, EventArgs.Empty));
+            Add("Convert to Text", () => ConvertToTextRequested?.Invoke(this, EventArgs.Empty));
+            menu.Items.Add(new ToolStripSeparator());
+        }
         if (any)
         {
             Add("Cut", Cut, "Ctrl+X", movable);
@@ -1576,10 +1780,202 @@ internal sealed class DocumentCanvas : Panel
 
     // Mouse -------------------------------------------------------------------------------------
 
+    /// <summary>The "Add Page" sheet: a dashed outline the size of a page, with what it does written at the top.</summary>
+    void DrawAddPage(Graphics g, RectangleF ghost)
+    {
+        ghost.Offset(AutoScrollPosition.X, AutoScrollPosition.Y);
+        if (ghost.Bottom < 0 || ghost.Top > ClientSize.Height) return;
+        Palette p = Theme.Current;
+        SmoothingMode smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var dashed = new Pen(p.Line2, Px(1)) { DashStyle = DashStyle.Dash })
+            g.DrawRectangle(dashed, ghost.X, ghost.Y, ghost.Width, ghost.Height);
+        g.SmoothingMode = smoothing;
+        int icon = Px(28), top = (int)ghost.Y + Px(48);
+        Icons.Draw(g, "plus", new Rectangle((int)(ghost.X + (ghost.Width - icon) / 2), top, icon, icon), p.Text2);
+        var line = new Rectangle((int)ghost.X, top + icon + Px(10), (int)ghost.Width, AppFonts.BodyMedium.Height + Px(4));
+        TextRenderer.DrawText(g, "Add Page", AppFonts.BodyMedium, line, p.Text, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+        line.Offset(0, line.Height + Px(2));
+        TextRenderer.DrawText(g, "Click here or start writing", AppFonts.Small, line, p.Text3, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix);
+    }
+
+    bool OnAddPage(Point location)
+    {
+        if (_ghost is not { } ghost) return false;
+        ghost.Offset(AutoScrollPosition.X, AutoScrollPosition.Y);
+        return ghost.Contains(location);
+    }
+
+    // Math tools -----------------------------------------------------------------------------------
+
+    readonly MathTools _math = new();
+    // What the pen follows in the stroke under way, and how far round an arc it has gone (radians, unwrapped).
+    MathGuide? _guide;
+    double _arcFrom, _arcTo;
+    Point _mathPress;
+    float _mathTurnFrom;
+    // A measurement shown by the pointer while a tool is used: a length, an angle, a radius.
+    string? _readout;
+    PointF _readoutAt;
+
+    public MathTool MathToolShown => _math.Shown;
+
+    /// <summary>Pen strokes: what can be tidied or turned into text (not highlighter, not shapes).</summary>
+    public static bool IsWriting(PageObject item) => item.Kind == MarkKind.Ink && item.Pen != PenKind.Highlighter && !item.Hidden;
+
+    public event EventHandler? TidyRequested;
+
+    public event EventHandler? ConvertToTextRequested;
+
+    public event EventHandler? MathToolChanged;
+
+    /// <summary>Shows a ruler, protractor or compass over the page; showing the one already there puts it away.</summary>
+    public void ShowMath(MathTool tool)
+    {
+        _math.Scale(Px, PixelsPerPoint);
+        _math.Show(_math.Shown == tool ? MathTool.None : tool, ClientSize);
+        MathToolChanged?.Invoke(this, EventArgs.Empty);
+        Announce(_math.Shown == MathTool.None ? "Put the tool away." : $"{_math.Shown} on the page. Drag it to move it, turn it by its knob, and draw along it with the pen.");
+        Invalidate();
+    }
+
+    /// <summary>Lays the stroke under way along the tool's edge, ray or circle, up to the pointer.</summary>
+    void GuideStroke(Point location, bool starting)
+    {
+        if (_creating is null || _guide is null || _dragPage < 0) return;
+        List<PointF> screen;
+        switch (_guide)
+        {
+            case EdgeGuide edge:
+            {
+                PointF a = edge.Project(_pressScreen), b = edge.Project(location);
+                screen = [a, b];
+                _readout = _math.Centimetres(MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y)));
+                break;
+            }
+            case RayGuide ray:
+            {
+                // Degrees up from the protractor's base line, whole ones only, out to where the pointer is.
+                double pointer = Math.Atan2(location.Y - ray.Centre.Y, location.X - ray.Centre.X) * 180 / Math.PI;
+                double up = Math.Round(Normalize(ray.BaseDegrees - pointer));
+                double along = (ray.BaseDegrees - up) * Math.PI / 180;
+                float length = MathF.Sqrt(MathF.Pow(location.X - ray.Centre.X, 2) + MathF.Pow(location.Y - ray.Centre.Y, 2));
+                screen = [ray.Centre, new PointF(ray.Centre.X + length * (float)Math.Cos(along), ray.Centre.Y + length * (float)Math.Sin(along))];
+                _readout = $"{Math.Abs(up):0}°";
+                break;
+            }
+            case ArcGuide arc:
+            {
+                double now = Math.Atan2(location.Y - arc.Centre.Y, location.X - arc.Centre.X);
+                if (starting) _arcFrom = _arcTo = now;
+                else
+                {
+                    // Followed round continuously, so a whole circle is one stroke; never more than once round.
+                    double step = Math.IEEERemainder(now - _arcTo, Math.PI * 2);
+                    _arcTo = _arcFrom + Math.Clamp(_arcTo + step - _arcFrom, -Math.PI * 2, Math.PI * 2);
+                }
+                double sweep = _arcTo - _arcFrom;
+                int count = Math.Max(2, (int)Math.Ceiling(Math.Abs(sweep) / (Math.PI / 90)) + 1);
+                screen = [.. Enumerable.Range(0, count).Select(i =>
+                {
+                    double a = _arcFrom + sweep * i / (count - 1);
+                    return new PointF(arc.Centre.X + arc.Radius * (float)Math.Cos(a), arc.Centre.Y + arc.Radius * (float)Math.Sin(a));
+                })];
+                if (_math.Shown == MathTool.Compass) _math.CompassAngle = (float)(_arcTo * 180 / Math.PI);
+                string degrees = $"{Math.Abs(sweep) * 180 / Math.PI:0}°";
+                _readout = _math.Shown == MathTool.Compass ? $"r {_math.Centimetres(arc.Radius)} · {degrees}" : degrees;
+                break;
+            }
+            default: return;
+        }
+        _creating.Strokes = [[.. screen.Select(point => ToPagePointFree(_dragPage, point))]];
+        if (_creating.Pressures.Count == 1)
+        {
+            float pressure = Pressure ?? (_creating.Pressures[0].Count > 0 ? _creating.Pressures[0][0] : 0.5f);
+            _creating.Pressures = [[.. _creating.Strokes[0].Select(_ => pressure)]];
+        }
+        _creating.FitToStrokes();
+        _readoutAt = new PointF(location.X + Px(16), location.Y - Px(34));
+        Invalidate();
+    }
+
+    static double Normalize(double degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
+
+    /// <summary>A right-click on a math tool: its angle typed in, levelled, or the tool put away.</summary>
+    void ShowMathMenu(Point location)
+    {
+        ContextMenuStrip menu = Menus.Create();
+        if (_math.Shown is MathTool.Ruler or MathTool.Protractor)
+        {
+            menu.Items.Add(Menus.Item("Set Angle…", () =>
+            {
+                if (Pages.NumberDialog.Ask(FindForm(), $"{_math.Shown} Angle", "Degrees from level: up is positive, down is negative.", "Angle", _math.Tilt, -360, 360, "Turn") is float angle)
+                {
+                    _math.TurnTo(-angle);
+                    Invalidate();
+                }
+            }));
+            menu.Items.Add(Menus.Item("Make Level (0°)", () => { _math.TurnTo(0); Invalidate(); }));
+        }
+        if (_math.Shown == MathTool.Compass)
+            menu.Items.Add(Menus.Item("Set Radius…", () =>
+            {
+                float cm = _math.CompassRadius / PixelsPerPoint / (72 / 2.54f);
+                if (Pages.NumberDialog.Ask(FindForm(), "Compass Radius", "In centimetres on the page.", "Radius", MathF.Round(cm, 1), 0.3f, 40, "Set") is float radius)
+                {
+                    _math.CompassRadius = radius * (72 / 2.54f) * PixelsPerPoint;
+                    Invalidate();
+                }
+            }));
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Menus.Item($"Put the {_math.Shown} Away", () => ShowMath(MathTool.None)));
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        Menus.Show(menu, this, location);
+    }
+
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
         if (_editor is not null && !_editor.Bounds.Contains(e.Location)) CommitTextEdit();
+        // A math tool on the page: its body moves it, its knob turns it, and a pen stroke started at its edge follows it.
+        _guide = null;
+        if (_math.Shown != MathTool.None && e.Button == MouseButtons.Right)
+        {
+            _math.Scale(Px, PixelsPerPoint);
+            if (_math.HitTest(e.Location, ClientSize, out _) is not MathTools.Part.None and not MathTools.Part.Edge and not MathTools.Part.Arc)
+            {
+                ShowMathMenu(e.Location);
+                return;
+            }
+        }
+        if (_math.Shown != MathTool.None && e.Button == MouseButtons.Left && !_spaceDown && Tool is not (EditTool.Hand or EditTool.Zoom))
+        {
+            _math.Scale(Px, PixelsPerPoint);
+            _pressScreen = e.Location;
+            switch (_math.HitTest(e.Location, ClientSize, out MathGuide? guide))
+            {
+                case MathTools.Part.Close:
+                    ShowMath(MathTool.None);
+                    return;
+                case MathTools.Part.Body or MathTools.Part.Pin:
+                    _drag = Drag.MathMove;
+                    _mathPress = e.Location;
+                    return;
+                case MathTools.Part.Turn:
+                    _drag = Drag.MathTurn;
+                    _mathPress = e.Location;
+                    _mathTurnFrom = _math.Angle;
+                    return;
+                case MathTools.Part.Pencil:
+                    _drag = Drag.MathPencil;
+                    return;
+                case MathTools.Part.Edge or MathTools.Part.Centre or MathTools.Part.Arc when Tool == EditTool.Draw:
+                    _guide = guide;
+                    break;
+            }
+        }
+        // The next page is made where the sheet was, before the press is handled, so the stroke starts on it.
+        if (e.Button == MouseButtons.Left && Tool is not (EditTool.Hand or EditTool.Zoom) && !_spaceDown && OnAddPage(e.Location)) AddPageRequested?.Invoke(this, EventArgs.Empty);
         Focus();
         _pressScreen = e.Location;
         // The hand picks text when dragged across it, as Select does; elsewhere it moves the view.
@@ -1619,7 +2015,7 @@ internal sealed class DocumentCanvas : Panel
             ShowTextMenu(e.Location);
             return;
         }
-        if (e.Button == MouseButtons.Right && Document is not null && Tool is EditTool.Select or EditTool.Hand or EditTool.VertexSelect)
+        if (e.Button == MouseButtons.Right && Document is not null && Tool is EditTool.Select or EditTool.Hand or EditTool.VertexSelect or EditTool.Lasso)
         {
             _menuPiece = null;
             // With Vertex Select, a right-click on a point picks it; on the outline between two, it can add one there.
@@ -1676,7 +2072,27 @@ internal sealed class DocumentCanvas : Panel
             return;
         }
 
-        if (Tool == EditTool.Select)
+        // The lasso draws a loop round what to choose. A press on what it chose moves or resizes that instead, as
+        // Select would, so writing can be picked up and carried without changing tools.
+        bool lassoHandle = Tool == EditTool.Lasso && (_selection.Count > 1 && ManyHandleAt(e.Location) is not null || HandleAt(e.Location) >= 0);
+        if (Tool == EditTool.Lasso && !lassoHandle)
+        {
+            if (!ToPage(e.Location, out int loopPage, out PointF loopStart)) { ClearSelection(); return; }
+            if (loopPage == _selectionPage && OnChosen(loopPage, loopStart))
+            {
+                _drag = Drag.Move;
+                _dragPage = loopPage;
+                _pressPage = _lastPage = loopStart;
+                return;
+            }
+            ClearSelection();
+            _drag = Drag.Lasso;
+            _dragPage = loopPage;
+            _lasso = [loopStart];
+            return;
+        }
+
+        if (Tool == EditTool.Select || lassoHandle)
         {
             if (_selection.Count > 1 && ManyBox() is { } box && ManyHandleAt(e.Location) is int corner)
             {
@@ -1783,6 +2199,12 @@ internal sealed class DocumentCanvas : Panel
             _snapped = false;
             _holdAnchor = e.Location;
             _holdTimer.Stop();
+            if (_guide is not null)
+            {
+                GuideStroke(e.Location, starting: true);
+                _drag = Drag.Create;
+                return;
+            }
             // A highlighter follows the lines of text it crosses, and the pointer's own path elsewhere.
             _marking = _creating.Pen == PenKind.Highlighter && IsOverText is not null ? [new HighlightRun(IsOverText(target, start), start)] : null;
             // Shift and a click: a straight line on from where the last stroke ended.
@@ -1968,6 +2390,30 @@ internal sealed class DocumentCanvas : Panel
                 return;
             case Drag.Marquee:
                 UpdateMarquee(e.Location);
+                return;
+            case Drag.MathMove:
+                _math.Move(new SizeF(e.X - _mathPress.X, e.Y - _mathPress.Y));
+                _mathPress = e.Location;
+                Invalidate();
+                return;
+            case Drag.MathTurn:
+                _math.Turn(_mathPress, e.Location, _mathTurnFrom, ModifierKeys.HasFlag(Keys.Shift));
+                _readout = $"{_math.Tilt:0}°";
+                _readoutAt = new PointF(e.X + Px(16), e.Y - Px(34));
+                Invalidate();
+                return;
+            case Drag.MathPencil:
+                _math.SetPencil(e.Location);
+                _readout = "r " + _math.Centimetres(_math.CompassRadius);
+                _readoutAt = new PointF(e.X + Px(16), e.Y - Px(34));
+                Invalidate();
+                return;
+            case Drag.Lasso:
+                if (_lasso is null) return;
+                PointF along = ToPagePointFree(_dragPage, e.Location);
+                if (ToScreen(_dragPage, _lasso[^1]) is var previous && Math.Abs(previous.X - e.X) + Math.Abs(previous.Y - e.Y) < Px(3)) return;
+                _lasso.Add(along);
+                Invalidate();
                 return;
             case Drag.Erase:
                 PointF to = ToPagePoint(_dragPage, e.Location);
@@ -3017,6 +3463,9 @@ internal sealed class DocumentCanvas : Panel
                 _creating.Strokes[0] = [_pressPage, new PointF((_pressPage.X + point.X) / 2, (_pressPage.Y + point.Y) / 2), point];
                 ShapeGeometry.Fit(_creating);
                 break;
+            case EditTool.Draw when _guide is not null:
+                GuideStroke(e.Location, starting: false);
+                break;
             case EditTool.Draw when _marking is not null:
                 ExtendMarking(point);
                 break;
@@ -3129,18 +3578,207 @@ internal sealed class DocumentCanvas : Panel
         Announce($"Snapped to {ToolStyles.Describe(shape).ToLowerInvariant()}.");
     }
 
-    float? Pressure => Environment.TickCount64 - _penAt < 250 ? _penPressure : null;
+    // From Windows Ink (a pen screen, or a tablet in Windows Ink mode), else from a tablet driver through Wintab.
+    float? Pressure => Environment.TickCount64 - _penAt < 250 ? _penPressure : Platform.Wintab.Pressure;
+
+    // The lasso ----------------------------------------------------------------------------------
+
+    // The loop being drawn, in page points of _dragPage.
+    List<PointF>? _lasso;
+
+    /// <summary>Whether a point of the selection's page is on something chosen, or inside the box round several.</summary>
+    bool OnChosen(int page, PointF point) =>
+        _selection.Count > 0 && (HitObject(page, point) is { } hit && _selection.Contains(hit)
+            || ManyBox() is { } box && box.Contains(point)
+            || _selection.Count == 1 && ShapeGeometry.VisibleBounds(_selection[0]).Contains(point));
+
+    void DrawLasso(Graphics g)
+    {
+        PointF[] loop = [.. _lasso!.Select(point => ToScreen(_dragPage, point))];
+        SmoothingMode smoothing = g.SmoothingMode;
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        using (var fill = new SolidBrush(Color.FromArgb(24, Theme.Current.Accent))) g.FillPolygon(fill, loop);
+        using (var edge = new Pen(Theme.Current.Accent, Px(1)) { DashStyle = DashStyle.Dash }) g.DrawPolygon(edge, loop);
+        g.SmoothingMode = smoothing;
+    }
+
+    /// <summary>Chooses what lies mostly inside the loop: most of a drawing's points, or most of a box's corners and middle.</summary>
+    void FinishLasso()
+    {
+        List<PointF>? loop = _lasso;
+        _lasso = null;
+        Invalidate();
+        if (loop is not { Count: >= 3 } || Document is null || _dragPage < 0 || _dragPage >= Document.Pages.Count) return;
+        var chosen = Document.Pages[_dragPage].Objects.Where(item => !item.Hidden && !item.Locked && MostlyInside(item, loop)).ToList();
+        Select(chosen.Count == 0 ? -1 : _dragPage, chosen);
+        Announce(chosen.Count == 0 ? "Nothing inside the loop." : $"Chose {Words.Count(chosen.Count, "object", "objects")}.");
+    }
+
+    static bool MostlyInside(PageObject item, List<PointF> loop)
+    {
+        List<PointF> samples = item.Strokes.Count > 0 && item.Kind is MarkKind.Ink or MarkKind.Path or MarkKind.Spline or MarkKind.Line or MarkKind.Arrow
+            ? [.. item.Strokes.SelectMany(stroke => stroke)]
+            : [];
+        if (samples.Count == 0)
+        {
+            RectangleF b = item.Bounds;
+            samples = [.. ShapeGeometry.ToPage(item, new(b.Left, b.Top), new(b.Right, b.Top), new(b.Right, b.Bottom), new(b.Left, b.Bottom), new(b.Left + b.Width / 2, b.Top + b.Height / 2))];
+        }
+        int step = Math.Max(1, samples.Count / 120), checkedCount = 0, inside = 0;
+        for (int i = 0; i < samples.Count; i += step, checkedCount++)
+            if (Inside(loop, samples[i])) inside++;
+        return inside >= checkedCount * 0.6;
+    }
+
+    /// <summary>Whether a point is inside a closed loop (the even-odd rule: a ray from it crosses the edge an odd number of times).</summary>
+    static bool Inside(List<PointF> loop, PointF point)
+    {
+        bool inside = false;
+        for (int i = 0, j = loop.Count - 1; i < loop.Count; j = i++)
+        {
+            PointF a = loop[i], b = loop[j];
+            if ((a.Y > point.Y) != (b.Y > point.Y) && point.X < (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
+        }
+        return inside;
+    }
+
+    // Pens and fingers ---------------------------------------------------------------------------
+
+    /// <summary>
+    /// Fingers scroll and pinch-zoom the view instead of drawing, so a pen does the writing. Off, a finger draws as
+    /// the mouse does. Either way, a hand resting on the screen while the pen is near does nothing.
+    /// </summary>
+    public bool PenOnly { get; set; }
+
+    /// <summary>A pen touched or hovered over the page (raised each time; the first time turns pen-only drawing on).</summary>
+    public event EventHandler? PenUsed;
+
+    // How long after the pen was last near that touch still counts as the hand holding it.
+    const int PalmMs = 600;
+    long _penNearUntil;
+    readonly Dictionary<uint, Point> _touches = [];
+    float _pinchFrom, _pinchZoom;
+    // The tool the pen's eraser end stood in for, to go back to when it lifts.
+    EditTool? _beforeEraserEnd;
 
     protected override void WndProc(ref Message m)
     {
-        const int WM_POINTERUPDATE = 0x0245, WM_POINTERDOWN = 0x0246;
-        if (m.Msg is WM_POINTERUPDATE or WM_POINTERDOWN && Platform.Native.PenPressure((uint)(m.WParam.ToInt64() & 0xFFFF)) is float pressure)
+        const int WM_POINTERUPDATE = 0x0245, WM_POINTERLAST = 0x024C, WM_TABLET_QUERYSYSTEMGESTURESTATUS = 0x02CC;
+        if (m.Msg == WM_TABLET_QUERYSYSTEMGESTURESTATUS)
         {
-            _penPressure = pressure;
-            _penAt = Environment.TickCount64;
+            m.Result = Platform.Native.NoPenGestures;
+            return;
         }
-        // Passed on either way, so Windows still turns pen input into the mouse messages the tools use.
+        // Passed on unless a finger is being kept from drawing, so Windows still turns pen input into the mouse
+        // messages the tools use.
+        if (m.Msg is >= WM_POINTERUPDATE and <= WM_POINTERLAST && Pointer(ref m)) return;
         base.WndProc(ref m);
+    }
+
+    /// <summary>Reads a pointer message; returns true when it was a finger that was dealt with here.</summary>
+    bool Pointer(ref Message m)
+    {
+        const int WM_POINTERUPDATE = 0x0245, WM_POINTERDOWN = 0x0246, WM_POINTERUP = 0x0247, WM_POINTERCAPTURECHANGED = 0x024C;
+        uint id = (uint)(m.WParam.ToInt64() & 0xFFFF);
+        Platform.Native.PointerState state = Platform.Native.Pointer(id);
+        long now = Environment.TickCount64;
+        if (state.Kind == Platform.Native.PointerKind.Pen)
+        {
+            _penNearUntil = now + PalmMs;
+            if (state.Pressure is float pressure && m.Msg is WM_POINTERUPDATE or WM_POINTERDOWN)
+            {
+                _penPressure = pressure;
+                _penAt = now;
+            }
+            if (m.Msg == WM_POINTERDOWN)
+            {
+                PenUsed?.Invoke(this, EventArgs.Empty);
+                _touches.Clear();
+                // Turned over, the pen erases whole strokes until it lifts; its barrel button picks the lasso.
+                if (state.Eraser && Tool != EditTool.EraseStroke && _drag == Drag.None)
+                {
+                    _beforeEraserEnd = Tool;
+                    Tool = EditTool.EraseStroke;
+                    ToolFinished?.Invoke(this, EventArgs.Empty);
+                }
+                else if (state.Barrel && Tool != EditTool.Lasso && _drag == Drag.None)
+                {
+                    Tool = EditTool.Lasso;
+                    ToolFinished?.Invoke(this, EventArgs.Empty);
+                }
+            }
+            else if (m.Msg == WM_POINTERUP && _beforeEraserEnd is { } before)
+            {
+                _beforeEraserEnd = null;
+                // After the mouse-up Windows makes from this, so the erasing finishes with the eraser.
+                BeginInvoke(() =>
+                {
+                    Tool = before;
+                    ToolFinished?.Invoke(this, EventArgs.Empty);
+                });
+            }
+            return false;
+        }
+        if (state.Kind != Platform.Native.PointerKind.Touch) return false;
+        // A palm resting while the pen is near: nothing happens.
+        if (now < _penNearUntil)
+        {
+            _touches.Remove(id);
+            m.Result = IntPtr.Zero;
+            return true;
+        }
+        if (!PenOnly) return false;
+        var screen = new Point((short)(m.LParam.ToInt64() & 0xFFFF), (short)((m.LParam.ToInt64() >> 16) & 0xFFFF));
+        Point at = PointToClient(screen);
+        switch (m.Msg)
+        {
+            case WM_POINTERDOWN:
+                _touches[id] = at;
+                if (_touches.Count == 2) StartPinch();
+                break;
+            case WM_POINTERUPDATE when _touches.TryGetValue(id, out Point was):
+                if (_touches.Count == 1)
+                {
+                    _touches[id] = at;
+                    ScrollTo(-AutoScrollPosition.X - (at.X - was.X), -AutoScrollPosition.Y - (at.Y - was.Y));
+                }
+                else
+                {
+                    var (fromMiddle, _) = Pinch();
+                    _touches[id] = at;
+                    var (middle, spread) = Pinch();
+                    // Two fingers: the view follows their middle and zooms by how far apart they've moved.
+                    ScrollTo(-AutoScrollPosition.X - (int)(middle.X - fromMiddle.X), -AutoScrollPosition.Y - (int)(middle.Y - fromMiddle.Y));
+                    if (_pinchFrom > 0) ZoomAt(_pinchZoom * spread / _pinchFrom, Point.Round(middle));
+                }
+                break;
+            case WM_POINTERUP or WM_POINTERCAPTURECHANGED:
+                _touches.Remove(id);
+                if (_touches.Count == 2) StartPinch();
+                break;
+        }
+        m.Result = IntPtr.Zero;
+        return true;
+    }
+
+    /// <summary>The middle of the first two fingers down and how far apart they are.</summary>
+    (PointF Middle, float Spread) Pinch()
+    {
+        var two = _touches.Values.Take(2).ToArray();
+        if (two.Length < 2) return (two.Length == 1 ? two[0] : PointF.Empty, 0);
+        return (new PointF((two[0].X + two[1].X) / 2f, (two[0].Y + two[1].Y) / 2f), MathF.Sqrt(MathF.Pow(two[0].X - two[1].X, 2) + MathF.Pow(two[0].Y - two[1].Y, 2)));
+    }
+
+    void StartPinch()
+    {
+        _pinchFrom = Pinch().Spread;
+        _pinchZoom = _zoom;
+    }
+
+    void ScrollTo(int x, int y)
+    {
+        AutoScrollPosition = new Point(Math.Max(0, x), Math.Max(0, y));
+        AfterScroll();
     }
 
     static PointF Snap45(PointF from, PointF to)
@@ -3157,6 +3795,12 @@ internal sealed class DocumentCanvas : Panel
         _drag = Drag.None;
         _holdTimer.Stop();
         if (drag == Drag.Create) CommitCreating();
+        if (_readout is not null || _guide is not null)
+        {
+            _readout = null;
+            _guide = null;
+            Invalidate();
+        }
         else if (drag == Drag.Erase) FinishErasing();
         else if (drag is Drag.Points or Drag.PointHandle) FinishPointDrag();
         else if (drag == Drag.Text && _textPick is not null) Announce("Text picked. Press Ctrl+C to copy it.");
@@ -3184,6 +3828,7 @@ internal sealed class DocumentCanvas : Panel
             else FinishChange();
         }
         else if (drag == Drag.Marquee) FinishMarquee();
+        else if (drag == Drag.Lasso) FinishLasso();
         UpdateCursor(e.Location);
     }
 
@@ -3372,12 +4017,22 @@ internal sealed class DocumentCanvas : Panel
             Cursor = Cursors.Cross;
             return;
         }
+        if (_math.Shown != MathTool.None && location is { } pointer && Tool is not (EditTool.Hand or EditTool.Zoom))
+        {
+            _math.Scale(Px, PixelsPerPoint);
+            switch (_math.HitTest(pointer, ClientSize, out _))
+            {
+                case MathTools.Part.Body or MathTools.Part.Pin: Cursor = Cursors.SizeAll; return;
+                case MathTools.Part.Turn or MathTools.Part.Close or MathTools.Part.Pencil: Cursor = Cursors.Hand; return;
+            }
+        }
         Cursor = Tool switch
         {
             EditTool.Hand => location is { } over && TextUnder(over) is not null ? Cursors.IBeam : Cursors.Hand,
             EditTool.Text or EditTool.Date or EditTool.RedactText or EditTool.SelectText => Cursors.IBeam,
             EditTool.Select => SelectCursor(location),
             EditTool.VertexSelect => VertexCursor(location),
+            EditTool.Lasso => location is { } at && ToPage(at, out int page, out PointF point) && page == _selectionPage && OnChosen(page, point) ? Cursors.SizeAll : Cursors.Cross,
             EditTool.Zoom => CursorArt.Zoom(DeviceDpi, zoomIn: !ModifierKeys.HasFlag(Keys.Alt)),
             _ => Cursors.Cross,
         };
@@ -3429,6 +4084,13 @@ internal sealed class DocumentCanvas : Panel
     protected override void OnMouseWheel(MouseEventArgs e)
     {
         if (e is HandledMouseEventArgs handled) handled.Handled = true;
+        // Over a ruler or protractor the wheel turns it, a degree a notch (15 with Shift).
+        if (_math.Shown is MathTool.Ruler or MathTool.Protractor && !ModifierKeys.HasFlag(Keys.Control) && _math.HitTest(e.Location, ClientSize, out _) == MathTools.Part.Body)
+        {
+            _math.TurnBy(Math.Sign(e.Delta) * (ModifierKeys.HasFlag(Keys.Shift) ? 15 : 1));
+            Invalidate();
+            return;
+        }
         if (ModifierKeys.HasFlag(Keys.Control))
         {
             // Towards or away from the point under the pointer, as a magnifier does.
@@ -3987,6 +4649,7 @@ internal sealed class DocumentCanvas : Panel
     {
         base.OnHandleCreated(e);
         NativeTheme();
+        Platform.Native.QuietPen(Handle);
     }
 
     protected override void Dispose(bool disposing)
@@ -3998,6 +4661,8 @@ internal sealed class DocumentCanvas : Panel
             _editorFont?.Dispose();
             _pickView?.Dispose();
             _holdTimer.Dispose();
+            DropBackdrop();
+            DropPictures();
         }
         base.Dispose(disposing);
     }

@@ -101,13 +101,45 @@ internal static partial class Native
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetPointerPenInfo(uint pointerId, out PointerPenInfo info);
 
-    /// <summary>How hard a stylus presses (0 to 1), or null when the pointer isn't a pen that reports it.</summary>
-    public static float? PenPressure(uint pointerId)
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetWindowFeedbackSetting(IntPtr window, int feedback, uint flags, uint size, ref int value);
+
+    /// <summary>
+    /// Stops Windows' pen gestures over a drawing surface: no right-click after holding the pen still, no ripple on a
+    /// tap, no flicks. They delay strokes and turn a pause in writing into a menu.
+    /// </summary>
+    public static void QuietPen(IntPtr window)
     {
-        const uint Pen = 3, PressureReported = 1;
-        if (!GetPointerType(pointerId, out uint type) || type != Pen) return null;
-        if (!GetPointerPenInfo(pointerId, out PointerPenInfo info) || (info.PenMask & PressureReported) == 0) return null;
-        return Math.Clamp(info.Pressure / 1024f, 0, 1);
+        // Barrel, tap, double-tap, press-and-hold and right-tap feedback for pens.
+        for (int feedback = 2; feedback <= 6; feedback++)
+        {
+            int off = 0;
+            try { SetWindowFeedbackSetting(window, feedback, 0, sizeof(int), ref off); }
+            catch (EntryPointNotFoundException) { return; }
+        }
+    }
+
+    /// <summary>The answer to WM_TABLET_QUERYSYSTEMGESTURESTATUS that turns off press-and-hold, tap feedback and flicks.</summary>
+    public const int NoPenGestures = 0x00000001 | 0x00000008 | 0x00000010 | 0x00010000;
+
+    public enum PointerKind { Other, Touch, Pen, Mouse }
+
+    /// <summary>
+    /// What a pointer is and, for a pen, how hard it presses (0 to 1, or null when it doesn't say) and whether its
+    /// eraser end is down or its barrel button held.
+    /// </summary>
+    public readonly record struct PointerState(PointerKind Kind, float? Pressure = null, bool Eraser = false, bool Barrel = false);
+
+    public static PointerState Pointer(uint pointerId)
+    {
+        const uint Touch = 2, Pen = 3, Mouse = 4, PressureReported = 1, BarrelFlag = 1, InvertedFlag = 2, EraserFlag = 4;
+        if (!GetPointerType(pointerId, out uint type)) return new(PointerKind.Other);
+        if (type == Touch) return new(PointerKind.Touch);
+        if (type == Mouse) return new(PointerKind.Mouse);
+        if (type != Pen || !GetPointerPenInfo(pointerId, out PointerPenInfo info)) return new(PointerKind.Other);
+        float? pressure = (info.PenMask & PressureReported) == 0 ? null : Math.Clamp(info.Pressure / 1024f, 0, 1);
+        return new(PointerKind.Pen, pressure, (info.PenFlags & (InvertedFlag | EraserFlag)) != 0, (info.PenFlags & BarrelFlag) != 0);
     }
 
     [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]

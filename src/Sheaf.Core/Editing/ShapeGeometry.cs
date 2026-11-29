@@ -408,6 +408,9 @@ public static class ShapeGeometry
                 case PenKind.Watercolor:
                     Wash(pieces, points, Mix(seed, s), width);
                     break;
+                case PenKind.Calligraphy:
+                    Nib(pieces, points, pressure, PenWidth(item));
+                    break;
                 default:
                     Varying(pieces, points, pressure, width, 1, taper: false);
                     break;
@@ -425,8 +428,31 @@ public static class ShapeGeometry
         PenKind.Crayon => item.StrokeWidth * 2.6f,
         PenKind.PaintBrush => item.StrokeWidth * 2.8f,
         PenKind.Watercolor => item.StrokeWidth * 3,
+        PenKind.Calligraphy => item.StrokeWidth * 3,
         _ => item.StrokeWidth,
     };
+
+    /// <summary>
+    /// A broad nib held at 45°, as a calligraphy pen is: wide where the stroke runs across the nib's edge, a hairline
+    /// where it runs along it, the width easing from one to the other; pressing harder widens it as well.
+    /// </summary>
+    static void Nib(List<InkPiece> pieces, List<PointF> points, IReadOnlyList<float>? pressure, float width)
+    {
+        // The nib's edge runs up and to the right (on screen and page, y grows downwards).
+        const double Edge = -Math.PI / 4;
+        float hairline = Math.Max(0.15f, width * 0.12f), shown = -1;
+        for (int i = 1; i < points.Count; i++)
+        {
+            PointF a = points[i - 1], b = points[i];
+            if (Distance(a, b) < 0.01f) continue;
+            double heading = Math.Atan2(b.Y - a.Y, b.X - a.X);
+            float across = (float)Math.Abs(Math.Sin(heading - Edge));
+            float press = pressure is null ? 1 : 0.6f + 0.8f * (pressure[i - 1] + pressure[i]) / 2;
+            float target = Math.Max(hairline, width * across) * press;
+            shown = shown < 0 ? target : shown + (target - shown) * 0.45f;
+            pieces.Add(new InkPiece([a, b], shown, 1, Square: false));
+        }
+    }
 
     /// <summary>One steady line, or piece by piece where pressure (or a brush) changes the width.</summary>
     static void Varying(List<InkPiece> pieces, List<PointF> points, IReadOnlyList<float>? scales, float width, float alpha, bool taper)

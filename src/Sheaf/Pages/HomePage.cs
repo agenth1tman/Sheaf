@@ -2,6 +2,7 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Globalization;
 using Sheaf.Core.IO;
+using Sheaf.Core.Notes;
 using Sheaf.Core.Rendering;
 using Sheaf.Platform;
 using Sheaf.Shell;
@@ -20,7 +21,7 @@ internal sealed class HomePage : TabContent
     Surface? _scroller;
     TableLayoutPanel? _startRow, _toolsGrid;
     bool _searchBelow, _fitting;
-    readonly InputBox _search = Make.Input("Find a tool or a recent file", maxLength: 60);
+    readonly InputBox _search = Make.Input("Find a notebook, a tool or a recent file", maxLength: 60);
     readonly RecentStrip _recent = new() { ColumnCount = 6, AutoSize = true, Dock = DockStyle.Top, Margin = Padding.Empty };
     readonly TextLabel _recentHeading = Make.Section("Recent", topSpace: 0);
     readonly TextLabel _recentPosition = new("", Tone.Tertiary) { Font = AppFonts.Small, Margin = new Padding(0, 7, 8, 0) };
@@ -33,6 +34,22 @@ internal sealed class HomePage : TabContent
     };
     // Which six of the recent files show: 0 for the newest.
     int _recentPage;
+    readonly NotebookShelf _shelf = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = Padding.Empty };
+    readonly AppButton _shelfBack = new("", ButtonKind.Quiet, "chevron-left") { LogicalHeight = 28, Visible = false, Margin = new Padding(8, 0, 0, 0) };
+    readonly AppButton _addPdf = new("Add a PDF", ButtonKind.Quiet, "file-plus") { LogicalHeight = 28, Margin = new Padding(0, 0, 4, 0) };
+    readonly AppButton _newShelf = new("New Shelf", ButtonKind.Quiet, "folder") { LogicalHeight = 28, Margin = new Padding(0, 0, 4, 0) };
+    readonly AppButton _newNotebook = new("New Notebook", ButtonKind.Quiet, "plus") { LogicalHeight = 28, Margin = Padding.Empty };
+    readonly TableLayoutPanel _notebooksHeader = new()
+    {
+        ColumnCount = 2, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Dock = DockStyle.Top,
+        Margin = new Padding(0, 36, 0, 0), Padding = Padding.Empty,
+    };
+    // The shelf in view, or null for the library's top.
+    string? _shelfFolder;
+    // Pages of notebooks with what's typed in the search box: their text, text boxes and handwriting.
+    readonly NoteResults _noteResults = new() { Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(0, 8, 0, 0), Visible = false };
+    readonly TextLabel _noteResultsHeading = Make.Section("In Your Notebooks", topSpace: 28);
+    CancellationTokenSource? _noteSearch;
     readonly List<ToolRow> _toolRows = [];
     readonly List<(TextLabel Heading, Control Column)> _groups = [];
     readonly TextLabel _noMatch = Make.Line("", Tone.Tertiary);
@@ -52,7 +69,7 @@ internal sealed class HomePage : TabContent
         var scroller = new Surface { Dock = DockStyle.Fill, AutoScroll = true, Padding = new Padding(64, 36, 64, 40) };
         _scroller = scroller;
         var content = Make.Stack(BuildStartRow(), Make.Hint("Drop PDFs, images or Office files anywhere in this window to open them."),
-            _recentHeader, _recent, Make.Section("Tools", topSpace: 36), BuildTools(), _noMatch);
+            _noteResultsHeading, _noteResults, BuildNotebooksHeader(), _shelf, _recentHeader, _recent, Make.Section("Tools", topSpace: 36), BuildTools(), _noMatch);
         content.Dock = DockStyle.Top;
         scroller.Controls.Add(content);
         Controls.Add(scroller);
@@ -73,14 +90,233 @@ internal sealed class HomePage : TabContent
         _newer.Click += (_, _) => TurnRecentPage(-1);
         _older.Click += (_, _) => TurnRecentPage(1);
         _noMatch.Visible = false;
-        _search.Caption = "Find a tool or a recent file";
+        _search.Caption = "Find a notebook, a tool or a recent file";
         _search.Icon = "search";
         _search.Clearable = true;
         _search.TextChanged += (_, _) => Filter(_search.Text);
         _search.EnterPressed += (_, _) => _toolRows.FirstOrDefault(row => row.Visible)?.PerformClick();
         History.Changed += OnHistoryChanged;
         ReloadRecent();
+        NotebookLibrary.Changed += OnNotebooksChanged;
+        ReloadNotebooks();
+        _noteResultsHeading.Visible = false;
+        _noteResults.Opened += (_, hit) => Shell.OpenDocumentAt(hit.Path, hit.Page, _search.Text.Trim());
         ResumeLayout(false);
+    }
+
+    public override void Activated() => ReloadNotebooks();
+
+    // Notebooks ---------------------------------------------------------------------------------
+
+    Control BuildNotebooksHeader()
+    {
+        _notebooksHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _notebooksHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var heading = Make.Section("Notebooks", topSpace: 0);
+        var left = Make.Row(heading, _shelfBack);
+        var right = Make.Row(_addPdf, _newShelf, _newNotebook);
+        right.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+        _notebooksHeader.Controls.Add(left, 0, 0);
+        _notebooksHeader.Controls.Add(right, 1, 0);
+        _shelf.Margin = new Padding(0, 12, 0, 0);
+        Tips.Shared.SetToolTip(_shelfBack, "Back to all notebooks");
+        Tips.Shared.SetToolTip(_newShelf, "A shelf groups notebooks, as a folder in the library");
+        Tips.Shared.SetToolTip(_newNotebook, "A new notebook to write in");
+        Tips.Shared.SetToolTip(_addPdf, "Make notebooks of PDFs you have\nOr drop PDFs on the notebooks");
+        _addPdf.Click += (_, _) => AddPdfs(Shell.PickFiles(FileKind.Pdf, multiple: true));
+        _shelf.MoveRequested += (_, drop) => MoveToShelf(drop.Notebook, drop.Shelf);
+        _shelf.FilesDropped += (_, paths) => AddPdfs(paths);
+        _shelfBack.Click += (_, _) => ShowShelf(null);
+        _newShelf.Click += (_, _) => NewShelf();
+        _newNotebook.Click += (_, _) => NewNotebook();
+        _shelf.Opened += (_, item) => OpenShelfItem(item);
+        _shelf.MenuRequested += (_, request) => ShowNotebookMenu(request.Item, request.At);
+        _shelf.DeleteRequested += (_, item) => RecycleShelfItem(item);
+        return _notebooksHeader;
+    }
+
+    string LibraryRoot => NotebookLibrary.Root(Shell.Settings);
+
+    string ShelfFolder => _shelfFolder is not null && Directory.Exists(_shelfFolder) ? _shelfFolder : LibraryRoot;
+
+    void OnNotebooksChanged(object? sender, EventArgs e)
+    {
+        if (!IsDisposed) ReloadNotebooks();
+    }
+
+    /// <summary>
+    /// Reads the shelf in view again: the way out (inside a shelf) or the shelves (at the top level), then notebooks,
+    /// newest first, then a tile for a new one.
+    /// </summary>
+    void ReloadNotebooks() => ReloadNotebooks(ShelfMove.None, null);
+
+    void ReloadNotebooks(ShelfMove move, string? shelf)
+    {
+        if (_shelfFolder is not null && !Directory.Exists(_shelfFolder)) _shelfFolder = null;
+        string folder = ShelfFolder;
+        var items = new List<ShelfItem>();
+        if (_shelfFolder is not null) items.Add(new ShelfItem(ShelfItem.Kinds.Up, LibraryRoot, "All Notebooks"));
+        if (_shelfFolder is null)
+            items.AddRange(NotebookLibrary.Shelves(folder).Select(shelf => new ShelfItem(ShelfItem.Kinds.Shelf, shelf, Path.GetFileName(shelf), Count: NotebookLibrary.CountIn(shelf))));
+        items.AddRange(NotebookLibrary.Notebooks(folder).Select(book => new ShelfItem(ShelfItem.Kinds.Notebook, book.Path, book.Title, book.Cover, book.Pages, book.Modified)));
+        items.Add(new ShelfItem(ShelfItem.Kinds.New, "", "New Notebook"));
+        _shelfBack.Text = _shelfFolder is null ? "" : Path.GetFileName(_shelfFolder);
+        _shelfBack.Visible = _shelfFolder is not null;
+        _newShelf.Visible = _shelfFolder is null;
+        _shelf.SetItems(items, move, shelf);
+    }
+
+    /// <summary>Opens a shelf (its notebooks come out of it) or, with null, closes the one open (they go back in).</summary>
+    void ShowShelf(string? folder)
+    {
+        string? leaving = _shelfFolder;
+        _shelfFolder = folder;
+        ReloadNotebooks(folder is null ? ShelfMove.Close : ShelfMove.Open, folder ?? leaving);
+        _shelf.Focus();
+    }
+
+    /// <summary>A notebook dropped on a shelf goes onto it; dropped on the way out, back to the library's top.</summary>
+    void MoveToShelf(ShelfItem notebook, ShelfItem shelf)
+    {
+        if (StillOpen(notebook)) return;
+        string folder = shelf.Kind == ShelfItem.Kinds.Up ? LibraryRoot : shelf.Path;
+        Library(() => NotebookLibrary.Move(notebook.Path, folder), "moving a notebook");
+    }
+
+    /// <summary>Makes notebooks of PDFs: copies of them in the shelf in view, which open with the pen ready. The PDFs stay as they are.</summary>
+    void AddPdfs(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0) return;
+        string? last = null;
+        Library(() => { foreach (string path in paths) last = NotebookLibrary.Import(path, ShelfFolder); }, "adding PDFs as notebooks");
+        if (paths.Count == 1 && last is not null) Shell.OpenDocument(last);
+    }
+
+    void OpenShelfItem(ShelfItem item)
+    {
+        switch (item.Kind)
+        {
+            case ShelfItem.Kinds.Notebook: Shell.OpenDocument(item.Path); break;
+            case ShelfItem.Kinds.Shelf: ShowShelf(item.Path); break;
+            case ShelfItem.Kinds.Up: ShowShelf(null); break;
+            default: NewNotebook(); break;
+        }
+    }
+
+    void NewNotebook()
+    {
+        if (NewNotebookDialog.Ask(FindForm()) is not { } choice) return;
+        string path;
+        try { path = NotebookLibrary.Create(ShelfFolder, choice.Title, choice.Cover, choice.Size, choice.PaperColour, choice.Paper); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ActivityLog.Error("making a notebook", ex);
+            AskDialog.Tell(FindForm(), "Couldn’t Make the Notebook", ex.Message);
+            return;
+        }
+        Shell.OpenDocument(path);
+    }
+
+    void NewShelf()
+    {
+        if (NameDialog.Ask(FindForm(), "New Shelf", "A shelf is a folder in your notebook library.", "Name", "", "Create") is not { } name) return;
+        Library(() => NotebookLibrary.NewShelf(LibraryRoot, name), "making the shelf");
+    }
+
+    /// <summary>Runs a change to the library, telling the user if the file system says no.</summary>
+    void Library(Action change, string doing)
+    {
+        try { change(); }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PdfSharp.Pdf.IO.PdfReaderException)
+        {
+            ActivityLog.Error(doing, ex);
+            AskDialog.Tell(FindForm(), "Couldn’t Change the Library", ex.Message);
+        }
+    }
+
+    /// <summary>Searches inside the notebooks as the search box is typed in, a moment after the typing stops.</summary>
+    async Task SearchNotebooksAsync(string query)
+    {
+        _noteSearch?.Cancel();
+        var cancel = _noteSearch = new CancellationTokenSource();
+        List<NoteHit> hits = [];
+        if (query.Length >= 2)
+        {
+            try
+            {
+                await Task.Delay(250, cancel.Token);
+                hits = await NoteIndex.SearchAsync(LibraryRoot, query, cancel.Token);
+            }
+            catch (OperationCanceledException) { return; }
+        }
+        if (cancel.IsCancellationRequested || IsDisposed) return;
+        SuspendLayout();
+        _noteResults.SetHits(hits);
+        _noteResults.Visible = _noteResultsHeading.Visible = hits.Count > 0;
+        _noteResultsHeading.Text = _noteResults.Total > 12 ? $"In Your Notebooks (the first 12 of {_noteResults.Total} pages)" : "In Your Notebooks";
+        if (hits.Count > 0) _noMatch.Visible = false;
+        ResumeLayout(true);
+    }
+
+    /// <summary>An open notebook keeps its file name and place while it's open; this says so and returns true.</summary>
+    bool StillOpen(ShelfItem item)
+    {
+        bool open = item.Kind == ShelfItem.Kinds.Notebook ? Shell.IsOpen(item.Path)
+            : Directory.Exists(item.Path) && Directory.EnumerateFiles(item.Path, "*.pdf").Any(Shell.IsOpen);
+        if (open) AskDialog.Tell(FindForm(), $"{item.Title} Is Open", "Close its tab first, then try again.");
+        return open;
+    }
+
+    void ShowNotebookMenu(ShelfItem item, Point at)
+    {
+        var menu = Menus.Create();
+        menu.Items.Add(Menus.Item("Open", () => OpenShelfItem(item), "Enter"));
+        menu.Items.Add(Menus.Item("Rename…", () => RenameShelfItem(item)));
+        if (item.Kind == ShelfItem.Kinds.Notebook)
+        {
+            var cover = new ToolStripMenuItem("Cover Colour") { Padding = new Padding(4, 6, 4, 6) };
+            foreach (var (name, argb) in Notebooks.Covers)
+                cover.DropDownItems.Add(Menus.Item(name, () => { if (!StillOpen(item)) Library(() => NotebookLibrary.SetCover(item.Path, argb), "changing a cover"); }, isChecked: item.Cover == argb));
+            menu.Items.Add(cover);
+            var move = new ToolStripMenuItem("Move To") { Padding = new Padding(4, 6, 4, 6) };
+            string here = Path.GetDirectoryName(item.Path)!;
+            foreach (string folder in new[] { LibraryRoot }.Concat(NotebookLibrary.Shelves(LibraryRoot)))
+            {
+                string name = folder == LibraryRoot ? "No Shelf" : Path.GetFileName(folder);
+                var target = Menus.Item(name, () => { if (!StillOpen(item)) Library(() => NotebookLibrary.Move(item.Path, folder), "moving a notebook"); });
+                target.Enabled = !string.Equals(folder, here, StringComparison.OrdinalIgnoreCase);
+                move.DropDownItems.Add(target);
+            }
+            menu.Items.Add(move);
+        }
+        menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add(Menus.Item("Show in Folder", () => Native.ShowInExplorer(item.Path)));
+        menu.Items.Add(Menus.Item("Move to Recycle Bin", () => RecycleShelfItem(item), "Del"));
+        menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+        Menus.Show(menu, _shelf, at);
+    }
+
+    void RenameShelfItem(ShelfItem item)
+    {
+        if (StillOpen(item)) return;
+        string what = item.Kind == ShelfItem.Kinds.Shelf ? "Shelf" : "Notebook";
+        if (NameDialog.Ask(FindForm(), $"Rename {what}", null, "Name", item.Title, "Rename") is not { } name || name == item.Title) return;
+        Library(() =>
+        {
+            if (item.Kind == ShelfItem.Kinds.Shelf) NotebookLibrary.RenameShelf(item.Path, name);
+            else NotebookLibrary.Rename(item.Path, name);
+        }, $"renaming {item.Path}");
+    }
+
+    void RecycleShelfItem(ShelfItem item)
+    {
+        if (StillOpen(item)) return;
+        string text = item.Kind == ShelfItem.Kinds.Shelf
+            ? $"The shelf and the {Core.Words.Count(item.Count, "notebook", "notebooks")} on it go to the Recycle Bin. You can put them back from there."
+            : "It goes to the Recycle Bin. You can put it back from there.";
+        if (AskDialog.Ask(FindForm(), $"Move {item.Title} to the Recycle Bin?", text, "Move to Recycle Bin") != DialogResult.OK) return;
+        Library(() => NotebookLibrary.Recycle(item.Path), $"recycling {item.Path}");
     }
 
     public override string Title => "Home";
@@ -496,8 +732,10 @@ internal sealed class HomePage : TabContent
         foreach (ToolRow row in _toolRows) row.Visible = query.Length == 0 || row.Matches(query);
         foreach (var (heading, column) in _groups) heading.Visible = column.Controls.OfType<ToolRow>().Any(row => row.Visible);
         foreach (RecentTile tile in _recent.Controls.OfType<RecentTile>()) tile.Visible = query.Length == 0 || tile.Matches(query);
+        _shelf.Filter(query);
+        _ = SearchNotebooksAsync(query);
         _noMatch.Text = $"Nothing matches “{query}”.";
-        _noMatch.Visible = _toolRows.All(row => !row.Visible) && _recent.Controls.OfType<RecentTile>().All(tile => !tile.Visible);
+        _noMatch.Visible = _toolRows.All(row => !row.Visible) && _recent.Controls.OfType<RecentTile>().All(tile => !tile.Visible) && _shelf.MatchCount == 0;
         ResumeLayout(true);
     }
 
@@ -523,6 +761,7 @@ internal sealed class HomePage : TabContent
         if (disposing)
         {
             History.Changed -= OnHistoryChanged;
+            NotebookLibrary.Changed -= OnNotebooksChanged;
             foreach (Bitmap? bitmap in _thumbnails.Values) bitmap?.Dispose();
         }
         base.Dispose(disposing);

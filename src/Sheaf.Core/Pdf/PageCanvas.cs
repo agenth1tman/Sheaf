@@ -67,7 +67,10 @@ sealed class PageCanvas : IDisposable
     {
         PdfRectangle media = page.MediaBox;
         PdfRectangle visible = page.Elements.ContainsKey("/CropBox") ? page.CropBox : media;
-        double width = visible.Width, height = visible.Height;
+        // Some files give a box's corners the other way round (right before left, top before bottom); readers take
+        // them either way, and so does this.
+        double left = Math.Min(visible.X1, visible.X2), top = Math.Max(visible.Y1, visible.Y2);
+        double width = Math.Abs(visible.Width), height = Math.Abs(visible.Height), mediaTall = Math.Abs(media.Height);
         int rotation = PageOps.NormalizeRotation(page.Rotate);
 
         XMatrix toUnrotated = rotation switch
@@ -77,10 +80,10 @@ sealed class PageCanvas : IDisposable
             270 => new XMatrix(0, 1, -1, 0, width, 0),
             _ => XMatrix.Identity,
         };
-        toUnrotated.OffsetX += visible.X1;
-        toUnrotated.OffsetY += media.Height - visible.Y2;
+        toUnrotated.OffsetX += left;
+        toUnrotated.OffsetY += mediaTall - top;
         size = rotation is 90 or 270 ? new XSize(height, width) : new XSize(width, height);
-        mediaHeight = media.Height;
+        mediaHeight = mediaTall;
         return toUnrotated;
     }
 

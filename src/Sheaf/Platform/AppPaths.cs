@@ -20,6 +20,19 @@ internal static class AppPaths
 
     public static string ColorsFile => Path.Combine(DataFolder, "colors.json");
 
+    public static string PensFile => Path.Combine(DataFolder, "pens.json");
+
+    /// <summary>
+    /// Where notebooks live unless another folder is chosen: Sheaf Notebooks in the user's own folder (in the sandbox,
+    /// its own). Not in Documents: Windows' ransomware protection guards Documents against apps it doesn't know, and
+    /// warned at every save of a notebook kept there.
+    /// </summary>
+    public static string DefaultNotebookFolder => IsSandbox ? Path.Combine(DataFolder, "Notebooks")
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Sheaf Notebooks");
+
+    /// <summary>Where Sheaf 1.2.0 kept notebooks: Documents\Sheaf Notebooks.</summary>
+    public static string OldNotebookFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Sheaf Notebooks");
+
     /// <summary>Where open documents keep their working copies; each tab removes its own folder when it closes.</summary>
     public static string WorkFolder => IsSandbox ? Path.Combine(DataFolder, "work") : Path.Combine(Path.GetTempPath(), "Sheaf", "work");
 

@@ -3,6 +3,8 @@ using System.Text.Json.Serialization;
 
 namespace Sheaf.Platform;
 
+internal enum BarLayout { TwoRows, Scroll }
+
 internal sealed class AppSettings
 {
     public int WindowX { get; set; }
@@ -18,6 +20,30 @@ internal sealed class AppSettings
     public List<string> RecentTools { get; set; } = [];
     public Ui.ThemeMode Theme { get; set; } = Ui.ThemeMode.Dark;
 
+    /// <summary>The notebook library's folder; empty for the usual one (<see cref="AppPaths.DefaultNotebookFolder"/>).</summary>
+    public string NotebookFolder { get; set; } = "";
+
+    /// <summary>Fingers scroll and zoom rather than draw, once a pen has been used (<see cref="PenSeen"/>).</summary>
+    public bool PenOnly { get; set; } = true;
+
+    /// <summary>A pen has been used on this PC, so pen-only drawing can apply.</summary>
+    public bool PenSeen { get; set; }
+
+    /// <summary>New handwriting is lined up with the rest a moment after each pause.</summary>
+    public bool TidyAsYouWrite { get; set; }
+
+    /// <summary>Reads a drawing tablet's pen pressure from its driver (Wintab) when Windows Ink doesn't give it.</summary>
+    public bool UseTablet { get; set; } = true;
+
+    /// <summary>Notebooks save themselves a moment after each change.</summary>
+    public bool AutosaveNotebooks { get; set; } = true;
+
+    /// <summary>Other PDFs save themselves too (over the file opened).</summary>
+    public bool AutosaveFiles { get; set; }
+
+    /// <summary>On a narrow or upright window: the top bars on two rows, or one row that scrolls sideways.</summary>
+    public BarLayout BarLayout { get; set; } = BarLayout.TwoRows;
+
     public bool HasWindowBounds => WindowWidth > 0 && WindowHeight > 0;
 
     public void Clamp()
@@ -27,6 +53,7 @@ internal sealed class AppSettings
         LastPage ??= "home";
         OutputFolder ??= "";
         LastOpenFolder ??= "";
+        NotebookFolder ??= "";
         RecentTools = [.. (RecentTools ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(SettingsStore.RecentToolLimit)];
         if (!SaveNextToOriginal && !Directory.Exists(OutputFolder)) SaveNextToOriginal = true;
     }
@@ -37,6 +64,7 @@ internal sealed class AppSettings
 [JsonSerializable(typeof(List<HistoryEntry>))]
 [JsonSerializable(typeof(Core.Editing.PageObject))]
 [JsonSerializable(typeof(List<int>))]
+[JsonSerializable(typeof(List<PenPreset>))]
 internal sealed partial class AppJson : JsonSerializerContext;
 
 /// <summary>Colours picked by hand (a custom colour, or one taken from the page), newest first, kept between runs.</summary>
@@ -61,6 +89,32 @@ internal static class RecentColors
 }
 
 /// <summary>The signature people sign with: kept on this computer only, in the data folder.</summary>
+/// <summary>A pen kept in one of the style bar's five slots: what kind, its colour, width and opacity.</summary>
+internal sealed record PenPreset(Core.Editing.PenKind Kind, int Color, float Width, float Opacity);
+
+/// <summary>The five pens kept in pens.json, switched with the keys 1 to 5.</summary>
+internal static class PenPresets
+{
+    public const int Count = 5;
+
+    public static IReadOnlyList<PenPreset> Usual { get; } =
+    [
+        new(Core.Editing.PenKind.Pen, unchecked((int)0xFF111113), 1.5f, 1),
+        new(Core.Editing.PenKind.Pen, unchecked((int)0xFF2563EB), 1.5f, 1),
+        new(Core.Editing.PenKind.Pen, unchecked((int)0xFFDC2626), 1.5f, 1),
+        new(Core.Editing.PenKind.Pencil, unchecked((int)0xFF52525B), 1, 1),
+        new(Core.Editing.PenKind.Highlighter, unchecked((int)0xFFFACC15), 12, 0.4f),
+    ];
+
+    public static List<PenPreset> Load()
+    {
+        var saved = SettingsStore.ReadJson(AppPaths.PensFile, AppJson.Default.ListPenPreset) ?? [];
+        return [.. Enumerable.Range(0, Count).Select(i => i < saved.Count && saved[i] is { Width: > 0 } preset ? preset : Usual[i])];
+    }
+
+    public static void Save(List<PenPreset> presets) => SettingsStore.WriteJson(AppPaths.PensFile, presets, AppJson.Default.ListPenPreset);
+}
+
 internal static class SignatureStore
 {
     public static Core.Editing.PageObject? Load() => SettingsStore.ReadJson(AppPaths.SignatureFile, AppJson.Default.PageObject);

@@ -22,6 +22,7 @@ internal sealed class PenPicker : Control, IItemHost
         (PenKind.Crayon, "Crayon", "Waxy, with the paper showing through"),
         (PenKind.PaintBrush, "Paint Brush", "Bristles of paint that run dry towards the end"),
         (PenKind.Watercolor, "Watercolour", "Thin washes of colour that deepen where they overlap"),
+        (PenKind.Calligraphy, "Calligraphy", "A broad nib at an angle: thick and thin as the stroke turns"),
     ];
 
     // The same id every time, so the pencil's and crayon's grain in the samples doesn't change as they repaint.

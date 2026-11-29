@@ -93,11 +93,4 @@ public static class PageOps
         page.Contents.PrependContent().CreateStream(Encoding.ASCII.GetBytes(flip));
         page.Contents.AppendContent().CreateStream("\nQ\n"u8.ToArray());
     }
-
-    /// <summary>Fills the page with a colour underneath everything on it: a blank page's paper colour.</summary>
-    public static void Paint(PdfPage page, System.Drawing.Color color)
-    {
-        using var gfx = PdfSharp.Drawing.XGraphics.FromPdfPage(page, PdfSharp.Drawing.XGraphicsPdfPageOptions.Prepend);
-        gfx.DrawRectangle(new PdfSharp.Drawing.XSolidBrush(PdfSharp.Drawing.XColor.FromArgb(255, color.R, color.G, color.B)), 0, 0, page.Width.Point, page.Height.Point);
-    }
 }

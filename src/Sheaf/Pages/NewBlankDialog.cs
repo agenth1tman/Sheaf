@@ -1,11 +1,13 @@
 using System.Globalization;
+using Sheaf.Core.Editing;
 using Sheaf.Ui;
 using Sheaf.Ui.Controls;
+using FormField = Sheaf.Ui.Controls.FormField;
 
 namespace Sheaf.Pages;
 
 /// <summary>What a new blank document is: its page size in points (a PDF) or pixels (an image), and its paper.</summary>
-internal sealed record BlankChoice(bool IsImage, SizeF Size, int Background);
+internal sealed record BlankChoice(bool IsImage, SizeF Size, int Background, PaperStyle Paper = PaperStyle.Plain);
 
 /// <summary>
 /// Asks for the size of a new blank PDF (a paper size, either way round, or any size in mm, cm, inches or points)
@@ -43,6 +45,7 @@ internal sealed class NewBlankDialog : DialogForm
     readonly DropDown<string> _unit = new("Units", [.. Units.Select(unit => (unit.Name, unit.Name))]);
     readonly ChoiceGroup<int> _paper;
     readonly ColorButton _colour = new("Paper colour", Color.FromArgb(White));
+    readonly DropDown<PaperStyle> _ruling = new("Ruling", [.. PaperPattern.Styles]);
     readonly FormField _sizeField;
     bool _syncing;
 
@@ -77,6 +80,7 @@ internal sealed class NewBlankDialog : DialogForm
         _colour.Margin = new Padding(12, 0, 0, 0);
         _colour.Enabled = false;
         AddContent(new FormField(image ? "Background" : "Paper", Make.Row(_paper, _colour)), 4);
+        if (!image) AddContent(new FormField("Ruling", _ruling), 4);
         AddButtons("Create", Accept);
 
         _preset.Changed += (_, _) => ShowPreset();
@@ -144,7 +148,7 @@ internal sealed class NewBlankDialog : DialogForm
         // PDF pages can be from 3 to 14400 points (200 inches) each way.
         float w = width.Value * per, h = height.Value * per;
         if (w < 3 || h < 3 || w > 14400 || h > 14400) return _sizeField.Check("Pages can be from about 1 mm to 5 metres (200 inches) each way.");
-        _choice = new BlankChoice(false, new SizeF(w, h), background);
+        _choice = new BlankChoice(false, new SizeF(w, h), background, _ruling.Value);
         return true;
     }
 
