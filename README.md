@@ -237,8 +237,9 @@ page and the selection, and every tool also works from the keyboard.
    Not sure? Settings › System › About shows it under "System type".
 2. Unzip it anywhere and run `Sheaf.exe`. There is nothing to install and .NET is not needed.
 
-Works on Windows 10 (version 1809 or later) and Windows 11. The exe isn't code-signed, so SmartScreen may warn the
-first time; choose **More info → Run anyway**.
+Works on Windows 10 (version 1809 or later) and Windows 11. Releases are signed as described in the
+[Code signing policy](#code-signing-policy). Older releases from before signing began aren't signed: SmartScreen warns the first
+time (choose **More info → Run anyway**), and Windows 11's Smart App Control blocks them.
 
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
 choose otherwise. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an
@@ -403,6 +404,20 @@ The file list, primary button, progress, cancel, result line and Recent files co
 
 Delete the folder you unzipped Sheaf into, and `%LOCALAPPDATA%\Sheaf`. Files you made with Sheaf stay where they
 were saved.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+Releases are built from this repository by the [Release workflow](.github/workflows/release.yml) on GitHub's own
+runners, and each one is approved by hand before it is signed. Only Sheaf's own `Sheaf.exe` is signed.
+
+- Committers and reviewers: [agenth1tman](https://github.com/agenth1tman)
+- Approvers: [agenth1tman](https://github.com/agenth1tman)
+
+Privacy: this program will not transfer any information to other networked systems unless specifically requested by
+the user or the person installing or operating it.
 
 ## License
 

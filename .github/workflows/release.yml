@@ -1,0 +1,83 @@
+# Builds the three release zips, has SignPath sign Sheaf.exe in each, and makes a draft release with them.
+# Runs when a version tag is pushed (git tag v1.2.2, then git push origin v1.2.2), or by hand from the Actions tab.
+# Every job runs on GitHub's own runners, which SignPath requires for open-source signing.
+#
+# Needs, in the repository's Settings › Secrets and variables › Actions:
+#   secret   SIGNPATH_API_TOKEN        an API token of a SignPath user who may submit signing requests
+#   variable SIGNPATH_ORGANIZATION_ID  the SignPath organization's id
+# The project and policy slugs below are what SignPath shows for the project; change them if yours differ.
+
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Test
+        run: dotnet test -c Release
+
+      - name: Publish
+        shell: pwsh
+        run: |
+          foreach ($rid in 'win-x64', 'win-x86', 'win-arm64') {
+            dotnet publish src/Sheaf/Sheaf.csproj -p:PublishProfile=FolderProfile -p:RuntimeIdentifier=$rid -p:PublishDir="$pwd/unsigned/$rid/"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Upload unsigned build
+        id: unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned
+          path: unsigned/
+
+      - name: Sign
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: Sheaf
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: release
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          # Each release is approved by hand in SignPath, so allow time for that.
+          wait-for-completion-timeout-in-seconds: 86400
+          output-artifact-directory: signed
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          foreach ($rid in 'win-x64', 'win-x86', 'win-arm64') {
+            $exe = "signed/$rid/Sheaf.exe"
+            $signature = Get-AuthenticodeSignature $exe
+            if ($signature.Status -ne 'Valid') { throw "$exe is not signed: $($signature.StatusMessage)" }
+            Compress-Archive -Path "signed/$rid/*" -DestinationPath "Sheaf-$rid.zip"
+          }
+
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = ([xml](Get-Content Directory.Build.props)).Project.PropertyGroup.Version
+          $notes = "RELEASE-NOTES-$version.md"
+          $tag = "v$version"
+          $arguments = @('--draft', '--title', "Sheaf $version")
+          $arguments += if (Test-Path $notes) { @('--notes-file', $notes) } else { @('--notes', '') }
+          gh release create $tag @arguments Sheaf-win-x64.zip Sheaf-win-x86.zip Sheaf-win-arm64.zip
