@@ -166,6 +166,30 @@ internal static partial class Native
     [LibraryImport("dwmapi.dll")]
     public static partial int DwmFlush();
 
+    [LibraryImport("gdi32.dll", EntryPoint = "CreateDCW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial IntPtr CreateDC(string driver, string? device, string? output, IntPtr mode);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial int GetDeviceCaps(IntPtr dc, int index);
+
+    [LibraryImport("gdi32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool DeleteDC(IntPtr dc);
+
+    /// <summary>
+    /// Milliseconds between refreshes of a screen (5 on a 200 Hz monitor), or null when Windows won't say.
+    /// </summary>
+    public static double? RefreshPeriodMs(Screen screen)
+    {
+        const int VRefresh = 116;
+        IntPtr dc = CreateDC(screen.DeviceName, null, null, IntPtr.Zero);
+        if (dc == IntPtr.Zero) return null;
+        int hertz = GetDeviceCaps(dc, VRefresh);
+        DeleteDC(dc);
+        // 0 and 1 mean the hardware's default, which isn't told.
+        return hertz is >= 20 and <= 500 ? 1000.0 / hertz : null;
+    }
+
     /// <summary>Makes sleeps and timers precise to a millisecond until <see cref="TimeEndPeriod"/>.</summary>
     [LibraryImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
     public static partial uint TimeBeginPeriod(uint milliseconds);

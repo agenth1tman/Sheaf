@@ -322,7 +322,9 @@ internal static class Menus
         {
             Rectangle box = e.ImageRectangle;
             int size = Math.Min(box.Width, box.Height) * 7 / 8;
-            Icons.Draw(e.Graphics, "check", new Rectangle(box.X + (box.Width - size) / 2, box.Y + (box.Height - size) / 2, size, size), Theme.Current.AccentText, 2.2f);
+            // Clear of the bar at the left of the gliding highlight.
+            int left = Math.Max(box.X + (box.Width - size) / 2, e.Item.Owner?.LogicalToDeviceUnits(12) ?? 12);
+            Icons.Draw(e.Graphics, "check", new Rectangle(left, box.Y + (box.Height - size) / 2, size, size), Theme.Current.AccentText, 2.2f);
         }
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)

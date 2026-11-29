@@ -4097,8 +4097,11 @@ internal sealed class DocumentCanvas : Panel
             ZoomAt(NextZoom(closer: e.Delta > 0), e.Location);
             return;
         }
-        ScrollBy(-e.Delta * Px(WheelStep) / 120);
+        _wheel ??= new WheelGlide(this, AfterScroll);
+        _wheel.Wheel(e.Delta, Px(WheelStep));
     }
+
+    WheelGlide? _wheel;
 
     // Picking a colour --------------------------------------------------------------------------
 

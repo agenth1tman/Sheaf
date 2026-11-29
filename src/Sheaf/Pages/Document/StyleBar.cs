@@ -149,16 +149,11 @@ internal sealed class StyleBar : Surface
         Tips.Shared.SetToolTip(_bottom, "Text at the bottom of the box");
 
         _row.Controls.AddRange([_kind, _eraserCaption, _eraserSize, _hint, _font, _size, _bold, _italic, _underline, _superscript, _subscript, _symbol, _equation, _split1, _left, _center, _right, _justify, _split5, _top, _middle, _bottom, _split2,
-            _crop, _tintCaption, _tint, _split4, _slots, _pens,
+            _crop, _tintCaption, _tint, _split4, _tidy, _toText, _slots, _pens,
             _ink, _fillCaption, _fill, _widthCaption, _width, _endsCaption, _startEnd, _endEnd, _cornersCaption, _corners, _sweepCaption, _sweep,
             _opacityCaption, _opacity, _split3, .. _align.Select(entry => entry.Button), _distributeAcross, _distributeDown, _split6,
             _toFront, _forward, _backward, _toBack, _split7, _turnLeft, _turnRight, _flipAcross, _flipDown, _angleCaption, _angle, _split8,
             _cut, _copy, _duplicate, _delete, _split9, _ruler, _protractor, _compass, _tidyAuto, _penOnly]);
-        // Tidy and To Text sit at the front of a chosen drawing's options.
-        _row.Controls.Add(_tidy);
-        _row.Controls.Add(_toText);
-        _row.Controls.SetChildIndex(_tidy, _row.Controls.GetChildIndex(_slots));
-        _row.Controls.SetChildIndex(_toText, _row.Controls.GetChildIndex(_slots));
         foreach (Control control in _row.Controls)
             if (control is AppButton) control.Margin = new Padding(0, 2, 4, 0);
         _fillCaption.Margin = _widthCaption.Margin = _opacityCaption.Margin = _cornersCaption.Margin = _endsCaption.Margin = _sweepCaption.Margin = _tintCaption.Margin = new Padding(8, 9, 6, 0);
@@ -178,6 +173,12 @@ internal sealed class StyleBar : Surface
         _viewport.MouseWheel += (_, e) => ScrollRow(-Math.Sign(e.Delta) * LogicalToDeviceUnits(120));
         // Tabbing to a control that is out of sight brings it into view.
         foreach (Control control in _row.Controls) control.Enter += (_, _) => ScrollIntoView(control);
+        // A hidden control gets its window only when first shown, and WinForms then moves it in the row to match
+        // where that window landed, so options came up out of order. Every option gets its window with the row's.
+        _row.HandleCreated += (_, _) =>
+        {
+            foreach (Control control in _row.Controls.Cast<Control>().ToArray()) _ = control.Handle;
+        };
 
         _font.Changed += (_, _) =>
         {

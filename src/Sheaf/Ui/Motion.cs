@@ -145,19 +145,27 @@ internal sealed class Tween(int durationMs, Action<double> step, Easing easing, 
 /// </summary>
 internal static class FrameClock
 {
-    const double FallbackFrameMs = 1000 / 60.0;
     static readonly ManualResetEventSlim Wanted = new(false);
     static SynchronizationContext? _ui;
     static Thread? _thread;
     static Action? _tick;
     static int _queued;
     static bool _precise;
+    // The screen's own refresh, for pacing when the compositor doesn't wait: not 60 a second on a 144 or 200 Hz screen.
+    static double _frameMs = 1000 / 60.0;
 
     public static void Start(Action tick)
     {
         _tick = tick;
         _ui ??= SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
         if (!_precise) _precise = Native.TimeBeginPeriod(1) == 0;
+        // The rate of the screen the app is on, looked up again each time animations start, so moving the window to
+        // another screen, or changing a screen's rate, is followed.
+        if (!Wanted.IsSet)
+        {
+            Form? window = Form.ActiveForm ?? Application.OpenForms.Cast<Form>().FirstOrDefault();
+            _frameMs = Native.RefreshPeriodMs(window is null ? Screen.PrimaryScreen! : Screen.FromControl(window)) ?? 1000 / 60.0;
+        }
         _thread ??= StartThread();
         Wanted.Set();
     }
@@ -183,11 +191,11 @@ internal static class FrameClock
         {
             Wanted.Wait();
             double before = clock.Elapsed.TotalMilliseconds;
-            // With nothing to show, the compositor may not wait for a frame; then keep to 60 a second by sleeping.
+            // With nothing to show, the compositor may not wait for a frame; then keep to the screen's rate by sleeping.
             if (Native.DwmFlush() != 0 || clock.Elapsed.TotalMilliseconds - before < 1)
             {
-                double wait = last + FallbackFrameMs - clock.Elapsed.TotalMilliseconds;
-                if (wait > 0) Thread.Sleep((int)Math.Ceiling(wait));
+                double wait = last + _frameMs - clock.Elapsed.TotalMilliseconds;
+                if (wait > 0) Thread.Sleep((int)Math.Floor(wait));
             }
             last = clock.Elapsed.TotalMilliseconds;
             if (Interlocked.Exchange(ref _queued, 1) == 1) continue;

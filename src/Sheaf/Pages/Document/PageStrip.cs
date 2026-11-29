@@ -386,9 +386,12 @@ internal sealed class PageStrip : Panel, IItemHost
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
-        base.OnMouseWheel(e);
-        Invalidate();
+        if (e is HandledMouseEventArgs handled) handled.Handled = true;
+        _wheel ??= new WheelGlide(this, Invalidate);
+        _wheel.Wheel(e.Delta, LogicalToDeviceUnits(100));
     }
+
+    WheelGlide? _wheel;
 
     protected override bool IsInputKey(Keys keyData) =>
         (keyData & Keys.KeyCode) is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.Home or Keys.End || base.IsInputKey(keyData);

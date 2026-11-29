@@ -52,6 +52,21 @@ internal class Surface : Panel
         if (AutoScroll) NativeTheme.ScrollBars(this);
     }
 
+    WheelGlide? _wheel;
+
+    // A scrolling surface glides with the wheel instead of jumping a notch at a time.
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        if (!AutoScroll || DisplayRectangle.Height <= ClientSize.Height || ModifierKeys != Keys.None || e is HandledMouseEventArgs { Handled: true })
+        {
+            base.OnMouseWheel(e);
+            return;
+        }
+        if (e is HandledMouseEventArgs handled) handled.Handled = true;
+        _wheel ??= new WheelGlide(this);
+        _wheel.Wheel(e.Delta, LogicalToDeviceUnits(100));
+    }
+
     void OnThemeChanged(object? sender, EventArgs e)
     {
         if (AutoScroll) NativeTheme.ScrollBars(this);
