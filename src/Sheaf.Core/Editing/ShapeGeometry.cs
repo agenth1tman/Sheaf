@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 
@@ -366,7 +367,57 @@ public static class ShapeGeometry
     // Pens ----------------------------------------------------------------------------------------------
 
     /// <summary>The passes that draw an object's pen strokes, in its pen: what both the editor and the saved PDF draw.</summary>
-    public static List<InkPiece> InkPieces(PageObject item) => InkPieces(item, item.Strokes, item.Pressures);
+    /// <summary>
+    /// A drawing's passes, worked out once for each shape of its strokes: painting a page again, or saving it, reuses
+    /// them. The key is a stamp of all they come from (a copy made for saving has the same id and points, so it shares
+    /// them too). Don't change the list returned.
+    /// </summary>
+    public static List<InkPiece> InkPieces(PageObject item)
+    {
+        (long, int) key = InkStamp(item);
+        if (PieceCache.TryGetValue(key, out List<InkPiece>? pieces)) return pieces;
+        pieces = InkPieces(item, item.Strokes, item.Pressures);
+        if (PieceCache.Count > 50_000) PieceCache.Clear();
+        PieceCache[key] = pieces;
+        return pieces;
+    }
+
+    static readonly ConcurrentDictionary<(long, int), List<InkPiece>> PieceCache = new();
+
+    /// <summary>
+    /// A stamp of everything a drawing's passes come from: its id (the wander of a pencil comes from it), pen, width,
+    /// points and pressures. Two hashes, 96 bits in all, so two different drawings never share one in practice.
+    /// </summary>
+    public static (long, int) InkStamp(PageObject item)
+    {
+        const ulong Prime = 1099511628211;
+        ulong fnv = 14695981039346656037;
+        var hash = new HashCode();
+        void Add(int value)
+        {
+            fnv = (fnv ^ (uint)value) * Prime;
+            hash.Add(value);
+        }
+        foreach (byte b in item.Id.ToByteArray()) Add(b);
+        Add((int)item.Pen);
+        Add(BitConverter.SingleToInt32Bits(item.StrokeWidth));
+        foreach (List<PointF> stroke in item.Strokes)
+        {
+            Add(stroke.Count);
+            foreach (PointF point in stroke)
+            {
+                Add(BitConverter.SingleToInt32Bits(point.X));
+                Add(BitConverter.SingleToInt32Bits(point.Y));
+            }
+        }
+        Add(-1);
+        foreach (List<float> pressures in item.Pressures)
+        {
+            Add(pressures.Count);
+            foreach (float pressure in pressures) Add(BitConverter.SingleToInt32Bits(pressure));
+        }
+        return ((long)fnv, hash.ToHashCode());
+    }
 
     /// <summary>
     /// The passes a pen makes along some strokes. A pen draws one steady line; a marker a bold one; a highlighter a

@@ -111,9 +111,18 @@ internal static class Menus
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            Rectangle area = new(Padding.Left, 0, Width - Padding.Horizontal, Height);
+            // Lined up with the names of the tools above it, not centred under them.
+            int left = Padding.Left;
+            if (Owner is { } owner && TextLefts.TryGetValue(owner, out StrongBox<int>? start))
+            {
+                // Windows draws a menu item's name a little in from its box; the same here.
+                int inset = (TextRenderer.MeasureText("x", owner.Font).Width - TextRenderer.MeasureText("x", owner.Font, Size.Empty, TextFormatFlags.NoPadding).Width) / 2;
+                left = start.Value + inset - Bounds.X;
+            }
+            Size size = TextRenderer.MeasureText(Text, Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            Rectangle area = new(left, 0, size.Width, Height);
             Color dim = Theme.Current.Text3, lit = Theme.Current.Text;
-            using var format = new StringFormat { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+            using var format = new StringFormat(StringFormat.GenericTypographic) { LineAlignment = StringAlignment.Center, Alignment = StringAlignment.Near, FormatFlags = StringFormatFlags.NoWrap };
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             if (_loop is not { IsRunning: true })
             {
@@ -136,7 +145,8 @@ internal static class Menus
 
     /// <summary>
     /// Readies a menu (and its submenus) to show: the theme's colours, and a column on the left only when an item
-    /// has a picture or a tick, so the text of a plain menu starts near its edge.
+    /// has a picture, so the text of a plain menu starts near its edge. The current choice of a menu shows by a ring
+    /// and its colour, not a tick in a column of its own.
     /// </summary>
     static void Fit(ToolStripDropDown menu)
     {
@@ -149,7 +159,7 @@ internal static class Menus
             bool hosts = menu.Items.OfType<ToolStripControlHost>().Any();
             bool pictures = !hosts && entries.Any(item => item.Image is not null);
             list.ShowImageMargin = pictures;
-            list.ShowCheckMargin = !hosts && !pictures && entries.Any(item => item.Checked || item.CheckOnClick);
+            list.ShowCheckMargin = false;
         }
         foreach (ToolStripMenuItem item in entries.Where(item => item.HasDropDownItems))
         {
@@ -205,6 +215,9 @@ internal static class Menus
             });
         }
     }
+
+    // Where each menu's item names start, as last drawn, so a line of words under them (a slide hint) can start there too.
+    static readonly ConditionalWeakTable<ToolStrip, StrongBox<int>> TextLefts = [];
 
     /// <summary>A highlight that glides from row to row of a menu, and how much of it shows.</summary>
     sealed class Glide
@@ -273,12 +286,10 @@ internal static class Menus
         {
             e.Graphics.Clear(MenuChrome.Background);
             if (!Glides.TryGetValue(e.ToolStrip, out Glide? glide) || glide.Shown <= 0) return;
-            // The gliding highlight: an accent tint with a bar at its left, under the row letting go would pick.
+            // The gliding highlight: an accent tint under the row letting go would pick. (The current choice has a
+            // ring of its own, which the tint fills when it comes to it.)
             int alpha = (int)Math.Round(255 * Math.Clamp(glide.Shown, 0, 1));
-            Rectangle at = Rectangle.Round(glide.At);
-            Draw.Box(e.Graphics, at, e.ToolStrip.LogicalToDeviceUnits(5), Color.FromArgb(alpha * Theme.Current.AccentSoft.A / 255, Theme.Current.AccentSoft));
-            int bar = e.ToolStrip.LogicalToDeviceUnits(3), inset = e.ToolStrip.LogicalToDeviceUnits(8);
-            Draw.Box(e.Graphics, new Rectangle(at.X + e.ToolStrip.LogicalToDeviceUnits(3), at.Y + inset, bar, at.Height - 2 * inset), bar / 2f, Color.FromArgb(alpha, Theme.Current.Accent));
+            Draw.Box(e.Graphics, Rectangle.Round(glide.At), e.ToolStrip.LogicalToDeviceUnits(5), Color.FromArgb(alpha * Theme.Current.AccentSoft.A / 255, Theme.Current.AccentSoft));
         }
 
         // The border is the frame's (MenuChrome), drawn smooth and round behind the menu; a submenu without one
@@ -294,38 +305,50 @@ internal static class Menus
 
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
         {
-            if (!e.Item.Enabled || Gliding(e.ToolStrip)) return;
-            // Fading with the pointer; chosen with the keyboard, it shows at once.
-            double shown = Hovers.TryGetValue(e.Item, out Hover? hover) ? hover.Shown : 0;
-            if (e.Item.Selected && (hover is null || hover.Fade is null || !e.Item.Bounds.Contains(e.Item.Owner?.PointToClient(Control.MousePosition) ?? Point.Empty))) shown = 1;
-            if (shown <= 0.01) return;
-            int inset = e.Item.Owner?.LogicalToDeviceUnits(2) ?? 2;
-            var bounds = new Rectangle(inset, 0, e.Item.Width - 2 * inset, e.Item.Height);
-            Color fill = Theme.IsDark ? Theme.Current.Active : Theme.Current.Hover;
-            Draw.Box(e.Graphics, bounds, e.Item.Owner?.LogicalToDeviceUnits(5) ?? 5, Color.FromArgb((int)Math.Round(fill.A * Math.Clamp(shown, 0, 1)), fill));
+            int inset = e.Item.Owner?.LogicalToDeviceUnits(2) ?? 2, radius = e.Item.Owner?.LogicalToDeviceUnits(5) ?? 5;
+            // An item can run on under the menu's right edge; its ring and fill end where the menu shows.
+            int width = Math.Min(e.Item.Width, e.ToolStrip is { } strip ? strip.ClientSize.Width - strip.Padding.Right - e.Item.Bounds.X : e.Item.Width);
+            var bounds = new Rectangle(inset, 0, width - 2 * inset, e.Item.Height);
+            if (e.Item.Enabled && !Gliding(e.ToolStrip))
+            {
+                // Fading with the pointer; chosen with the keyboard, it shows at once.
+                double shown = Hovers.TryGetValue(e.Item, out Hover? hover) ? hover.Shown : 0;
+                if (e.Item.Selected && (hover is null || hover.Fade is null || !e.Item.Bounds.Contains(e.Item.Owner?.PointToClient(Control.MousePosition) ?? Point.Empty))) shown = 1;
+                Color fill = Theme.IsDark ? Theme.Current.Active : Theme.Current.Hover;
+                if (shown > 0.01) Draw.Box(e.Graphics, bounds, radius, Color.FromArgb((int)Math.Round(fill.A * Math.Clamp(shown, 0, 1)), fill));
+            }
+            // The current choice: a thin ring in the accent colour just inside the row, which the hover or the gliding
+            // highlight fills.
+            if (e.Item is ToolStripMenuItem { Checked: true })
+            {
+                SmoothingMode smoothing = e.Graphics.SmoothingMode;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                RectangleF ring = RectangleF.Inflate(bounds, -inset, -inset / 2f);
+                using var pen = new Pen(Color.FromArgb(Theme.IsDark ? 170 : 140, Theme.Current.Accent), Math.Max(1, inset / 2f));
+                using var path = Draw.RoundRect(new RectangleF(ring.X + 0.5f, ring.Y + 0.5f, ring.Width - 1, ring.Height - 1), radius - inset / 2f);
+                e.Graphics.DrawPath(pen, path);
+                e.Graphics.SmoothingMode = smoothing;
+            }
         }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
+            bool shortcut = e.Item is ToolStripMenuItem { ShortcutKeyDisplayString: { } keys } && e.Text == keys;
             e.TextColor = !e.Item.Enabled ? Theme.Current.Disabled
                 : e.Item is ToolStripLabel ? Theme.Current.Text3
-                : e.Item is ToolStripMenuItem { ShortcutKeyDisplayString: { } shortcut } && e.Text == shortcut ? Theme.Current.Text3
+                : shortcut ? Theme.Current.Text3
+                : e.Item is ToolStripMenuItem { Checked: true } ? Theme.Current.AccentText
                 : Theme.Current.Text;
             // Centred in the row's full height, rather than where the menu's layout puts the line.
             Rectangle box = e.TextRectangle;
             e.TextRectangle = new Rectangle(box.X, 0, box.Width, e.Item.Height);
+            if (!shortcut && e.Item is ToolStripMenuItem && e.ToolStrip is { } strip) TextLefts.AddOrUpdate(strip, new StrongBox<int>(e.Item.Bounds.X + box.X));
             e.TextFormat = (e.TextFormat & ~TextFormatFlags.Bottom) | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
             base.OnRenderItemText(e);
         }
 
-        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
-        {
-            Rectangle box = e.ImageRectangle;
-            int size = Math.Min(box.Width, box.Height) * 7 / 8;
-            // Clear of the bar at the left of the gliding highlight.
-            int left = Math.Max(box.X + (box.Width - size) / 2, e.Item.Owner?.LogicalToDeviceUnits(12) ?? 12);
-            Icons.Draw(e.Graphics, "check", new Rectangle(left, box.Y + (box.Height - size) / 2, size, size), Theme.Current.AccentText, 2.2f);
-        }
+        // The current choice shows by its ring and colour (OnRenderMenuItemBackground, OnRenderItemText).
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) { }
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {

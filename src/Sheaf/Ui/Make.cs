@@ -59,8 +59,19 @@ internal static class Make
         stack.SuspendLayout();
         foreach (Control control in controls) stack.Controls.Add(control);
         stack.ResumeLayout(false);
+        KeepOrder(stack);
         return stack;
     }
+
+    /// <summary>
+    /// Gives each child its window together with the parent's. A hidden control gets its window only when it is first
+    /// shown, and WinForms then moves it among its siblings to match where that window landed, so a row or a stack
+    /// showed its parts in another order (paging arrows that only appear later came out in front of their label).
+    /// </summary>
+    public static void KeepOrder(Control parent) => parent.HandleCreated += (_, _) =>
+    {
+        foreach (Control child in parent.Controls.Cast<Control>().ToArray()) _ = child.Handle;
+    };
 
     /// <summary>Controls side by side, vertically centred.</summary>
     public static FlowLayoutPanel Row(params Control[] controls)
@@ -81,6 +92,7 @@ internal static class Make
             row.Controls.Add(control);
         }
         row.ResumeLayout(false);
+        KeepOrder(row);
         return row;
     }
 

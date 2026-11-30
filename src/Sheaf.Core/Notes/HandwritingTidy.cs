@@ -4,9 +4,10 @@ using Sheaf.Core.Editing;
 namespace Sheaf.Core.Notes;
 
 /// <summary>
-/// Neatens handwriting while keeping it the writer's own: each stroke smoothed of its shake, each line levelled, its
-/// words sat on one baseline at one size with even gaps between them, and the line set on the paper's ruling when the
-/// page is ruled. The letters themselves aren't redrawn.
+/// Neatens handwriting while keeping it the writer's own: each stroke evened out and smoothed (its corners kept), each
+/// word leaning as the rest of the writing leans, each line levelled, its words sat on one baseline at one size with
+/// even gaps between them, and the line set on the paper's ruling when the page is ruled. The letters themselves
+/// aren't redrawn.
 /// </summary>
 public static class HandwritingTidy
 {
@@ -77,12 +78,16 @@ public static class HandwritingTidy
         var settledAll = lines.SelectMany(line => line).Where(word => !Moves(word)).ToList();
         float pageBody = Median((settledAll.Count > 0 ? settledAll : lines.SelectMany(line => line)).Select(word => word.Measure().Body));
         float spacing = ruling.Count > 1 ? Median(ruling.Zip(ruling.Skip(1), (a, b) => Math.Abs(b - a))) : 0;
+        // One slant for the page too: each word written since leans as the writing already there does.
+        var leaning = (settledAll.Count > 0 ? settledAll : lines.SelectMany(line => line)).Select(Slant).OfType<float>().ToList();
+        float? pageSlant = leaning.Count > 0 ? Median(leaning) : null;
         int tidied = 0;
         foreach (List<Word> line in lines)
         {
             if (!line.Any(Moves)) continue;
 
-            // Level each word by itself (the line along its lower edge), then the line as a whole.
+            // Each word upright as the page's writing is, then level by itself (along its lower edge), then the line as a whole.
+            if (pageSlant is { } slant) foreach (Word word in line.Where(Moves)) Lean(word, slant);
             foreach (Word word in line.Where(Moves)) Level(word);
             if (line.All(Moves) && line.Count >= 2)
             {
@@ -107,7 +112,7 @@ public static class HandwritingTidy
             foreach (Word word in line.Where(Moves))
             {
                 var (wordBaseline, wordBody) = word.Measure();
-                float scale = Math.Clamp(pageBody / wordBody, 0.8f, 1.25f);
+                float scale = Math.Clamp(pageBody / wordBody, 0.75f, 1.33f);
                 float left = word.Box.Left;
                 if (Math.Abs(scale - 1) > 0.02f)
                     word.Transform(p => new PointF(left + (p.X - left) * scale, wordBaseline + (p.Y - wordBaseline) * scale));
@@ -162,24 +167,127 @@ public static class HandwritingTidy
         if (Math.Abs(angle) is > 0.035 and < 0.27) Turn(word, -angle, new PointF(mx, my));
     }
 
-    /// <summary>Takes the shake out of a stroke: each point moved toward its neighbours, its ends kept.</summary>
+    /// <summary>
+    /// How far a word's downstrokes lean, as the sideways step per step down (0 upright, more leaning right), from its
+    /// steep pieces weighted by their length; null for a word with too little upright in it to tell.
+    /// </summary>
+    static float? Slant(Word word)
+    {
+        var leans = new List<(float Lean, float Weight)>();
+        foreach (List<PointF> stroke in word.Parts.SelectMany(part => part.Strokes))
+            for (int i = 2; i < stroke.Count; i += 2)
+            {
+                float dx = stroke[i].X - stroke[i - 2].X, dy = stroke[i].Y - stroke[i - 2].Y;
+                if (Math.Abs(dy) > 1.5f * Math.Abs(dx) && Math.Abs(dy) > 0.2f) leans.Add((-dx / dy, Math.Abs(dy)));
+            }
+        float total = leans.Sum(lean => lean.Weight);
+        if (leans.Count < 4 || total < word.Measure().Body) return null;
+        // The weighted median, so a stray flourish doesn't tip it.
+        float half = total / 2, run = 0;
+        foreach (var (lean, weight) in leans.OrderBy(lean => lean.Lean))
+            if ((run += weight) >= half) return lean;
+        return null;
+    }
+
+    /// <summary>Shears a word about its baseline so its downstrokes lean by <paramref name="target"/>, when it leans visibly otherwise.</summary>
+    static void Lean(Word word, float target)
+    {
+        if (Slant(word) is not { } slant) return;
+        float change = Math.Clamp(slant - target, -0.4f, 0.4f);
+        if (Math.Abs(change) < 0.06f) return;
+        float baseline = word.Measure().Baseline;
+        word.Transform(p => new PointF(p.X + change * (p.Y - baseline), p.Y));
+    }
+
+    /// <summary>
+    /// Takes the shake out of a stroke: its points spaced evenly along it, then each moved toward its neighbours on
+    /// either side, as far as the next sharp corner (a v or a k keeps its point), its ends kept. Pen pressure is
+    /// spaced and smoothed with them.
+    /// </summary>
     static void Smooth(PageObject item)
     {
+        float step = Math.Max(0.8f, item.StrokeWidth * 0.5f);
         for (int s = 0; s < item.Strokes.Count; s++)
         {
             List<PointF> stroke = item.Strokes[s];
             if (stroke.Count < 5) continue;
-            for (int pass = 0; pass < 3; pass++)
-            {
-                var smoothed = new List<PointF>(stroke.Count) { stroke[0] };
-                for (int i = 1; i < stroke.Count - 1; i++)
-                    smoothed.Add(new PointF((stroke[i - 1].X + 2 * stroke[i].X + stroke[i + 1].X) / 4, (stroke[i - 1].Y + 2 * stroke[i].Y + stroke[i + 1].Y) / 4));
-                smoothed.Add(stroke[^1]);
-                stroke = smoothed;
-            }
-            item.Strokes[s] = stroke;
+            List<float>? pressure = s < item.Pressures.Count && item.Pressures[s].Count == stroke.Count ? item.Pressures[s] : null;
+            var (points, pressures) = Respaced(stroke, pressure, step);
+            if (points.Count < 5) continue;
+            bool[] corners = Corners(points);
+            item.Strokes[s] = Blurred(points, corners, (a, b, w) => new PointF(a.X + b.X * w, a.Y + b.Y * w), (p, w) => new PointF(p.X / w, p.Y / w));
+            if (pressures is not null) item.Pressures[s] = Blurred(pressures, corners, (a, b, w) => a + b * w, (p, w) => p / w);
         }
         item.FitToStrokes();
+    }
+
+    /// <summary>Points every <paramref name="step"/> along a stroke, its first and last kept, with the pressure at each.</summary>
+    static (List<PointF> Points, List<float>? Pressures) Respaced(List<PointF> stroke, List<float>? pressure, float step)
+    {
+        var points = new List<PointF> { stroke[0] };
+        List<float>? pressures = pressure is null ? null : [pressure[0]];
+        float carried = 0;
+        for (int i = 1; i < stroke.Count; i++)
+        {
+            PointF a = stroke[i - 1], b = stroke[i];
+            float length = MathF.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+            if (length <= 0) continue;
+            for (float at = step - carried; at <= length; at += step)
+            {
+                float t = at / length;
+                points.Add(new PointF(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t));
+                pressures?.Add(pressure![i - 1] + (pressure[i] - pressure[i - 1]) * t);
+            }
+            carried = (carried + length) % step;
+        }
+        if (points[^1] != stroke[^1])
+        {
+            points.Add(stroke[^1]);
+            pressures?.Add(pressure![^1]);
+        }
+        return (points, pressures);
+    }
+
+    /// <summary>The points a stroke turns sharply at (more than about 70 degrees), and its two ends: smoothing goes up to them, not round them.</summary>
+    static bool[] Corners(List<PointF> points)
+    {
+        var corner = new bool[points.Count];
+        corner[0] = corner[^1] = true;
+        for (int i = 2; i < points.Count - 2; i++)
+        {
+            float ax = points[i].X - points[i - 2].X, ay = points[i].Y - points[i - 2].Y, bx = points[i + 2].X - points[i].X, by = points[i + 2].Y - points[i].Y;
+            float lengths = MathF.Sqrt((ax * ax + ay * ay) * (bx * bx + by * by));
+            if (lengths > 0 && (ax * bx + ay * by) / lengths < 0.34f) corner[i] = true;
+        }
+        return corner;
+    }
+
+    /// <summary>Each value a weighted average of its neighbours within three places, not reaching past a fixed one; fixed ones stay.</summary>
+    static List<T> Blurred<T>(List<T> values, bool[] fixedAt, Func<T, T, float, T> add, Func<T, float, T> divide)
+    {
+        float[] weights = [1f, 0.8f, 0.42f, 0.14f];
+        var result = new List<T>(values.Count);
+        for (int i = 0; i < values.Count; i++)
+        {
+            if (fixedAt[i])
+            {
+                result.Add(values[i]);
+                continue;
+            }
+            T sum = divide(values[i], 1 / weights[0]);
+            float total = weights[0];
+            for (int side = -1; side <= 1; side += 2)
+                for (int k = 1; k < weights.Length; k++)
+                {
+                    int j = i + side * k;
+                    if (j < 0 || j >= values.Count) break;
+                    sum = add(sum, values[j], weights[k]);
+                    total += weights[k];
+                    if (fixedAt[j]) break;
+                }
+            result.Add(divide(sum, total));
+        }
+        return result;
     }
 
     /// <summary>Strokes into words: by the recogniser's word boxes, or else by the gaps between them.</summary>

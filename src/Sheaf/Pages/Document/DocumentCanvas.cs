@@ -255,7 +255,7 @@ internal sealed class DocumentCanvas : Panel
             _anchors.Clear();
             _vertexHover = null;
             if (value is not (EditTool.Select or EditTool.VertexSelect or EditTool.Lasso)) ClearSelection();
-            if (_textPick is not null) { _textPick = null; Invalidate(); }
+            if (_textPick is not null) { _textPick = null; InvalidateOverlay(); }
             UpdateCursor(null);
         }
     }
@@ -371,12 +371,15 @@ internal sealed class DocumentCanvas : Panel
     {
         DropBackdrop();
         PositionEditor();
-        _scrollOnly = true;
-        try { Invalidate(); }
-        finally { _scrollOnly = false; }
+        // Windows has already moved what was on screen and asks for only the strip that came into view. The rest is
+        // drawn again only when something stays put on screen while the pages move: a ruler, the eraser, the loupe.
+        if (PinnedToScreen) InvalidateOverlay();
         UpdateCurrentPage();
         RequestRender();
     }
+
+    bool PinnedToScreen => _math.Shown != MathTool.None || _eraserAt is not null || _picking is not null || _readout is not null
+        || _penPath is not null || _marquee is not null || _lasso is not null || _drag != Drag.None;
 
     // Layout ------------------------------------------------------------------------------------
 
@@ -387,6 +390,9 @@ internal sealed class DocumentCanvas : Panel
     void Relayout()
     {
         DropBackdrop();
+        // The pages move or change (another zoom, an undo, a new paper), so all of the view is drawn again: a scroll
+        // alone no longer draws it all, and its position may not even change.
+        Invalidate();
         _pages.Clear();
         if (Document is null || Document.Pages.Count == 0)
         {
@@ -597,19 +603,37 @@ internal sealed class DocumentCanvas : Panel
         _backdrop = null;
     }
 
-    // The pages in view as last drawn, objects and all, so scrolling moves pictures of them instead of drawing every
-    // stroke again (a page of crayon or pencil writing is thousands of short lines). Anything that asks for the view to
-    // be drawn again, other than scrolling, lets them go.
-    sealed record PagePicture(Bitmap Bitmap, PageEntry Entry, Bitmap? Render, SizeF Size, PointF Offset, PageObject? Editing, bool Redactions);
+    // The pages in view as last drawn, objects and all, so scrolling, pointing and dragging move pictures of them
+    // instead of drawing every stroke again (a page of handwriting is thousands of lines, tens of milliseconds to draw).
+    // Anything that changes what is on the pages lets them go; what only changes what goes over them keeps them.
+    sealed record PagePicture(Bitmap Bitmap, PageEntry Entry, Bitmap? Render, SizeF Size, PointF Offset, PageObject? Editing, bool Redactions, bool Lifted);
     readonly Dictionary<int, PagePicture> _pictures = [];
-    bool _scrollOnly;
+    bool _keepPictures;
     const long MaxPicturePixels = 16_000_000;
 
     protected override void OnInvalidated(InvalidateEventArgs e)
     {
-        if (!_scrollOnly) DropPictures();
+        // While objects are carried, turned or resized, they are drawn over pictures taken without them, so moving
+        // them leaves the pictures as they are.
+        if (!_keepPictures && !Lifting) DropPictures();
         base.OnInvalidated(e);
     }
+
+    /// <summary>Draws again what goes over the pages (a pointer ring, a loop, a box, the selection), keeping their pictures.</summary>
+    void InvalidateOverlay(Rectangle? area = null)
+    {
+        _keepPictures = true;
+        try
+        {
+            if (area is { } part) Invalidate(part);
+            else Invalidate();
+        }
+        finally { _keepPictures = false; }
+    }
+
+    /// <summary>The chosen objects are being dragged, turned or resized: drawn over the pages rather than in them.</summary>
+    bool Lifting => _changeStarted && _selection.Count > 0 && _selectionPage >= 0 && _selectionPage < _pages.Count
+        && _drag is Drag.Move or Drag.Resize or Drag.ResizeMany or Drag.Rotate or Drag.Points or Drag.PointHandle;
 
     void DropPictures()
     {
@@ -623,25 +647,37 @@ internal sealed class DocumentCanvas : Panel
         var whole = new PointF(MathF.Floor(rect.X), MathF.Floor(rect.Y));
         var offset = new PointF(rect.X - whole.X, rect.Y - whole.Y);
         int width = (int)Math.Ceiling(rect.Width + offset.X), height = (int)Math.Ceiling(rect.Height + offset.Y);
-        if (entry.Objects.Count == 0 || width <= 0 || height <= 0 || (long)width * height > MaxPicturePixels)
+        bool lifted = Lifting && index == _selectionPage;
+        bool Include(PageObject item) => item != _editing && !(lifted && _selection.Contains(item));
+        bool hasPicture = _pictures.TryGetValue(index, out PagePicture? kept) && kept.Entry == entry && kept.Render == render && kept.Size == rect.Size
+            && kept.Offset == offset && kept.Editing == _editing && kept.Redactions == PreviewRedactions && kept.Lifted == lifted;
+        // A sliver of a page scrolling into view is drawn as it is, only what lies in it; the picture of the whole
+        // page waits until most of it is asked for.
+        RectangleF asked = RectangleF.Intersect(g.ClipBounds, rect);
+        bool sliver = !hasPicture && asked.Width * asked.Height < 0.3f * rect.Width * rect.Height;
+        if (entry.Objects.Count == 0 || width <= 0 || height <= 0 || (long)width * height > MaxPicturePixels || sliver)
         {
-            PagePainter.DrawPage(g, entry, render, rect, item => item != _editing, PreviewRedactions);
+            PagePainter.DrawPage(g, entry, render, rect, Include, PreviewRedactions);
             return;
         }
         if (!_pictures.TryGetValue(index, out PagePicture? picture) || picture.Entry != entry || picture.Render != render || picture.Size != rect.Size
-            || picture.Offset != offset || picture.Editing != _editing || picture.Redactions != PreviewRedactions)
+            || picture.Offset != offset || picture.Editing != _editing || picture.Redactions != PreviewRedactions || picture.Lifted != lifted)
         {
             picture?.Bitmap.Dispose();
             var bitmap = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
             using (Graphics page = Graphics.FromImage(bitmap))
-                PagePainter.DrawPage(page, entry, render, new RectangleF(offset, rect.Size), item => item != _editing, PreviewRedactions);
-            picture = new PagePicture(bitmap, entry, render, rect.Size, offset, _editing, PreviewRedactions);
+                PagePainter.DrawPage(page, entry, render, new RectangleF(offset, rect.Size), Include, PreviewRedactions);
+            picture = new PagePicture(bitmap, entry, render, rect.Size, offset, _editing, PreviewRedactions, lifted);
             _pictures[index] = picture;
         }
+        // Only the part asked for is copied: a ring moving over the page needs a few hundred pixels, not the page.
+        var place = new Rectangle((int)whole.X, (int)whole.Y, width, height);
+        Rectangle part = Rectangle.Intersect(place, Rectangle.Ceiling(g.ClipBounds));
+        if (part.IsEmpty) return;
         GraphicsState state = g.Save();
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.PixelOffsetMode = PixelOffsetMode.Half;
-        g.DrawImage(picture.Bitmap, new Rectangle((int)whole.X, (int)whole.Y, width, height), 0, 0, width, height, GraphicsUnit.Pixel);
+        g.DrawImage(picture.Bitmap, part, part.X - place.X, part.Y - place.Y, part.Width, part.Height, GraphicsUnit.Pixel);
         g.Restore(state);
     }
 
@@ -684,8 +720,10 @@ internal sealed class DocumentCanvas : Panel
         {
             RectangleF rect = ScreenRect(i);
             PageEntry entry = Document.Pages[i];
+            // The page's shadow: only the edge below it shows (the page covers the rest), and filling just that is
+            // far quicker than a see-through fill the size of the page.
             using (var shadow = new SolidBrush(Color.FromArgb(Theme.IsDark ? 120 : 40, 0, 0, 0)))
-                g.FillRectangle(shadow, rect.X, rect.Y + Px(1), rect.Width, rect.Height + Px(1));
+                g.FillRectangle(shadow, rect.X, rect.Bottom, rect.Width, 2 * Px(1));
             DrawPageFast(g, i, entry, Renderer.BestCached(entry, RenderWidth(i)), rect);
             DrawFields(g, i);
         }
@@ -699,14 +737,14 @@ internal sealed class DocumentCanvas : Panel
         // A page still shown from a smaller render gets its sharp one, however the view got here.
         if (!_rendering && NextPageToRender() is not null) RequestRender();
         if (_textPick is { } pick && pick.Page < _pages.Count) DrawTextPick(g, pick.Page, pick.Lines);
-        // Objects being dragged are drawn again on top, so they stay in sight when carried over another page.
-        if (_drag == Drag.Move && _changeStarted && _selectionPage >= 0 && _selectionPage < _pages.Count)
+        // Objects being dragged, turned or resized are drawn on top, so they stay in sight when carried over another page.
+        if (Lifting)
         {
             GraphicsState lifted = g.Save();
             using Matrix matrix = PageMatrix(_selectionPage);
             g.MultiplyTransform(matrix);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            foreach (PageObject item in _selection.Where(item => !item.Hidden)) PagePainter.DrawObject(g, item);
+            foreach (PageObject item in _selection.Where(item => !item.Hidden)) PagePainter.DrawLive(g, item);
             g.Restore(lifted);
         }
     }
@@ -722,7 +760,7 @@ internal sealed class DocumentCanvas : Panel
         _found = found;
         _foundCurrent = current;
         if (reveal && current >= 0 && current < found.Count) RevealArea(found[current].Page, found[current].Box);
-        Invalidate();
+        InvalidateOverlay();
     }
 
     /// <summary>Scrolls so an area of a page is in view, a third of the way down, when it isn't already.</summary>
@@ -777,10 +815,28 @@ internal sealed class DocumentCanvas : Panel
         if (_readout is { } readout) _math.PaintReadout(g, readout, _readoutAt, AppFonts.Small);
     }
 
+    float EraserDiameter => Tool == EditTool.EraseArea ? Math.Max(Px(6), EraserSize * PixelsPerPoint) : Px(12);
+
+    /// <summary>Moves the eraser's ring, drawing again only where it was and where it is now.</summary>
+    void MoveEraser(Point at)
+    {
+        Rectangle before = EraserArea(_eraserAt);
+        _eraserAt = at;
+        Rectangle after = EraserArea(at);
+        InvalidateOverlay(before.IsEmpty ? after : Rectangle.Union(before, after));
+    }
+
+    Rectangle EraserArea(Point? at)
+    {
+        if (at is not { } p) return Rectangle.Empty;
+        int radius = (int)Math.Ceiling(EraserDiameter / 2) + Px(3);
+        return new Rectangle(p.X - radius, p.Y - radius, 2 * radius, 2 * radius);
+    }
+
     /// <summary>The eraser under the pointer: a ring its size (the stroke eraser's is small: it only has to touch).</summary>
     void DrawEraser(Graphics g, Point at)
     {
-        float diameter = Tool == EditTool.EraseArea ? Math.Max(Px(6), EraserSize * PixelsPerPoint) : Px(12);
+        float diameter = EraserDiameter;
         var ring = new RectangleF(at.X - diameter / 2, at.Y - diameter / 2, diameter, diameter);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using (var outer = new Pen(Color.FromArgb(160, 255, 255, 255), 3)) g.DrawEllipse(outer, ring);
@@ -916,7 +972,7 @@ internal sealed class DocumentCanvas : Panel
         last.Out = pull;
         last.In = new PointF(2 * last.At.X - pull.X, 2 * last.At.Y - pull.Y);
         _penPointer = location;
-        Invalidate();
+        InvalidateOverlay();
     }
 
     /// <summary>Ends the path being placed: the path pen adds it to the page; the pen lift lifts what it goes round.</summary>
@@ -995,7 +1051,7 @@ internal sealed class DocumentCanvas : Panel
         g.MultiplyTransform(matrix);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         if (_marking is { } runs) DrawMarking(g, _creating!, runs);
-        else PagePainter.DrawObject(g, _creating!);
+        else PagePainter.DrawLive(g, _creating!);
         g.Restore(state);
     }
 
@@ -1125,7 +1181,7 @@ internal sealed class DocumentCanvas : Panel
         _selection.Clear();
         _selection.AddRange(page >= 0 && withGroups ? WithGroups(page, objects) : objects);
         _selectionPage = _selection.Count == 0 ? -1 : page;
-        Invalidate();
+        InvalidateOverlay();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         if (_selection.Count > 0) Announce(SelectionText());
     }
@@ -1263,13 +1319,20 @@ internal sealed class DocumentCanvas : Panel
     {
         // A turned or flipped object is tested in its own frame.
         p = ShapeGeometry.ToLocal(item, p);
+        float reach = tolerance + ShapeGeometry.PenWidth(item) / 2;
+        // Nearly everything on a page is nowhere near the pointer, and its box says so without a look at its points.
+        // (Generous, for line ends and curves that bow a little past their box.)
+        RectangleF near = item.Bounds;
+        near.Inflate(2 * reach + 4, 2 * reach + 4);
+        if (!near.Contains(p) && item.Kind is MarkKind.Ink or MarkKind.Line or MarkKind.Arrow) return false;
         switch (item.Kind)
         {
             case MarkKind.Curve or MarkKind.Spline when item.Strokes.FirstOrDefault() is { Count: >= 2 }:
-                PointF[] curve = ShapeGeometry.PathPoints(item);
-                return curve.Zip(curve.Skip(1)).Any(segment => Distance(p, segment.First, segment.Second) <= tolerance + ShapeGeometry.PenWidth(item) / 2);
+                return Near(ShapeGeometry.PathPoints(item), p, reach);
             case MarkKind.Line or MarkKind.Arrow or MarkKind.Ink:
-                return item.Strokes.Any(stroke => stroke.Zip(stroke.Skip(1)).Any(segment => Distance(p, segment.First, segment.Second) <= tolerance + ShapeGeometry.PenWidth(item) / 2));
+                foreach (List<PointF> stroke in item.Strokes)
+                    if (Near(stroke, p, reach)) return true;
+                return false;
             case MarkKind.Redaction:
                 using (GraphicsPath path = PagePainter.RedactionPath(item)) return path.IsVisible(p);
             case var _ when ShapeGeometry.IsClosedShape(item.Kind):
@@ -1287,6 +1350,14 @@ internal sealed class DocumentCanvas : Panel
         }
     }
 
+    /// <summary>Whether a point is within <paramref name="reach"/> of a line through <paramref name="points"/>.</summary>
+    static bool Near(IReadOnlyList<PointF> points, PointF p, float reach)
+    {
+        for (int i = 1; i < points.Count; i++)
+            if (Distance(p, points[i - 1], points[i]) <= reach) return true;
+        return false;
+    }
+
     static float Distance(PointF p, PointF a, PointF b)
     {
         float dx = b.X - a.X, dy = b.Y - a.Y, lengthSquared = dx * dx + dy * dy;
@@ -1302,14 +1373,44 @@ internal sealed class DocumentCanvas : Panel
         _session = null;
         if (_changeStarted) return;
         _changeStarted = true;
+        _changedPart = null;
         BeforeChange?.Invoke(this, EventArgs.Empty);
     }
 
-    void FinishChange()
+    // Where the change being made is, when it is known to touch one part of one page only (a stroke added, a spot
+    // rubbed out): that part alone is drawn again, and that page's thumbnail.
+    (int Page, RectangleF Area)? _changedPart;
+
+    /// <summary>The page the last change was made on, or -1 when it may have touched more than one.</summary>
+    public int ChangedPage { get; private set; } = -1;
+
+    void ChangedIn(int page, RectangleF area) =>
+        _changedPart = _changedPart is { } part && part.Page == page ? (page, RectangleF.Union(part.Area, area)) : (page, area);
+
+    /// <summary>Where an object can show on its page, its pen, line ends and any curve bowing past its points included.</summary>
+    static RectangleF Reach(PageObject item)
+    {
+        RectangleF box = ShapeGeometry.VisibleBounds(item);
+        float room = ShapeGeometry.PenWidth(item) * 2 + Math.Max(box.Width, box.Height) * 0.25f + 6;
+        box.Inflate(room, room);
+        return box;
+    }
+
+    void FinishChange(int page = -1)
     {
         if (!_changeStarted) return;
         _changeStarted = false;
-        Invalidate();
+        if (_changedPart is { } part && (page < 0 || page == part.Page))
+        {
+            ChangedPage = part.Page;
+            RepaintPagePart(part.Page, part.Area);
+        }
+        else
+        {
+            ChangedPage = page;
+            Invalidate();
+        }
+        _changedPart = null;
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -1639,9 +1740,10 @@ internal sealed class DocumentCanvas : Panel
         if (_selection.Any(item => item.Kind == MarkKind.Text)) FitTextHeights();
         if (!continuing)
         {
-            FinishChange();
+            FinishChange(_selectionPage);
             return;
         }
+        ChangedPage = _selectionPage;
         Invalidate();
         Changed?.Invoke(this, EventArgs.Empty);
     }
@@ -2188,6 +2290,7 @@ internal sealed class DocumentCanvas : Panel
         _pressPage = _lastPage = start;
         if (PlacesOnClick(Tool)) { PlaceOnClick(target, start); return; }
         _creating = NewObject?.Invoke(Tool);
+        _creatingArea = null;
         if (_creating is null) return;
         _creating.Bounds = new RectangleF(start, SizeF.Empty);
         if (Tool is EditTool.Line or EditTool.Arrow) _creating.Strokes = [[start, start]];
@@ -2277,7 +2380,7 @@ internal sealed class DocumentCanvas : Panel
         if (_marquee is null && !PastDragThreshold(location)) return;
         _marquee = Rectangle.FromLTRB(Math.Min(_pressScreen.X, location.X), Math.Min(_pressScreen.Y, location.Y),
             Math.Max(_pressScreen.X, location.X), Math.Max(_pressScreen.Y, location.Y));
-        Invalidate();
+        InvalidateOverlay();
     }
 
     void FinishMarquee()
@@ -2394,33 +2497,32 @@ internal sealed class DocumentCanvas : Panel
             case Drag.MathMove:
                 _math.Move(new SizeF(e.X - _mathPress.X, e.Y - _mathPress.Y));
                 _mathPress = e.Location;
-                Invalidate();
+                InvalidateOverlay();
                 return;
             case Drag.MathTurn:
                 _math.Turn(_mathPress, e.Location, _mathTurnFrom, ModifierKeys.HasFlag(Keys.Shift));
                 _readout = $"{_math.Tilt:0}°";
                 _readoutAt = new PointF(e.X + Px(16), e.Y - Px(34));
-                Invalidate();
+                InvalidateOverlay();
                 return;
             case Drag.MathPencil:
                 _math.SetPencil(e.Location);
                 _readout = "r " + _math.Centimetres(_math.CompassRadius);
                 _readoutAt = new PointF(e.X + Px(16), e.Y - Px(34));
-                Invalidate();
+                InvalidateOverlay();
                 return;
             case Drag.Lasso:
                 if (_lasso is null) return;
                 PointF along = ToPagePointFree(_dragPage, e.Location);
                 if (ToScreen(_dragPage, _lasso[^1]) is var previous && Math.Abs(previous.X - e.X) + Math.Abs(previous.Y - e.Y) < Px(3)) return;
                 _lasso.Add(along);
-                Invalidate();
+                InvalidateOverlay();
                 return;
             case Drag.Erase:
                 PointF to = ToPagePoint(_dragPage, e.Location);
                 EraseAlong(_lastPage, to);
                 _lastPage = to;
-                _eraserAt = e.Location;
-                Invalidate();
+                MoveEraser(e.Location);
                 return;
             case Drag.Text:
                 if (_textPick is null && !PastDragThreshold(e.Location)) return;
@@ -2440,18 +2542,14 @@ internal sealed class DocumentCanvas : Panel
         if (_picking is not null)
         {
             _pickAt = e.Location;
-            Invalidate();
+            InvalidateOverlay();
             return;
         }
-        if (Tool is EditTool.EraseArea or EditTool.EraseStroke)
-        {
-            _eraserAt = e.Location;
-            Invalidate();
-        }
+        if (Tool is EditTool.EraseArea or EditTool.EraseStroke) MoveEraser(e.Location);
         if (_penPath is not null)
         {
             _penPointer = e.Location;
-            Invalidate();
+            InvalidateOverlay();
         }
         if (Tool == EditTool.VertexSelect) UpdateVertexHover(e.Location);
         UpdateCursor(e.Location);
@@ -2740,6 +2838,7 @@ internal sealed class DocumentCanvas : Panel
         float radius = whole ? Px(6) / PixelsPerPoint : EraserSize / 2;
         RectangleF reach = RectangleF.FromLTRB(Math.Min(a.X, b.X) - radius, Math.Min(a.Y, b.Y) - radius, Math.Max(a.X, b.X) + radius, Math.Max(a.Y, b.Y) + radius);
         var touched = new HashSet<PageObject>();
+        RectangleF changed = RectangleF.Empty;
         for (int i = objects.Count - 1; i >= 0; i--)
         {
             PageObject item = objects[i];
@@ -2749,7 +2848,9 @@ internal sealed class DocumentCanvas : Panel
             box.Inflate(pen, pen);
             if (!box.IntersectsWith(reach) || !Touches(item, a, b, radius)) continue;
             touched.Add(item);
+            changed = changed.IsEmpty ? box : RectangleF.Union(changed, box);
             StartChange();
+            ChangedIn(_dragPage, box);
             _erased = true;
             if (whole) objects.RemoveAt(i);
             else if (item.Kind == MarkKind.Ink)
@@ -2770,7 +2871,27 @@ internal sealed class DocumentCanvas : Panel
         }
         // A path the eraser left off stops there, so coming back elsewhere doesn't rub out the stretch between.
         foreach (PageObject left in _rubbing.Keys.Where(item => !touched.Contains(item)).ToList()) _rubbing.Remove(left);
-        if (touched.Count > 0) Invalidate();
+        if (touched.Count > 0) RepaintPagePart(_dragPage, changed);
+    }
+
+    /// <summary>
+    /// Something changed in one part of a page: its picture is drawn again there alone, and only that part of the
+    /// screen, so rubbing out across a page full of writing doesn't draw all of the writing on every move.
+    /// </summary>
+    void RepaintPagePart(int page, RectangleF area)
+    {
+        if (Document is null || page < 0 || page >= _pages.Count) return;
+        Rectangle part = Rectangle.Inflate(Rectangle.Round(ToScreen(page, area)), Px(2), Px(2));
+        if (_pictures.TryGetValue(page, out PagePicture? picture))
+        {
+            RectangleF rect = ScreenRect(page);
+            var origin = new Point((int)MathF.Floor(rect.X), (int)MathF.Floor(rect.Y));
+            using Graphics g = Graphics.FromImage(picture.Bitmap);
+            g.SetClip(part with { X = part.X - origin.X, Y = part.Y - origin.Y });
+            g.Clear(Color.Transparent);
+            PagePainter.DrawPage(g, Document.Pages[page], picture.Render, new RectangleF(picture.Offset, picture.Size), item => item != picture.Editing, picture.Redactions);
+        }
+        InvalidateOverlay(part);
     }
 
     /// <summary>Whether the eraser, moving from one point to another, touches an object's ink, outline, fill or picture.</summary>
@@ -3479,7 +3600,9 @@ internal sealed class DocumentCanvas : Panel
                 if (Math.Abs(point.X - _lastPage.X) + Math.Abs(point.Y - _lastPage.Y) < 0.8f) return;
                 _creating.Strokes[0].Add(point);
                 if (_creating.Pressures.Count == 1) _creating.Pressures[0].Add(Pressure ?? _creating.Pressures[0][^1]);
-                _creating.FitToStrokes();
+                // Grown by the new point rather than measured again over the whole stroke at every move.
+                RectangleF grown = _creating.Bounds;
+                _creating.Bounds = RectangleF.FromLTRB(Math.Min(grown.Left, point.X), Math.Min(grown.Top, point.Y), Math.Max(grown.Right, point.X), Math.Max(grown.Bottom, point.Y));
                 break;
             default:
                 float width = point.X - _pressPage.X, height = point.Y - _pressPage.Y;
@@ -3498,10 +3621,29 @@ internal sealed class DocumentCanvas : Panel
                 break;
         }
         _lastPage = point;
-        Invalidate();
+        InvalidateCreating();
+    }
+
+    // The part of the view the object being drawn covered when last drawn: drawing it again there and where it is now
+    // (not the whole view) keeps the pen quick on a big screen.
+    Rectangle? _creatingArea;
+
+    void InvalidateCreating()
+    {
+        // A highlighter following text, or a pen along a ruler, can reach past the object's own box while it goes.
+        if (_creating is null || _dragPage < 0 || _dragPage >= _pages.Count || _marking is not null || _guide is not null)
+        {
+            InvalidateOverlay();
+            return;
+        }
+        Rectangle now = Rectangle.Round(ToScreen(_dragPage, Reach(_creating)));
+        Rectangle area = _creatingArea is { } before ? Rectangle.Union(before, now) : now;
+        _creatingArea = now;
+        InvalidateOverlay(area);
     }
 
     /// <summary>A highlighter stroke moving on: along the text while over it, along the pointer's path off it.</summary>
+
     void ExtendMarking(PointF point)
     {
         HighlightRun run = _marking![^1];
@@ -3853,8 +3995,9 @@ internal sealed class DocumentCanvas : Panel
             PointF at = item.Strokes[0][0];
             item.Strokes[0] = [at, new PointF(at.X + 0.01f, at.Y)];
             if (item.Pressures.Count == 1) item.Pressures[0] = [item.Pressures[0][0], item.Pressures[0][0]];
-            item.FitToStrokes();
         }
+        // The box was only grown while drawing; measured once now.
+        if (freeform && !snapped) item.FitToStrokes();
         bool tooSmall = freeform && !snapped
             ? item.Strokes[0].Count < (item.Kind == MarkKind.Ink ? 2 : 3)
             : ShapeGeometry.IsLine(item.Kind) ? item.Width + item.Height < 4 : item.Width < 3 || item.Height < 3;
@@ -3880,6 +4023,10 @@ internal sealed class DocumentCanvas : Panel
         if (tooSmall) { Invalidate(); return; }
         StartChange();
         Document.Pages[_dragPage].Objects.AddRange(made);
+        ChangedIn(_dragPage, made.Select(Reach).Aggregate(RectangleF.Union));
+        // What was drawn while the pointer moved goes too, in case the finished object came out smaller.
+        if (_creatingArea is { } drawn) InvalidateOverlay(drawn);
+        _creatingArea = null;
         FinishChange();
         if (item.Kind == MarkKind.Ink && item.Strokes.LastOrDefault() is { Count: > 0 } stroke) _lastInk = (_dragPage, stroke[^1]);
         if (Tool is EditTool.Rectangle or EditTool.Ellipse or EditTool.Line or EditTool.Arrow or EditTool.Triangle or EditTool.SemiCircle
@@ -4563,11 +4710,11 @@ internal sealed class DocumentCanvas : Panel
         {
             _eraserAt = null;
             _vertexHover = null;
-            Invalidate();
+            InvalidateOverlay();
         }
         if (_picking is null) return;
         _pickAt = null;
-        Invalidate();
+        InvalidateOverlay();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)

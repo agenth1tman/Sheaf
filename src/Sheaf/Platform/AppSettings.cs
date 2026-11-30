@@ -44,6 +44,14 @@ internal sealed class AppSettings
     /// <summary>On a narrow or upright window: the top bars on two rows, or one row that scrolls sideways.</summary>
     public BarLayout BarLayout { get; set; } = BarLayout.TwoRows;
 
+    /// <summary>How Home shows the recent files and the notebooks: a row to slide, a grid or a list.</summary>
+    public Pages.ShelfView RecentView { get; set; } = Pages.ShelfView.Row;
+    public Pages.ShelfView NotebookView { get; set; } = Pages.ShelfView.Grid;
+
+    /// <summary>How the tabs that show all recent files, or all notebooks, lay them out.</summary>
+    public Pages.ShelfView RecentTabView { get; set; } = Pages.ShelfView.Grid;
+    public Pages.ShelfView NotebookTabView { get; set; } = Pages.ShelfView.Grid;
+
     public bool HasWindowBounds => WindowWidth > 0 && WindowHeight > 0;
 
     public void Clamp()

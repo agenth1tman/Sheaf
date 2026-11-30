@@ -360,6 +360,12 @@ internal sealed class MainWindow : Form, IShell
         else Open(new SettingsPage(this));
     }
 
+    public void OpenLibrary(LibraryKind kind)
+    {
+        if (_titleBar.Tabs.FirstOrDefault(tab => tab.Page is LibraryPage page && page.Kind == kind) is { } open) _titleBar.Select(open);
+        else Open(new LibraryPage(this, kind));
+    }
+
     void RememberTool(string toolId)
     {
         _settings.RecentTools.Remove(toolId);

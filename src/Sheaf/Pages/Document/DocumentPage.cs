@@ -98,7 +98,7 @@ internal sealed class DocumentPage : TabContent
     readonly bool _notebook;
     // Saves a few seconds after the last change; while changes keep coming, at least every 20 seconds.
     readonly System.Windows.Forms.Timer _autosave = new() { Interval = 3000 };
-    long _unsavedSince;
+    long _unsavedSince, _lastSaveMs;
     const int AutosaveAtLeastMs = 20_000;
     readonly AppButton _autosaveToggle = new("", ButtonKind.Quiet) { LogicalHeight = 24 };
     // The file write under way, so closing can wait for it rather than refuse.
@@ -739,7 +739,7 @@ internal sealed class DocumentPage : TabContent
         _redactPanel.ApplyRequested += (_, _) => _ = ApplyRedactionsAsync();
         _signPanel.FieldChanged += (_, pair) => SetField(pair.Key, pair.Value);
         _canvas.BeforeChange += (_, _) => PushUndo();
-        _canvas.Changed += (_, _) => AfterChange();
+        _canvas.Changed += (_, _) => AfterChange(_canvas.ChangedPage, onCanvas: true);
         _canvas.SelectionChanged += (_, _) => SyncPanels();
         _canvas.ViewChanged += (_, _) => { _strip.ShowCurrent(_canvas.CurrentPage); UpdateStatus(); _inspector.Sync(); };
         _canvas.ToolFinished += (_, _) => { _rail.Show(_canvas.Tool); _styleBar.Sync(); };
@@ -817,11 +817,20 @@ internal sealed class DocumentPage : TabContent
         _ = LoadAsync();
     }
 
+    // A renderer made as the file starts opening, so Windows' PDF engine opens it while Sheaf reads it and lays the tab
+    // out: the first page can then render as soon as the views are set up, rather than only start opening then.
+    PageRenderer? _earlyRenderer;
+
     async Task LoadAsync()
     {
         _failed = false;
         _message.Visible = false;
         SetBusy(true, _path is null ? "" : "Opening…");
+        if (_path is { } opening && _renderer is null && _earlyRenderer is null)
+        {
+            _earlyRenderer = new PageRenderer(source => _document?.Sources[source] ?? opening);
+            _ = WarmAsync(_earlyRenderer);
+        }
         string? password = null;
         bool retry = false;
         while (true)
@@ -858,6 +867,13 @@ internal sealed class DocumentPage : TabContent
         if (!IsDisposed) SetBusy(false, "");
     }
 
+    static async Task WarmAsync(PageRenderer renderer)
+    {
+        // Only a head start: a file the engine can't open is reported when its page is drawn.
+        try { await renderer.PreviewAsync(0); }
+        catch (Exception) { }
+    }
+
     void Show(EditDocument document)
     {
         _document = document;
@@ -866,7 +882,9 @@ internal sealed class DocumentPage : TabContent
         foreach (PageEntry entry in document.Pages.Where(entry => entry.HandwritingSignature.Length > 0 && entry.HandwritingSignature == HandwritingReader.Signature(entry)))
             NoteRead(entry);
         _renderer?.Dispose();
-        _renderer = new PageRenderer(source => _document!.Sources[source]) { ThumbnailWidth = 360 };
+        _renderer = _earlyRenderer ?? new PageRenderer(source => _document!.Sources[source]);
+        _earlyRenderer = null;
+        _renderer.ThumbnailWidth = 360;
         _renderer.ThumbnailReady += (_, _) => { _strip.Invalidate(); _grid.Invalidate(); };
         _canvas.Load(document, _renderer);
         _strip.Load(document, _renderer);
@@ -1342,11 +1360,15 @@ internal sealed class DocumentPage : TabContent
         SyncPanels();
     }
 
-    void AfterChange()
+    /// <summary>
+    /// After an edit: the thumbnails of <paramref name="page"/> (all of them when it isn't known) and the panels are
+    /// brought up to date; the canvas too, unless the edit was made on it, which then drew just what changed.
+    /// </summary>
+    void AfterChange(int page = -1, bool onCanvas = false)
     {
-        _strip.Invalidate();
-        _grid.Invalidate();
-        _canvas.Invalidate();
+        _strip.ForgetThumbnails(page);
+        _grid.ForgetThumbnails(page);
+        if (!onCanvas) _canvas.Invalidate();
         SyncPanels();
         UpdateState();
     }
@@ -2257,12 +2279,16 @@ internal sealed class DocumentPage : TabContent
         string temp = Path.Combine(_workFolder, $"save-{Guid.NewGuid():N}.pdf");
         try
         {
-            _writing = Task.Run(() =>
+            var took = System.Diagnostics.Stopwatch.StartNew();
+            void Write()
             {
                 DocumentStore.Save(snapshot, temp, keepEditable);
                 PutInPlace(temp, target);
-            });
+            }
+            // A save made on its own goes at low priority, so writing a big notebook never takes time from the pen.
+            _writing = quiet ? RunQuietly(Write) : Task.Run(Write);
             await _writing;
+            _lastSaveMs = took.ElapsedMilliseconds;
             ActivityLog.Write($"Saved {target} ({Words.Pages(snapshot.Pages.Count)}{(keepEditable ? ", kept editable" : ", flattened")})");
             return true;
         }
@@ -2310,6 +2336,22 @@ internal sealed class DocumentPage : TabContent
     static bool Refused(Exception ex) =>
         ex is UnauthorizedAccessException || ex.InnerException is UnauthorizedAccessException || ex.HResult == unchecked((int)0x80070005);
 
+    static Task RunQuietly(Action work)
+    {
+        var done = new TaskCompletionSource();
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                work();
+                done.SetResult();
+            }
+            catch (Exception ex) { done.SetException(ex); }
+        }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Autosave" };
+        thread.Start();
+        return done.Task;
+    }
+
     /// <summary>Copies a finished file beside the target, then renames it over the target, which happens all at once.</summary>
     static void PutInPlace(string finished, string target)
     {
@@ -2339,7 +2381,9 @@ internal sealed class DocumentPage : TabContent
     {
         _autosave.Stop();
         if (!Autosaves || _document is null || _path is null || !IsDirty || IsDisposed) return;
-        if (_saving || _canvas.IsInteracting)
+        // Handwriting about to be read, or being read, is waited for: the words are saved with the notebook, and one
+        // save then takes both instead of a second one straight after.
+        if (_saving || _canvas.IsInteracting || _readingNow || _reading.Enabled)
         {
             _autosave.Start();
             return;
@@ -2443,6 +2487,9 @@ internal sealed class DocumentPage : TabContent
             if (_unsavedSince == 0) _unsavedSince = now;
             if (now - _unsavedSince < AutosaveAtLeastMs || !_autosave.Enabled)
             {
+                // A file that takes a while to write waits longer between saves: a pause of a few times as long as the
+                // last save, so a big notebook isn't written out again at every pause of the pen.
+                _autosave.Interval = (int)Math.Clamp(_lastSaveMs * 5, 5000, 15_000);
                 _autosave.Stop();
                 _autosave.Start();
             }
@@ -2537,6 +2584,7 @@ internal sealed class DocumentPage : TabContent
             _reading.Dispose();
             SettingsStore.Saved -= OnSettingsSaved;
             _renderer?.Dispose();
+            _earlyRenderer?.Dispose();
             try { if (Directory.Exists(_workFolder)) Directory.Delete(_workFolder, recursive: true); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ActivityLog.Error("removing a work folder", ex); }
         }

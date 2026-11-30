@@ -52,6 +52,14 @@ internal class Surface : Panel
         if (AutoScroll) NativeTheme.ScrollBars(this);
     }
 
+    // Clicking a tall control (a shelf of tiles) gives it the focus, and WinForms then scrolls to bring its top into
+    // view, which jumps the page under the pointer. A control already partly in view is left where it is.
+    protected override Point ScrollToControl(Control activeControl)
+    {
+        Rectangle shown = RectangleToClient(activeControl.RectangleToScreen(activeControl.ClientRectangle));
+        return shown.IntersectsWith(ClientRectangle) ? DisplayRectangle.Location : base.ScrollToControl(activeControl);
+    }
+
     WheelGlide? _wheel;
 
     // A scrolling surface glides with the wheel instead of jumping a notch at a time.

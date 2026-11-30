@@ -34,6 +34,9 @@ internal interface IShell
 
     void OpenSettings();
 
+    /// <summary>Opens (or switches to) the tab that shows every recent file, or every notebook, to choose several from.</summary>
+    void OpenLibrary(Pages.LibraryKind kind);
+
     /// <summary>The page's title, unsaved state or busy state changed.</summary>
     void PageChanged(TabContent page);
 

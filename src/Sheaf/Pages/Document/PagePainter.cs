@@ -1,4 +1,5 @@
 ﻿using System.Drawing.Drawing2D;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sheaf.Core.Editing;
 using Sheaf.Platform;
@@ -63,16 +64,33 @@ internal static class PagePainter
         }
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+        // Drawing only part of the page (a strip scrolled into view, a spot rubbed out), what lies wholly outside it is skipped.
+        RectangleF clip = g.ClipBounds;
         foreach (PageObject item in entry.Objects)
         {
             if (item.Hidden || (include is not null && !include(item))) continue;
+            if (OutsideOf(item, clip)) continue;
             if (previewRedactions && item.Kind == MarkKind.Redaction) DrawCover(g, item, page, entry);
             else DrawObject(g, item);
         }
         g.Restore(state);
     }
 
-    /// <summary>Mirrors drawing in page points the way the page's own content is mirrored.</summary>
+    /// <summary>
+    /// Whether nothing of an object can show inside <paramref name="clip"/> (page points). Only drawings, lines and
+    /// shapes are judged, by their box and pen; text and pictures, which can spill past their box, are always drawn.
+    /// </summary>
+    static bool OutsideOf(PageObject item, RectangleF clip)
+    {
+        if (item.Kind is not (MarkKind.Ink or MarkKind.Line or MarkKind.Arrow or MarkKind.Curve or MarkKind.Spline) && !ShapeGeometry.IsClosedShape(item.Kind))
+            return false;
+        RectangleF box = item.Rotation == 0 && !item.FlipX && !item.FlipY ? item.Bounds : ShapeGeometry.VisibleBounds(item);
+        // Room for the pen, a line's ends and a curve bowing past its points.
+        float room = ShapeGeometry.PenWidth(item) * 2 + Math.Max(box.Width, box.Height) * 0.25f + 4;
+        box.Inflate(room, room);
+        return !box.IntersectsWith(clip);
+    }
+
     /// <summary>The page's paper and its own content, in page space, without objects: what lifting cuts from.</summary>
     public static void DrawPaper(Graphics g, PageEntry entry, Bitmap? page)
     {
@@ -166,6 +184,7 @@ internal static class PagePainter
         g.SmoothingMode = smoothing;
     }
 
+    /// <summary>Mirrors drawing in page points the way the page's own content is mirrored.</summary>
     static void Mirror(Graphics g, PageEntry entry)
     {
         if (entry.MirrorX)
@@ -191,6 +210,14 @@ internal static class PagePainter
     /// Draws an object; one that can't be drawn is skipped and logged, so a single bad object never stops the page
     /// (a paint that throws leaves WinForms showing a red cross instead of the control for good).
     /// </summary>
+    /// <summary>An object still being drawn: its passes are worked out afresh each time rather than kept, as it changes at every move.</summary>
+    public static void DrawLive(Graphics g, PageObject item)
+    {
+        if (item.Kind == MarkKind.Ink && item.Rotation == 0 && !item.IsCropped && item.Erased.Count == 0)
+            DrawPieces(g, item, ShapeGeometry.InkPieces(item, item.Strokes, item.Pressures));
+        else DrawObject(g, item);
+    }
+
     public static void DrawObject(Graphics g, PageObject item)
     {
         GraphicsState state = g.Save();
@@ -502,14 +529,80 @@ internal static class PagePainter
     }
 
     /// <summary>Pen strokes as the saved PDF draws them, in the passes their pen makes.</summary>
-    static void DrawInk(Graphics g, PageObject item) => DrawPieces(g, item, ShapeGeometry.InkPieces(item));
+    static void DrawInk(Graphics g, PageObject item) => DrawPieces(g, item, InkPiecesOf(item));
+
+    // Each drawing's passes as last joined for the screen, with the stamp of what they came from, so a page of
+    // handwriting is worked out once rather than on every paint; any change to its strokes, pen or width does it again.
+    static readonly ConditionalWeakTable<PageObject, InkShape> InkShapes = new();
+
+    sealed record InkShape((long, int) Stamp, List<InkPiece> Pieces);
+
+    static List<InkPiece> InkPiecesOf(PageObject item)
+    {
+        (long, int) stamp = ShapeGeometry.InkStamp(item);
+        if (InkShapes.TryGetValue(item, out InkShape? shape) && shape.Stamp == stamp) return shape.Pieces;
+        List<InkPiece> pieces = Joined(ShapeGeometry.InkPieces(item));
+        InkShapes.AddOrUpdate(item, new InkShape(stamp, pieces));
+        return pieces;
+    }
+
+    /// <summary>
+    /// Solid pieces that run on from one another at nearly the same width, joined into one line. A stroke with pen
+    /// pressure is worked out a piece per point; drawn a run at a time it draws several times faster, and the width
+    /// steps between runs are too small to see.
+    /// </summary>
+    static List<InkPiece> Joined(List<InkPiece> pieces)
+    {
+        var joined = new List<InkPiece>(pieces.Count);
+        var run = new List<PointF>();
+        InkPiece? first = null;
+        void Close()
+        {
+            if (first is not null) joined.Add(first with { Points = [.. run] });
+            run.Clear();
+            first = null;
+        }
+        foreach (InkPiece piece in pieces)
+        {
+            bool joins = first is not null && piece.Alpha >= 1 && !piece.Square && piece.Points.Length == 2 && run[^1] == piece.Points[0]
+                && Math.Abs(piece.Width - first.Width) <= Math.Max(0.03f, first.Width * 0.04f);
+            if (joins)
+            {
+                run.Add(piece.Points[1]);
+                continue;
+            }
+            Close();
+            if (piece.Alpha >= 1 && !piece.Square && piece.Points.Length == 2)
+            {
+                first = piece;
+                run.AddRange(piece.Points);
+            }
+            else joined.Add(piece);
+        }
+        Close();
+        return joined;
+    }
 
     public static void DrawPieces(Graphics g, PageObject item, List<InkPiece> pieces)
     {
+        // One pen for all of an object's pieces, changed between them: making a pen per piece costs more than drawing it.
+        using var pen = new Pen(Color.Black) { LineJoin = LineJoin.Round };
+        float alpha = float.NaN;
+        bool? square = null;
         foreach (InkPiece piece in pieces)
         {
-            LineCap cap = piece.Square ? LineCap.Square : LineCap.Round;
-            using var pen = new Pen(WithAlpha(item.StrokeColor, item.Opacity * piece.Alpha), piece.Width) { StartCap = cap, EndCap = cap, LineJoin = LineJoin.Round };
+            if (piece.Alpha != alpha)
+            {
+                pen.Color = WithAlpha(item.StrokeColor, item.Opacity * piece.Alpha);
+                alpha = piece.Alpha;
+            }
+            if (piece.Square != square)
+            {
+                LineCap cap = piece.Square ? LineCap.Square : LineCap.Round;
+                (pen.StartCap, pen.EndCap) = (cap, cap);
+                square = piece.Square;
+            }
+            pen.Width = piece.Width;
             if (piece.Points.Length == 2) g.DrawLine(pen, piece.Points[0], piece.Points[1]);
             else g.DrawLines(pen, piece.Points);
         }

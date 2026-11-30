@@ -66,6 +66,7 @@ internal sealed class PageStrip : Panel, IItemHost
         _selected.RemoveWhere(i => i >= document.Pages.Count);
         _anchor = Math.Min(_anchor, Math.Max(0, document.Pages.Count - 1));
         _focus = Math.Min(_focus, Math.Max(0, document.Pages.Count - 1));
+        ForgetThumbnails();
         Relayout();
     }
 
@@ -195,6 +196,7 @@ internal sealed class PageStrip : Panel, IItemHost
         Graphics g = e.Graphics;
         g.Clear(BackColor);
         if (_document is null || _renderer is null) return;
+
         for (int i = 0; i < _document.Pages.Count; i++)
         {
             Rectangle cell = Cell(i);
@@ -204,7 +206,7 @@ internal sealed class PageStrip : Panel, IItemHost
             bool selected = _selected.Contains(i);
             if (i == _hover || selected)
                 Draw.Box(g, Rectangle.Inflate(cell, -Px(2), -Px(2)), Px(Theme.RadiusLarge), selected ? p.AccentSoft : p.Hover);
-            PagePainter.DrawPage(g, entry, _renderer.Thumbnail(entry), thumb);
+            DrawThumbnail(g, i, entry, thumb);
             using (var edge = new Pen(selected ? p.Accent : p.Line2, selected ? Px(2) : 1))
                 g.DrawRectangle(edge, thumb.X, thumb.Y, thumb.Width, thumb.Height);
             if (SectionAt?.Invoke(i) is { Length: > 0 } section) DrawSection(g, section, thumb);
@@ -230,6 +232,42 @@ internal sealed class PageStrip : Panel, IItemHost
         }
         if (Focused && ShowFocusCues && _focus < _document.Pages.Count)
             Draw.FocusRing(g, Rectangle.Inflate(Cell(_focus), -Px(1), -Px(1)), Px(Theme.RadiusLarge), Px(2));
+    }
+
+    // Each page's thumbnail as last drawn, so scrolling, hovering and moving the current page don't draw every stroke
+    // on the pages in view again. A page's picture is let go when it changes (ForgetThumbnails).
+    sealed record Thumbnail(Bitmap Bitmap, PageEntry Entry, Bitmap? Render, Size Size);
+    readonly Dictionary<int, Thumbnail> _thumbnails = [];
+
+    /// <summary>A page's objects or paper changed (or, with no page, any of them may have): its thumbnail is drawn again.</summary>
+    public void ForgetThumbnails(int page = -1)
+    {
+        foreach (int index in _thumbnails.Keys.Where(index => page < 0 || index == page).ToList())
+        {
+            _thumbnails[index].Bitmap.Dispose();
+            _thumbnails.Remove(index);
+        }
+        Invalidate();
+    }
+
+    void DrawThumbnail(Graphics g, int index, PageEntry entry, RectangleF thumb)
+    {
+        Bitmap? render = _renderer!.Thumbnail(entry);
+        var size = new Size((int)Math.Ceiling(thumb.Width), (int)Math.Ceiling(thumb.Height));
+        if (size.Width <= 0 || size.Height <= 0) return;
+        if (!_thumbnails.TryGetValue(index, out Thumbnail? picture) || picture.Entry != entry || picture.Render != render || picture.Size != size)
+        {
+            picture?.Bitmap.Dispose();
+            var bitmap = new Bitmap(size.Width, size.Height, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+            using (Graphics page = Graphics.FromImage(bitmap))
+                PagePainter.DrawPage(page, entry, render, new RectangleF(0, 0, thumb.Width, thumb.Height));
+            _thumbnails[index] = picture = new Thumbnail(bitmap, entry, render, size);
+        }
+        var place = new Rectangle((int)MathF.Round(thumb.X), (int)MathF.Round(thumb.Y), size.Width, size.Height);
+        System.Drawing.Drawing2D.InterpolationMode interpolation = g.InterpolationMode;
+        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+        g.DrawImage(picture.Bitmap, place, 0, 0, size.Width, size.Height, GraphicsUnit.Pixel);
+        g.InterpolationMode = interpolation;
     }
 
     void DrawDropMarker(Graphics g)
@@ -462,7 +500,12 @@ internal sealed class PageStrip : Panel, IItemHost
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) Theme.Changed -= OnThemeChanged;
+        if (disposing)
+        {
+            Theme.Changed -= OnThemeChanged;
+            foreach (Thumbnail picture in _thumbnails.Values) picture.Bitmap.Dispose();
+            _thumbnails.Clear();
+        }
         base.Dispose(disposing);
     }
 }

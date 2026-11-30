@@ -66,6 +66,56 @@ public class TidyTests
         Assert.InRange(Box(word).Bottom, 210.5f, 214.5f);
     }
 
+    /// <summary>A word of upright strokes, each a line from the baseline up <paramref name="height"/>, leaning by <paramref name="lean"/> (sideways per step up).</summary>
+    static List<PageObject> Strokes(float left, float baseline, float height, int count, float lean)
+    {
+        var parts = new List<PageObject>();
+        for (int i = 0; i < count; i++)
+        {
+            float x = left + i * height * 0.6f;
+            parts.Add(new PageObject
+            {
+                Kind = MarkKind.Ink, StrokeWidth = 1,
+                Strokes = [[.. Enumerable.Range(0, 12).Select(k => new PointF(x + lean * height * k / 11f, baseline - height * k / 11f))]],
+            });
+            parts[^1].FitToStrokes();
+        }
+        return parts;
+    }
+
+    static float Lean(IEnumerable<PageObject> parts) =>
+        parts.Average(part => (part.Strokes[0][^1].X - part.Strokes[0][0].X) / (part.Strokes[0][0].Y - part.Strokes[0][^1].Y));
+
+    [Fact]
+    public void ANewWordLeansAsTheWritingAlreadyThere()
+    {
+        List<PageObject> old = Strokes(100, 212, 10, 5, lean: 0.05f), fresh = Strokes(160, 212, 10, 5, lean: 0.4f);
+        HandwritingTidy.Tidy([.. old, .. fresh], [], [], only: fresh.Select(part => part.Id).ToHashSet());
+        Assert.InRange(Lean(fresh), 0.0f, 0.12f);
+        Assert.Equal(0.05f, Lean(old), 3);
+    }
+
+    [Fact]
+    public void AShakyStrokeComesOutSmoothWithItsCornerKept()
+    {
+        // A v: down and up again, with a shake of a third of a point every point along it.
+        var points = new List<PointF>();
+        for (int i = 0; i <= 20; i++) points.Add(new PointF(100 + i, 200 + i + (i % 2 == 0 ? 0.35f : -0.35f)));
+        for (int i = 1; i <= 20; i++) points.Add(new PointF(120 + i, 220 - i + (i % 2 == 0 ? 0.35f : -0.35f)));
+        var stroke = new PageObject { Kind = MarkKind.Ink, StrokeWidth = 1, Strokes = [points], Pressures = [[.. points.Select(_ => 0.5f)]] };
+        stroke.FitToStrokes();
+        static float Shake(List<PointF> line) =>
+            Enumerable.Range(1, line.Count - 2).Sum(i => MathF.Abs(line[i - 1].Y + line[i + 1].Y - 2 * line[i].Y));
+
+        float before = Shake(points);
+        HandwritingTidy.Tidy([stroke], [], [], only: new HashSet<Guid> { stroke.Id });
+        List<PointF> after = stroke.Strokes[0];
+        Assert.True(Shake(after) < before / 4, $"{Shake(after)} vs {before}");
+        // The point of the v is still there, and the pressure still has a value for each point.
+        Assert.True(after.Max(p => p.Y) - after.Min(p => p.Y) > 18, $"{after.Max(p => p.Y) - after.Min(p => p.Y)}");
+        Assert.Equal(after.Count, stroke.Pressures[0].Count);
+    }
+
     [Fact]
     public void ARuledPageGivesItsLines()
     {
