@@ -29,6 +29,30 @@ internal sealed class PageRenderer(Func<int, string> sourcePath) : IDisposable
         return preview;
     }
 
+    /// <summary>
+    /// The files pages come from changed: the working copy made while the document opened is ready. The files read
+    /// until now are let go of once idle (so the one opened can be saved over), and later renders read the new ones;
+    /// what was rendered stays.
+    /// </summary>
+    public void Reopen()
+    {
+        foreach (Task<PdfPreview> preview in _previews.Values) _ = CloseAsync(preview);
+        _previews.Clear();
+    }
+
+    static async Task CloseAsync(Task<PdfPreview> preview)
+    {
+        try { await (await preview).CloseWhenIdleAsync(); }
+        catch (ToolException) { }
+    }
+
+    /// <summary>A page drawn; when its file was let go of meanwhile (see <see cref="Reopen"/>), from the new one.</summary>
+    async Task<Bitmap> DrawAsync(int source, int page, int width, CancellationToken cancel = default)
+    {
+        try { return await (await Preview(source)).RenderAsync(page, width, cancel); }
+        catch (ObjectDisposedException) when (!_disposed) { return await (await Preview(source)).RenderAsync(page, width, cancel); }
+    }
+
     /// <summary>The cached thumbnail, or null while it renders (the first request queues it).</summary>
     public Bitmap? Thumbnail(PageEntry entry)
     {
@@ -43,8 +67,7 @@ internal sealed class PageRenderer(Func<int, string> sourcePath) : IDisposable
     {
         try
         {
-            PdfPreview preview = await Preview(key.Source);
-            Bitmap bitmap = await preview.RenderAsync(key.Page, ThumbnailWidth);
+            Bitmap bitmap = await DrawAsync(key.Source, key.Page, ThumbnailWidth);
             if (_disposed) { bitmap.Dispose(); return; }
             _thumbnails[key] = bitmap;
             ThumbnailReady?.Invoke(this, EventArgs.Empty);
@@ -69,8 +92,7 @@ internal sealed class PageRenderer(Func<int, string> sourcePath) : IDisposable
     public async Task RenderAsync(PageEntry entry, int width, CancellationToken cancel)
     {
         if (entry.IsBlank || HasRender(entry, width)) return;
-        PdfPreview preview = await Preview(entry.Source);
-        Bitmap bitmap = await preview.RenderAsync(entry.SourcePage, width, cancel);
+        Bitmap bitmap = await DrawAsync(entry.Source, entry.SourcePage, width, cancel);
         if (_disposed) { bitmap.Dispose(); return; }
         _renders.AddFirst(((entry.Source, entry.SourcePage, width), bitmap));
         while (_renders.Count > CanvasCacheLimit)
@@ -88,8 +110,7 @@ internal sealed class PageRenderer(Func<int, string> sourcePath) : IDisposable
         if (entry.IsBlank) return null;
         try
         {
-            PdfPreview preview = await Preview(entry.Source);
-            return await preview.RenderAsync(entry.SourcePage, width);
+            return await DrawAsync(entry.Source, entry.SourcePage, width);
         }
         catch (ToolException) { return null; }
     }

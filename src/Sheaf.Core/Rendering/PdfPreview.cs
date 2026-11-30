@@ -20,6 +20,7 @@ public sealed class PdfPreview : IDisposable
     readonly FileStream _file;
     readonly WinPdf.PdfDocument _document;
     readonly SemaphoreSlim _gate = new(1, 1);
+    bool _closed;
 
     PdfPreview(string path, FileStream file, WinPdf.PdfDocument document)
     {
@@ -65,6 +66,7 @@ public sealed class PdfPreview : IDisposable
     /// <summary>Page size in points as it is displayed, with the page's own rotation applied.</summary>
     public SizeF GetPageSize(int index)
     {
+        ObjectDisposedException.ThrowIf(_closed, this);
         using WinPdf.PdfPage page = _document.GetPage((uint)index);
         return new SizeF((float)page.Size.Width / DipsPerPoint, (float)page.Size.Height / DipsPerPoint);
     }
@@ -106,6 +108,7 @@ public sealed class PdfPreview : IDisposable
         await _gate.WaitAsync(cancel).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(_closed, this);
             using WinPdf.PdfPage page = _document.GetPage((uint)index);
             await page.RenderToStreamAsync(output, options).AsTask(cancel).ConfigureAwait(false);
             output.Seek(0);
@@ -120,9 +123,29 @@ public sealed class PdfPreview : IDisposable
         }
     }
 
+    /// <summary>
+    /// Lets go of the file once the page being drawn (if any) is done, so it can be saved over. Drawing after that
+    /// throws <see cref="ObjectDisposedException"/>.
+    /// </summary>
+    public async Task CloseWhenIdleAsync()
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_closed) return;
+            _closed = true;
+            _file.Dispose();
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     public void Dispose()
     {
         _gate.Dispose();
         _file.Dispose();
+        _closed = true;
     }
 }

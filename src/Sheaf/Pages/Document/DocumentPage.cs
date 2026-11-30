@@ -883,6 +883,9 @@ internal sealed class DocumentPage : TabContent
             NoteRead(entry);
         _renderer?.Dispose();
         _renderer = _earlyRenderer ?? new PageRenderer(source => _document!.Sources[source]);
+        // The early renderer read the file being opened; from now on pages come from the working copy, and the file
+        // itself is let go of, or saving over it would be refused.
+        if (_earlyRenderer is not null) _renderer.Reopen();
         _earlyRenderer = null;
         _renderer.ThumbnailWidth = 360;
         _renderer.ThumbnailReady += (_, _) => { _strip.Invalidate(); _grid.Invalidate(); };
@@ -2352,12 +2355,23 @@ internal sealed class DocumentPage : TabContent
         return done.Task;
     }
 
-    /// <summary>Copies a finished file beside the target, then renames it over the target, which happens all at once.</summary>
+    /// <summary>
+    /// Copies a finished file beside the target, then renames it over the target, which happens all at once. When
+    /// that is refused, the copy beside it goes again rather than being left next to the file.
+    /// </summary>
     static void PutInPlace(string finished, string target)
     {
         string beside = target + ".saving";
         File.Copy(finished, beside, overwrite: true);
-        File.Move(beside, target, overwrite: true);
+        try
+        {
+            File.Move(beside, target, overwrite: true);
+        }
+        catch
+        {
+            TryDelete(beside);
+            throw;
+        }
     }
 
     /// <summary>
