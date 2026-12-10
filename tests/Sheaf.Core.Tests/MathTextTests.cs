@@ -66,7 +66,7 @@ public class MathTextTests
         string path = temp.File("fraction.pdf");
         DocumentStore.Save(edit, path, keepEditable: false);
         using var preview = await PdfPreview.OpenAsync(path);
-        using Bitmap page = await preview.RenderAsync(0, 200);
+        using Bitmap page = await preview.RenderBitmapAsync(0, 200);
         // Ink in three bands down the page: the 1, the bar, the 2, with paper between.
         var rows = Enumerable.Range(0, page.Height).Select(y => Enumerable.Range(0, page.Width).Any(x => page.GetPixel(x, y).GetBrightness() < 0.4f)).ToList();
         int bands = rows.Where((ink, y) => ink && (y == 0 || !rows[y - 1])).Count();
@@ -107,7 +107,7 @@ public class MathTextTests
         DocumentStore.Save(edit, path, keepEditable: true);
 
         using var preview = await PdfPreview.OpenAsync(path);
-        using Bitmap page = await preview.RenderAsync(0, 300);
+        using Bitmap page = await preview.RenderBitmapAsync(0, 300);
         bool drawn = false;
         for (int y = 0; y < page.Height && !drawn; y++)
             for (int x = 0; x < page.Width && !drawn; x++) drawn = page.GetPixel(x, y).GetBrightness() < 0.3f;

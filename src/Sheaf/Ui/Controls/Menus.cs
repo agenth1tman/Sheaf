@@ -655,7 +655,7 @@ internal sealed class ColorButton : AppButton
     void Pick(Color color, bool byHand)
     {
         Color = color;
-        if (byHand) Platform.RecentColors.Add(color);
+        if (byHand) RecentColors.Add(color);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -663,7 +663,7 @@ internal sealed class ColorButton : AppButton
     {
         var menu = Menus.Create();
         menu.ShowImageMargin = true;
-        var palette = new Palette(_color, AllowNone, Platform.RecentColors.All);
+        var palette = new Palette(_color, AllowNone, RecentColors.All);
         palette.Picked += (_, color) => { menu.Close(); Pick(color, byHand: false); };
         menu.Items.Add(new ToolStripControlHost(palette) { AutoSize = false, Size = palette.Size, Padding = Padding.Empty, Margin = Padding.Empty });
         menu.Items.Add(new ToolStripSeparator());

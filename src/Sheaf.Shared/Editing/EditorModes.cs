@@ -1,15 +1,15 @@
 using System.Globalization;
 using Sheaf.Core.Editing;
-using Sheaf.Ui;
+using Sheaf.Shared.Design;
 
-namespace Sheaf.Pages.Document;
+namespace Sheaf.Shared.Editing;
 
-internal enum DocumentMode { Edit, Comment, Sign, Redact, Pages }
+public enum DocumentMode { Edit, Comment, Sign, Redact, Pages }
 
-/// <summary>A tool on the rail: what it does, its icon, its name and the key that picks it.</summary>
-internal sealed record RailTool(EditTool Tool, string Icon, string Name, Keys Key);
+/// <summary>A tool on the rail: what it does, its icon, its name and the letter key that picks it (none for '\0').</summary>
+public sealed record RailTool(EditTool Tool, string Icon, string Name, char Key);
 
-internal static class EditorModes
+public static class EditorModes
 {
     public static readonly (string Label, DocumentMode Mode)[] Choices =
     [
@@ -26,21 +26,21 @@ internal static class EditorModes
         _ => DocumentMode.Edit,
     };
 
-    static readonly RailTool Select = new(EditTool.Select, "select", "Select", Keys.V);
-    static readonly RailTool Hand = new(EditTool.Hand, "hand", "Hand", Keys.H);
-    static readonly RailTool Zoom = new(EditTool.Zoom, "search", "Zoom", Keys.Z);
+    static readonly RailTool Select = new(EditTool.Select, "select", "Select", 'V');
+    static readonly RailTool Hand = new(EditTool.Hand, "hand", "Hand", 'H');
+    static readonly RailTool Zoom = new(EditTool.Zoom, "search", "Zoom", 'Z');
 
     // Select and Hand pick text too when dragged across it; the tool that only picks text shares Select's button,
     // as does the one that moves the points of a shape or line.
-    static readonly RailTool SelectText = new(EditTool.SelectText, "select-text", "Select Text", Keys.None);
-    static readonly RailTool VertexSelect = new(EditTool.VertexSelect, "vertex-select", "Vertex Select", Keys.D);
-    static readonly RailTool Lasso = new(EditTool.Lasso, "lasso", "Lasso", Keys.Q);
-    static readonly RailTool Pen = new(EditTool.Draw, "draw", "Pen", Keys.P);
-    static readonly RailTool PathPen = new(EditTool.PenPath, "pen-path", "Path Pen", Keys.B);
+    static readonly RailTool SelectText = new(EditTool.SelectText, "select-text", "Select Text", '\0');
+    static readonly RailTool VertexSelect = new(EditTool.VertexSelect, "vertex-select", "Vertex Select", 'D');
+    static readonly RailTool Lasso = new(EditTool.Lasso, "lasso", "Lasso", 'Q');
+    static readonly RailTool Pen = new(EditTool.Draw, "draw", "Pen", 'P');
+    static readonly RailTool PathPen = new(EditTool.PenPath, "pen-path", "Path Pen", 'B');
     static readonly RailTool[] Erasers =
     [
-        new(EditTool.EraseArea, "eraser", "Eraser", Keys.E),
-        new(EditTool.EraseStroke, "eraser-stroke", "Stroke Eraser", Keys.None),
+        new(EditTool.EraseArea, "eraser", "Eraser", 'E'),
+        new(EditTool.EraseStroke, "eraser-stroke", "Stroke Eraser", '\0'),
     ];
 
     /// <summary>
@@ -52,70 +52,71 @@ internal static class EditorModes
         DocumentMode.Edit =>
         [
             [Select, Lasso, VertexSelect, SelectText], [Hand, Zoom],
-            [new(EditTool.Text, "text", "Text", Keys.T)],
+            [new(EditTool.Text, "text", "Text", 'T')],
             [
-                new(EditTool.Rectangle, "rect", "Rectangle", Keys.R),
-                new(EditTool.Ellipse, "ellipse", "Ellipse", Keys.O),
-                new(EditTool.Triangle, "triangle", "Triangle", Keys.Y),
-                new(EditTool.SemiCircle, "semicircle", "Semicircle", Keys.None),
-                new(EditTool.Pie, "pie", "Pie", Keys.None),
-                new(EditTool.Star, "star", "Star", Keys.None),
-                new(EditTool.Heart, "heart", "Heart", Keys.None),
-                new(EditTool.Parallelogram, "parallelogram", "Parallelogram", Keys.None),
+                new(EditTool.Rectangle, "rect", "Rectangle", 'R'),
+                new(EditTool.Ellipse, "ellipse", "Ellipse", 'O'),
+                new(EditTool.Triangle, "triangle", "Triangle", 'Y'),
+                new(EditTool.SemiCircle, "semicircle", "Semicircle", '\0'),
+                new(EditTool.Pie, "pie", "Pie", '\0'),
+                new(EditTool.Star, "star", "Star", '\0'),
+                new(EditTool.Heart, "heart", "Heart", '\0'),
+                new(EditTool.Parallelogram, "parallelogram", "Parallelogram", '\0'),
             ],
             [
-                new(EditTool.Line, "line", "Line", Keys.L),
-                new(EditTool.Arrow, "arrow", "Arrow", Keys.A),
-                new(EditTool.Curve, "curve", "Curve", Keys.C),
+                new(EditTool.Line, "line", "Line", 'L'),
+                new(EditTool.Arrow, "arrow", "Arrow", 'A'),
+                new(EditTool.Curve, "curve", "Curve", 'C'),
             ],
             [Pen, PathPen],
             Erasers,
-            [new(EditTool.Image, "image", "Image", Keys.I)],
+            [new(EditTool.Image, "image", "Image", 'I')],
             [
-                new(EditTool.LiftRectangle, "lift", "Lift an Area", Keys.X),
-                new(EditTool.LiftFreeform, "lasso", "Lift a Freeform Area", Keys.None),
-                new(EditTool.LiftPen, "lift-pen", "Lift with the Pen", Keys.None),
+                new(EditTool.LiftRectangle, "lift", "Lift an Area", 'X'),
+                new(EditTool.LiftFreeform, "lasso", "Lift a Freeform Area", '\0'),
+                new(EditTool.LiftPen, "lift-pen", "Lift with the Pen", '\0'),
             ],
         ],
         DocumentMode.Comment =>
         [
             [Select, Lasso, SelectText], [Hand, Zoom],
-            [new(EditTool.Highlight, "highlight", "Highlight", Keys.M)],
-            [new(EditTool.Underline, "underline", "Underline", Keys.U)],
-            [new(EditTool.Strikeout, "strike", "Strike Through", Keys.K)],
-            [new(EditTool.Note, "note", "Note", Keys.N)],
+            [new(EditTool.Highlight, "highlight", "Highlight", 'M')],
+            [new(EditTool.Underline, "underline", "Underline", 'U')],
+            [new(EditTool.Strikeout, "strike", "Strike Through", 'K')],
+            [new(EditTool.Note, "note", "Note", 'N')],
             [Pen],
             Erasers,
         ],
         DocumentMode.Sign =>
         [
             [Select], [Hand, Zoom],
-            [new(EditTool.Signature, "signature", "Signature", Keys.S)],
-            [new(EditTool.Text, "text", "Text", Keys.T)],
-            [new(EditTool.Date, "calendar", "Date", Keys.D)],
-            [new(EditTool.Check, "check", "Tick", Keys.X)],
-            [new(EditTool.Cross, "cross", "Cross", Keys.C)],
+            [new(EditTool.Signature, "signature", "Signature", 'S')],
+            [new(EditTool.Text, "text", "Text", 'T')],
+            [new(EditTool.Date, "calendar", "Date", 'D')],
+            [new(EditTool.Check, "check", "Tick", 'X')],
+            [new(EditTool.Cross, "cross", "Cross", 'C')],
         ],
         DocumentMode.Redact =>
         [
             [Select], [Hand, Zoom],
-            [new(EditTool.RedactRectangle, "rect", "Mark a Rectangle", Keys.R)],
-            [new(EditTool.RedactEllipse, "ellipse", "Mark an Ellipse", Keys.O)],
-            [new(EditTool.RedactFreeform, "freeform", "Mark a Freeform Area", Keys.F)],
-            [new(EditTool.RedactText, "mark-text", "Mark Text", Keys.T)],
+            [new(EditTool.RedactRectangle, "rect", "Mark a Rectangle", 'R')],
+            [new(EditTool.RedactEllipse, "ellipse", "Mark an Ellipse", 'O')],
+            [new(EditTool.RedactFreeform, "freeform", "Mark a Freeform Area", 'F')],
+            [new(EditTool.RedactText, "mark-text", "Mark Text", 'T')],
         ],
         _ => [],
     };
 }
 
 /// <summary>Which group of style settings applies to a tool or an object.</summary>
-internal enum StyleFamily { None, Text, Shape, Line, Ink, Highlight, Markup, Note, Image, Redaction }
+public enum StyleFamily { None, Text, Shape, Line, Ink, Highlight, Markup, Note, Image, Redaction }
 
 /// <summary>
 /// The style each tool draws with. Changing a style in the bar with nothing selected changes these; with a
-/// selection it changes the objects and these too, so the next object matches the last one.
+/// selection it changes the objects and these too, so the next object matches the last one. Text is measured
+/// with <c>textWidth</c>, the way the app draws it.
 /// </summary>
-internal sealed class ToolStyles
+public sealed class ToolStyles(Func<PageObject, float> textWidth)
 {
     const int Black = unchecked((int)0xFF18181B), Red = unchecked((int)0xFFE5484D), Blue = unchecked((int)0xFF2563EB);
 
@@ -191,7 +192,7 @@ internal sealed class ToolStyles
                 break;
             case EditTool.Date:
                 item.Text = DateTime.Today.ToString("d", CultureInfo.CurrentCulture);
-                item.Width = PagePainter.TextWidth(item) + 8;
+                item.Width = textWidth(item) + 8;
                 item.Height = item.FontSize * 1.6f;
                 break;
             case EditTool.Rectangle: item.Kind = MarkKind.Rectangle; break;

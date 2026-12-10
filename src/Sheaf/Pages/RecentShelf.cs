@@ -234,7 +234,7 @@ internal static class RecentThumbnails
                     Pictures[path] = await Task.Run(async () =>
                     {
                         using var preview = await Core.Rendering.PdfPreview.OpenAsync(path);
-                        return await preview.RenderAsync(0, width);
+                        return await preview.RenderGdiAsync(0, width);
                     });
                     Arrived?.Invoke(null, path);
                 }

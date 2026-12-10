@@ -4,9 +4,6 @@ using Sheaf.Ui.Controls;
 
 namespace Sheaf.Pages;
 
-/// <summary>How a shelf of tiles is laid out: one row that slides sideways, a grid as tall as it takes, or a list.</summary>
-internal enum ShelfView { Row, Grid, List }
-
 /// <summary>How a tile is drawn: under the pointer, with the keyboard, chosen, and where in it the pointer is.</summary>
 internal readonly record struct TileState(int Index, bool Hot, bool Focused, bool Selected, Point? Pointer);
 
@@ -217,8 +214,7 @@ internal abstract class TileShelf<T> : Control, IItemHost where T : class
     /// <summary>How many tiles show: all of them, or the first rows' worth when collapsed.</summary>
     protected int Shown => ShownWhen(_expanded);
 
-    int ShownWhen(bool expanded) => _view == ShelfView.Row || expanded || _collapsedRows <= 0
-        ? Items.Count : Math.Min(Items.Count, _collapsedRows * (_view == ShelfView.Grid ? Columns : 1));
+    int ShownWhen(bool expanded) => Tiles.Shown(Items.Count, _collapsedRows, expanded);
 
     protected IReadOnlyList<T> Items { get; private set; } = [];
 
@@ -289,29 +285,22 @@ internal abstract class TileShelf<T> : Control, IItemHost where T : class
 
     protected int Px(int logical) => LogicalToDeviceUnits(logical);
 
-    int PitchX => TileSize.Width + Px(GapX);
+    /// <summary>Where the tiles go at the shelf's width and the screen's scale.</summary>
+    ShelfLayout Tiles => new(_view, TileSize, Px(GapX), Px(GapY), Px(ListRowHeight), ClientSize.Width);
 
-    int Columns => Math.Max(1, (ClientSize.Width + Px(GapX)) / PitchX);
+    int PitchX => Tiles.PitchX;
+
+    int Columns => Tiles.Columns;
 
     /// <summary>How far the row can slide: until its last tile is at the right edge.</summary>
-    float MaxOffset => _view == ShelfView.Row ? Math.Max(0, Items.Count * PitchX - Px(GapX) - ClientSize.Width) : 0;
+    float MaxOffset => Tiles.MaxOffset(Items.Count);
 
     /// <summary>Where a tile is drawn, in the control's client coordinates.</summary>
-    protected Rectangle Tile(int index) => _view switch
-    {
-        ShelfView.Row => new Rectangle((int)MathF.Round(index * PitchX - _offset), 0, TileSize.Width, TileSize.Height),
-        ShelfView.List => new Rectangle(0, index * Px(ListRowHeight), ClientSize.Width, Px(ListRowHeight)),
-        _ => new Rectangle(index % Columns * PitchX, index / Columns * (TileSize.Height + Px(GapY)), TileSize.Width, TileSize.Height),
-    };
+    protected Rectangle Tile(int index) => Tiles.Tile(index, _offset);
 
     protected void FitHeight()
     {
-        int height = _view switch
-        {
-            ShelfView.Row => Items.Count == 0 ? 0 : TileSize.Height,
-            ShelfView.List => Shown * Px(ListRowHeight),
-            _ => Shown == 0 ? 0 : (Shown + Columns - 1) / Columns * (TileSize.Height + Px(GapY)) - Px(GapY),
-        };
+        int height = Tiles.Height(Items.Count, Shown);
         if (Height != height) Height = height;
     }
 
@@ -340,9 +329,9 @@ internal abstract class TileShelf<T> : Control, IItemHost where T : class
     // The row's position ------------------------------------------------------------------------
 
     /// <summary>The first tile the row shows once it settles, and how many fit in view.</summary>
-    public int FirstShown => _view == ShelfView.Row ? Math.Clamp((int)MathF.Round(_target / PitchX), 0, Math.Max(0, Items.Count - 1)) : 0;
+    public int FirstShown => Tiles.FirstShown(_target, Items.Count);
 
-    public int ShownCount => _view == ShelfView.Row ? Math.Max(1, (ClientSize.Width + Px(GapX)) / PitchX) : Items.Count;
+    public int ShownCount => Tiles.ShownCount(Items.Count);
 
     public int Count => Items.Count;
 
@@ -351,7 +340,7 @@ internal abstract class TileShelf<T> : Control, IItemHost where T : class
     /// <summary>Slides the row a screenful of tiles one way.</summary>
     public void Page(int direction) => GlideTo(Snapped(_target + direction * ShownCount * PitchX));
 
-    float Snapped(float offset) => Math.Clamp(MathF.Round(Math.Clamp(offset, 0, MaxOffset) / PitchX) * PitchX, 0, MaxOffset);
+    float Snapped(float offset) => Tiles.Snapped(offset, Items.Count);
 
     void GlideTo(float target)
     {

@@ -1,5 +1,7 @@
 using System.Drawing.Drawing2D;
 using Sheaf.Core.Scanning;
+using Sheaf.Ui;
+using SkiaSharp;
 
 namespace Sheaf.Pages.Scan;
 
@@ -17,7 +19,14 @@ internal sealed class ScannedPage : IDisposable
     {
         Photo = photo;
         FromCamera = fromCamera;
-        Corners = PageCorners.Find(photo) ?? PageCorners.Whole(photo.Size);
+        Corners = CornersOf(photo);
+    }
+
+    /// <summary>Where the page is in a photo, or the whole photo when no page stands out.</summary>
+    public static PointF[] CornersOf(Bitmap photo)
+    {
+        using SKBitmap image = photo.ToSkia();
+        return PageCorners.Find(image) ?? PageCorners.Whole(photo.Size);
     }
 
     public Bitmap Photo { get; }
@@ -40,16 +49,17 @@ internal sealed class ScannedPage : IDisposable
         _processing?.Cancel();
         var cancel = new CancellationTokenSource();
         _processing = cancel;
-        Pixels photo = Pixels.From(Photo);
+        Pixels photo = Photo.ToPixels();
         PointF[] corners = Corners;
         ScanFilter filter = Filter;
         int rotation = Rotation;
         var (result, thumbnail, size) = await Task.Run(() =>
         {
-            using Bitmap straight = ScanImage.Straighten(photo, corners);
-            Bitmap clean = ScanImage.Clean(straight, filter);
+            using SKBitmap straight = ScanImage.Straighten(photo, corners);
+            SKBitmap cleaned = ScanImage.Clean(straight, filter);
+            long bytes = ScanWriter.Encode(new PageImage(cleaned, filter == ScanFilter.BlackAndWhite)).LongLength;
+            Bitmap clean = cleaned.ToGdi();
             clean.RotateFlip(rotation switch { 90 => RotateFlipType.Rotate90FlipNone, 180 => RotateFlipType.Rotate180FlipNone, 270 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone });
-            long bytes = ScanWriter.Encode(new PageImage(clean, filter == ScanFilter.BlackAndWhite)).LongLength;
             return (clean, Shrink(clean, ThumbnailWidth), bytes);
         });
         if (cancel.IsCancellationRequested || _disposed)

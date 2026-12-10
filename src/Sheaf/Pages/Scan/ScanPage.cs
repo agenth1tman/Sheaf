@@ -312,7 +312,11 @@ internal sealed class ScanPage : TabContent
         var copy = new Bitmap(_frame);
         _ = Task.Run(() =>
         {
-            using (copy) return PageCorners.Find(copy);
+            using (copy)
+            {
+                using SkiaSharp.SKBitmap image = copy.ToSkia();
+                return PageCorners.Find(image);
+            }
         }).ContinueWith(task =>
         {
             _finding = false;
@@ -460,7 +464,7 @@ internal sealed class ScanPage : TabContent
             _view.Corners = page.Corners;
             _view.EditCorners = true;
             var detect = new AppButton("Find Edges", ButtonKind.Secondary);
-            detect.Click += (_, _) => _view.Corners = PageCorners.Find(page.Photo) ?? PageCorners.Whole(page.Photo.Size);
+            detect.Click += (_, _) => _view.Corners = ScannedPage.CornersOf(page.Photo);
             var whole = new AppButton("Whole Photo", ButtonKind.Secondary);
             whole.Click += (_, _) => _view.Corners = PageCorners.Whole(page.Photo.Size);
             var cancel = new AppButton("Cancel", ButtonKind.Secondary);
@@ -558,10 +562,11 @@ internal sealed class ScanPage : TabContent
         try
         {
             foreach (ScannedPage page in _pages.Where(page => !page.IsReady).ToList()) await page.ProcessAsync();
-            var pages = _pages.Select(page => new PageImage(page.Result!, page.Filter == ScanFilter.BlackAndWhite)).ToList();
+            var pages = _pages.Select(page => new PageImage(page.Result!.ToSkia(), page.Filter == ScanFilter.BlackAndWhite)).ToList();
             string? language = _searchable.Checked && _searchable.Enabled ? _language?.Value : null;
             var progress = new Progress<int>(index => _summary.Text = $"Reading the text of page {index + 1} of {pages.Count}…");
-            await ScanWriter.WriteAsync(pages, path, language, progress);
+            try { await ScanWriter.WriteAsync(pages, path, language, progress); }
+            finally { foreach (PageImage page in pages) page.Image.Dispose(); }
             ActivityLog.Write($"Scanned {Words.Pages(pages.Count)} to {path}{(language is null ? "" : $", searchable ({language})")}");
             History.Add([path], "Scan");
             _changed = false;

@@ -106,17 +106,12 @@ public static class Stamping
     /// <summary>The image as a PNG whose alpha is multiplied by <paramref name="opacity"/>.</summary>
     static byte[] Faded(string path, double opacity)
     {
-        using var source = new System.Drawing.Bitmap(path);
-        using var faded = new System.Drawing.Bitmap(source.Width, source.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        using (var g = System.Drawing.Graphics.FromImage(faded))
-        using (var attributes = new System.Drawing.Imaging.ImageAttributes())
-        {
-            attributes.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = (float)Math.Clamp(opacity, 0, 1) });
-            g.DrawImage(source, new System.Drawing.Rectangle(0, 0, source.Width, source.Height), 0, 0, source.Width, source.Height, System.Drawing.GraphicsUnit.Pixel, attributes);
-        }
-        using var stream = new MemoryStream();
-        faded.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
-        return stream.ToArray();
+        using SkiaSharp.SKBitmap source = Rendering.Pictures.Decode(PdfImages.Readable(File.ReadAllBytes(path)));
+        using SkiaSharp.SKBitmap faded = Rendering.Pictures.New(source.Width, source.Height);
+        using (var canvas = new SkiaSharp.SKCanvas(faded))
+        using (var paint = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColors.White.WithAlpha((byte)Math.Round(255 * Math.Clamp(opacity, 0, 1))) })
+            canvas.DrawBitmap(source, 0, 0, paint);
+        return Rendering.Pictures.Png(faded);
     }
 
     static void DrawImageAt(XGraphics graphics, XImage image, XPoint center, XSize size, double angle)

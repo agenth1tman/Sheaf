@@ -1,0 +1,239 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:Sheaf.UI.Controls"
+             xmlns:e="using:Sheaf.UI.Editor"
+             x:Class="Sheaf.UI.Editor.EditorView">
+  <UserControl.Styles>
+    <Style Selector="Button.tool">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="8" />
+      <Setter Property="MinWidth" Value="36" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.tool.chosen">
+      <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    </Style>
+    <Style Selector="Button.tool.chosen c|Icon">
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    </Style>
+    <Style Selector="Button.tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.tool:disabled c|Icon">
+      <Setter Property="Foreground" Value="{DynamicResource Disabled}" />
+    </Style>
+    <!-- Typing on the page: the field stays see-through, so the text shows on the page's own paper. -->
+    <Style Selector="TextBox#TextEditor /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    </Style>
+    <Style Selector="TextBox#TextEditor:focus /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+    </Style>
+    <Style Selector="TextBox#TextEditor:pointerover /template/ Border#PART_BorderElement">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Button.swatch">
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinWidth" Value="28" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="Width" Value="28" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="CornerRadius" Value="14" />
+      <!-- A thin ring, so black shows on the dark bar and white on the light one. -->
+      <Setter Property="BorderBrush" Value="{DynamicResource Line2}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Button.swatch.chosen">
+      <Setter Property="BorderBrush" Value="{DynamicResource Text}" />
+      <Setter Property="BorderThickness" Value="2.5" />
+    </Style>
+    <!-- Phones: bigger targets, and the tools at the bottom where a thumb reaches them. -->
+    <Style Selector="e|EditorView.compact Button.tool">
+      <Setter Property="MinWidth" Value="44" />
+      <Setter Property="MinHeight" Value="44" />
+    </Style>
+    <Style Selector="Border#Tools">
+      <Setter Property="Grid.Row" Value="1" />
+    </Style>
+    <Style Selector="e|EditorView.compact Border#Tools">
+      <Setter Property="Grid.Row" Value="3" />
+      <Setter Property="BorderThickness" Value="0,1,0,0" />
+    </Style>
+    <!-- A window not quite wide enough for every tool's name: the page tools keep just their icons. -->
+    <Style Selector="e|EditorView.tight TextBlock.label">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <!-- The page strip only where there is room for it beside the page. -->
+    <Style Selector="Border#StripPanel">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="e|EditorView.expanded Border#StripPanel">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="e|EditorView.compact StackPanel#Zooming">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+  </UserControl.Styles>
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
+    <!-- The document's bar: back to Home, its name, undo and redo, and where saving is up to. -->
+    <Border Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="6,4">
+        <Button x:Name="BackButton" Classes="tool" ToolTip.Tip="Home" AutomationProperties.Name="Home">
+          <c:Icon Shape="chevron-left" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+        </Button>
+        <TextBlock x:Name="TitleText" Grid.Column="1" Classes="title" VerticalAlignment="Center" Margin="6,0"
+                   TextTrimming="CharacterEllipsis" />
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+          <Button x:Name="FindButton" Classes="tool" ToolTip.Tip="Find (Ctrl+F)" AutomationProperties.Name="Find">
+            <c:Icon Shape="search" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="UndoButton" Classes="tool" ToolTip.Tip="Undo (Ctrl+Z)" AutomationProperties.Name="Undo">
+            <c:Icon Shape="undo" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)" AutomationProperties.Name="Redo">
+            <c:Icon Shape="redo" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="SaveButton" Classes="primary" Margin="6,0,0,0" Content="Save" MinWidth="72" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Tools: what the pen does, its five pens, colours and the page. -->
+    <Border x:Name="Tools" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+      <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+        <StackPanel Orientation="Horizontal" Spacing="2" Margin="6,4">
+          <Button x:Name="SelectTool" Classes="tool" ToolTip.Tip="Select (V): press again for the lasso" AutomationProperties.Name="Select">
+            <c:Icon x:Name="SelectIcon" Shape="select" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="HandTool" Classes="tool" ToolTip.Tip="Hand (H)" AutomationProperties.Name="Hand">
+            <c:Icon Shape="hand" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="PenTool" Classes="tool" ToolTip.Tip="Pen (P)" AutomationProperties.Name="Pen">
+            <c:Icon Shape="draw" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="EraserTool" Classes="tool" ToolTip.Tip="Eraser (E): press again for the stroke eraser" AutomationProperties.Name="Eraser">
+            <c:Icon x:Name="EraserIcon" Shape="eraser" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="TextTool" Classes="tool" ToolTip.Tip="Text (T)" AutomationProperties.Name="Text">
+            <c:Icon Shape="text" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="ShapeTool" Classes="tool" ToolTip.Tip="Shapes and lines (R)" AutomationProperties.Name="Shapes">
+            <c:Icon x:Name="ShapeIcon" Shape="rect" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="PictureButton" Classes="tool" ToolTip.Tip="Put a picture on this page" AutomationProperties.Name="Insert Picture">
+            <c:Icon Shape="image" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
+          <StackPanel x:Name="Pens" Orientation="Horizontal" Spacing="2" />
+          <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
+          <StackPanel x:Name="Swatches" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="4,0" />
+          <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
+          <Button x:Name="PenKindButton" Classes="tool" ToolTip.Tip="The kind of pen" AutomationProperties.Name="Pen Kind">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock x:Name="PenKindText" VerticalAlignment="Center" />
+              <c:Icon Shape="chevron-down" Width="14" Height="14" Foreground="{DynamicResource Text3}" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="ThinnerButton" Classes="tool" ToolTip.Tip="Thinner" AutomationProperties.Name="Thinner">
+            <c:Icon Shape="minus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <TextBlock x:Name="WidthText" VerticalAlignment="Center" MinWidth="40" TextAlignment="Center" Classes="secondary" />
+          <Button x:Name="ThickerButton" Classes="tool" ToolTip.Tip="Thicker" AutomationProperties.Name="Thicker">
+            <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
+          <Button x:Name="PaperButton" Classes="tool" ToolTip.Tip="The ruling of this page" AutomationProperties.Name="Paper">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <c:Icon Shape="pages" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+              <TextBlock Text="Paper" VerticalAlignment="Center" Classes="label" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="AddPageButton" Classes="tool" ToolTip.Tip="Add a page at the end" AutomationProperties.Name="Add Page">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <c:Icon Shape="file-plus" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+              <TextBlock Text="Add Page" VerticalAlignment="Center" Classes="label" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="PageButton" Classes="tool" ToolTip.Tip="This page: add, copy, move or delete" AutomationProperties.Name="Page">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <TextBlock x:Name="PageText" VerticalAlignment="Center" />
+              <c:Icon Shape="chevron-down" Width="14" Height="14" Foreground="{DynamicResource Text3}" />
+            </StackPanel>
+          </Button>
+          <StackPanel x:Name="Zooming" Orientation="Horizontal" Spacing="2">
+            <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
+            <Button x:Name="ZoomOutButton" Classes="tool" ToolTip.Tip="Zoom out (Ctrl+−)" AutomationProperties.Name="Zoom Out">
+              <c:Icon Shape="minus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <TextBlock x:Name="ZoomText" VerticalAlignment="Center" MinWidth="44" TextAlignment="Center" Classes="secondary" />
+            <Button x:Name="ZoomInButton" Classes="tool" ToolTip.Tip="Zoom in (Ctrl++)" AutomationProperties.Name="Zoom In">
+              <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button x:Name="FitButton" Classes="tool" Content="Fit Width" ToolTip.Tip="Fit the page width (Ctrl+0)" />
+          </StackPanel>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*">
+      <Border x:Name="StripPanel" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+        <e:PageStrip x:Name="Strip" />
+      </Border>
+      <Panel Grid.Column="1">
+      <e:PageCanvas x:Name="Canvas" />
+      <Canvas x:Name="Overlay">
+        <TextBox x:Name="TextEditor" IsVisible="False" AcceptsReturn="True" TextWrapping="Wrap"
+                 Background="#14FFFFFF" BorderThickness="1" Padding="2" MinHeight="0"
+                 FontFamily="avares://Sheaf.UI/Assets/Fonts#Sheaf Geist" />
+      </Canvas>
+      <!-- What can be done with what is chosen, for fingers as much as for the keyboard's shortcuts. -->
+      <Border x:Name="SelectionBar" IsVisible="False" Classes="card" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12" Padding="4">
+        <StackPanel Orientation="Horizontal" Spacing="2">
+          <Button x:Name="DuplicateButton" Classes="tool" ToolTip.Tip="Duplicate (Ctrl+D)" AutomationProperties.Name="Duplicate">
+            <c:Icon Shape="duplicate" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="CopyButton" Classes="tool" ToolTip.Tip="Copy (Ctrl+C)" AutomationProperties.Name="Copy">
+            <c:Icon Shape="copy" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="CutButton" Classes="tool" ToolTip.Tip="Cut (Ctrl+X)" AutomationProperties.Name="Cut">
+            <c:Icon Shape="cut" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="TurnLeftButton" Classes="tool" ToolTip.Tip="Turn 90° anticlockwise" AutomationProperties.Name="Turn Left">
+            <c:Icon Shape="rotate-left" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="TurnRightButton" Classes="tool" ToolTip.Tip="Turn 90° clockwise" AutomationProperties.Name="Turn Right">
+            <c:Icon Shape="rotate" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="DeleteButton" Classes="tool" ToolTip.Tip="Delete" AutomationProperties.Name="Delete">
+            <c:Icon Shape="trash" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+        </StackPanel>
+      </Border>
+      <Border x:Name="FindBar" IsVisible="False" Classes="card" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="6">
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <TextBox x:Name="FindBox" Width="220" PlaceholderText="Find text and handwriting" MaxLength="100" />
+          <TextBlock x:Name="FindCount" VerticalAlignment="Center" MinWidth="64" TextAlignment="Center" Classes="small" />
+          <Button x:Name="FindPrevious" Classes="tool" ToolTip.Tip="Previous" AutomationProperties.Name="Previous Match">
+            <c:Icon Shape="chevron-up" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="FindNext" Classes="tool" ToolTip.Tip="Next" AutomationProperties.Name="Next Match">
+            <c:Icon Shape="chevron-down" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="FindClose" Classes="tool" ToolTip.Tip="Close" AutomationProperties.Name="Close Find">
+            <c:Icon Shape="close" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+          </Button>
+        </StackPanel>
+      </Border>
+      <TextBlock x:Name="Message" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="secondary"
+                 TextWrapping="Wrap" MaxWidth="420" TextAlignment="Center" />
+      </Panel>
+    </Grid>
+
+    <Border x:Name="StatusBar" Grid.Row="3" IsVisible="False" />
+  </Grid>
+</UserControl>

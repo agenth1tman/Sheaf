@@ -436,12 +436,11 @@ public static class PowerPointToPdf
                 using Stream stream = part.GetStream();
                 var copy = new MemoryStream();
                 stream.CopyTo(copy);
-                copy.Position = 0;
-                XImage image = XImage.FromStream(copy);
+                XImage image = PdfImages.Open(copy.ToArray());
                 images.Add(image);
                 return image;
             }
-            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException or OutOfMemoryException)
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or KeyNotFoundException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException)
             {
                 return null;
             }

@@ -1,11 +1,12 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Sheaf.Shared.Design;
 
-namespace Sheaf.Platform;
+namespace Sheaf.Shared;
 
-internal enum BarLayout { TwoRows, Scroll }
+public enum BarLayout { TwoRows, Scroll }
 
-internal sealed class AppSettings
+public sealed class AppSettings
 {
     public int WindowX { get; set; }
     public int WindowY { get; set; }
@@ -18,7 +19,7 @@ internal sealed class AppSettings
     public bool OpenFolderWhenDone { get; set; }
     public string LastOpenFolder { get; set; } = "";
     public List<string> RecentTools { get; set; } = [];
-    public Ui.ThemeMode Theme { get; set; } = Ui.ThemeMode.Dark;
+    public ThemeMode Theme { get; set; } = ThemeMode.Dark;
 
     /// <summary>The notebook library's folder; empty for the usual one (<see cref="AppPaths.DefaultNotebookFolder"/>).</summary>
     public string NotebookFolder { get; set; } = "";
@@ -45,12 +46,12 @@ internal sealed class AppSettings
     public BarLayout BarLayout { get; set; } = BarLayout.TwoRows;
 
     /// <summary>How Home shows the recent files and the notebooks: a row to slide, a grid or a list.</summary>
-    public Pages.ShelfView RecentView { get; set; } = Pages.ShelfView.Row;
-    public Pages.ShelfView NotebookView { get; set; } = Pages.ShelfView.Grid;
+    public ShelfView RecentView { get; set; } = ShelfView.Row;
+    public ShelfView NotebookView { get; set; } = ShelfView.Grid;
 
     /// <summary>How the tabs that show all recent files, or all notebooks, lay them out.</summary>
-    public Pages.ShelfView RecentTabView { get; set; } = Pages.ShelfView.Grid;
-    public Pages.ShelfView NotebookTabView { get; set; } = Pages.ShelfView.Grid;
+    public ShelfView RecentTabView { get; set; } = ShelfView.Grid;
+    public ShelfView NotebookTabView { get; set; } = ShelfView.Grid;
 
     public bool HasWindowBounds => WindowWidth > 0 && WindowHeight > 0;
 
@@ -73,10 +74,10 @@ internal sealed class AppSettings
 [JsonSerializable(typeof(Core.Editing.PageObject))]
 [JsonSerializable(typeof(List<int>))]
 [JsonSerializable(typeof(List<PenPreset>))]
-internal sealed partial class AppJson : JsonSerializerContext;
+public sealed partial class AppJson : JsonSerializerContext;
 
 /// <summary>Colours picked by hand (a custom colour, or one taken from the page), newest first, kept between runs.</summary>
-internal static class RecentColors
+public static class RecentColors
 {
     public const int Limit = 5;
     static List<int>? _colors;
@@ -98,10 +99,10 @@ internal static class RecentColors
 
 /// <summary>The signature people sign with: kept on this computer only, in the data folder.</summary>
 /// <summary>A pen kept in one of the style bar's five slots: what kind, its colour, width and opacity.</summary>
-internal sealed record PenPreset(Core.Editing.PenKind Kind, int Color, float Width, float Opacity);
+public sealed record PenPreset(Core.Editing.PenKind Kind, int Color, float Width, float Opacity);
 
 /// <summary>The five pens kept in pens.json, switched with the keys 1 to 5.</summary>
-internal static class PenPresets
+public static class PenPresets
 {
     public const int Count = 5;
 
@@ -123,7 +124,7 @@ internal static class PenPresets
     public static void Save(List<PenPreset> presets) => SettingsStore.WriteJson(AppPaths.PensFile, presets, AppJson.Default.ListPenPreset);
 }
 
-internal static class SignatureStore
+public static class SignatureStore
 {
     public static Core.Editing.PageObject? Load() => SettingsStore.ReadJson(AppPaths.SignatureFile, AppJson.Default.PageObject);
 
@@ -137,7 +138,7 @@ internal static class SignatureStore
 }
 
 /// <summary>Loads and saves settings.json in the data folder. Never Properties.Settings: that is tied to the exe path.</summary>
-internal static class SettingsStore
+public static class SettingsStore
 {
     public const int RecentToolLimit = 4;
 

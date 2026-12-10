@@ -34,8 +34,7 @@ internal static class PagePainter
         return matrix;
     }
 
-    public static SizeF DisplaySize(PageEntry entry) =>
-        entry.Rotation is 90 or 270 ? new SizeF(entry.Height, entry.Width) : new SizeF(entry.Width, entry.Height);
+    public static SizeF DisplaySize(PageEntry entry) => PageOperations.DisplaySize(entry);
 
     public static void DrawPage(Graphics g, PageEntry entry, Bitmap? page, RectangleF target, Func<PageObject, bool>? include = null, bool previewRedactions = false, bool export = false)
     {
@@ -200,8 +199,7 @@ internal static class PagePainter
     }
 
     /// <summary>Where a box on a mirrored page sits on the page's own, unmirrored content.</summary>
-    public static RectangleF Unmirror(PageEntry entry, RectangleF box) => new(
-        entry.MirrorX ? entry.Width - box.Right : box.X, entry.MirrorY ? entry.Height - box.Bottom : box.Y, box.Width, box.Height);
+    public static RectangleF Unmirror(PageEntry entry, RectangleF box) => PageOperations.Unmirror(entry, box);
 
     // Objects that failed to draw once, so the log gets one line each rather than one per paint.
     static readonly HashSet<Guid> FailedToDraw = [];
@@ -223,9 +221,9 @@ internal static class PagePainter
         GraphicsState state = g.Save();
         try
         {
-            using (Matrix? turn = ShapeGeometry.Transform(item)) if (turn is not null) g.MultiplyTransform(turn);
+            using (Matrix? turn = ShapeGeometry.Transform(item).ToGdi()) if (turn is not null) g.MultiplyTransform(turn);
             if (item.IsCropped) g.IntersectClip(ShapeGeometry.CropClip(item));
-            using (GraphicsPath? erased = ShapeGeometry.ErasedPath(item))
+            using (GraphicsPath? erased = ShapeGeometry.ErasedPath(item)?.ToGdi())
                 if (erased is not null)
                     using (var rubbed = new Region(erased)) g.ExcludeClip(rubbed);
             DrawObjectUnguarded(g, item);
@@ -244,7 +242,7 @@ internal static class PagePainter
         {
             case MarkKind.Text: DrawText(g, item, rect); break;
             case var _ when ShapeGeometry.IsClosedShape(item.Kind):
-                using (GraphicsPath outline = ShapeGeometry.Outline(item))
+                using (GraphicsPath outline = ShapeGeometry.Outline(item).ToGdi())
                 {
                     using (Brush? fill = Fill(item)) if (fill is not null) g.FillPath(fill, outline);
                     if (item.StrokeWidth <= 0) break;
@@ -508,7 +506,7 @@ internal static class PagePainter
     {
         using Pen pen = Pen(item);
         if (item.Pen == PenKind.Pen)
-            using (GraphicsPath line = ShapeGeometry.Stroke(item)) g.DrawPath(pen, line);
+            using (GraphicsPath line = ShapeGeometry.Stroke(item).ToGdi()) g.DrawPath(pen, line);
         else DrawPieces(g, item, ShapeGeometry.InkPieces(item, ShapeGeometry.PenStrokes(item), []));
         using var solid = new SolidBrush(WithAlpha(item.StrokeColor, item.Opacity));
         foreach (EndMark end in ShapeGeometry.EndMarks(item))
@@ -706,11 +704,23 @@ internal static class PagePainter
         var area = Rectangle.Ceiling(new RectangleF(mark.X * scale, mark.Y * scale, mark.Width * scale, mark.Height * scale));
         area.Intersect(new Rectangle(0, 0, page.Width, page.Height));
         if (area.Width <= 0 || area.Height <= 0) return null;
-        Bitmap small = Redactor.Shrink(page, area, item.Cover, out InterpolationMode stretch);
+        Bitmap small = Shrink(page, area, item.Cover, out InterpolationMode stretch);
         kept?.Small.Dispose();
         var cover = new ScrambledCover(page, mark, item.Cover, small, stretch, new RectangleF(area.X / scale, area.Y / scale, area.Width / scale, area.Height / scale));
         Covers.AddOrUpdate(item, cover);
         return cover;
+    }
+
+    /// <summary>The area of the page shrunk to the cells a saved pixelate or blur cover has, and how to stretch it back.</summary>
+    static Bitmap Shrink(Bitmap page, Rectangle area, RedactCover cover, out InterpolationMode stretch)
+    {
+        stretch = cover == RedactCover.Pixelate ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
+        Size cells = Redactor.Cells(area.Size, cover);
+        var small = new Bitmap(cells.Width, cells.Height);
+        using Graphics shrink = Graphics.FromImage(small);
+        shrink.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        shrink.DrawImage(page, new Rectangle(0, 0, small.Width, small.Height), area, GraphicsUnit.Pixel);
+        return small;
     }
 
     public static GraphicsPath RedactionPath(PageObject item)
@@ -758,7 +768,8 @@ internal static class ImageCache
             && kept.Width == item.Width && kept.Height == item.Height)
             return kept.Picture;
         kept.Picture?.Dispose();
-        Bitmap picture = ImageLook.Render(image, item, 1200);
+        Bitmap picture;
+        using (SkiaSharp.SKBitmap source = image.ToSkia()) picture = ImageLook.Render(source, item, 1200).ToGdi();
         StyledImages[data] = (item.CornerRadius, item.Opacity, item.Tint, item.Width, item.Height, picture);
         return picture;
     }

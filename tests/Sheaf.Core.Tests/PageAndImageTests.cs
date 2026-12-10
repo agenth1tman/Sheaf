@@ -60,11 +60,37 @@ public class PageAndImageTests
         DocumentStore.Save(edit, temp.File("out.pdf"), keepEditable: false);
 
         using var preview = await PdfPreview.OpenAsync(temp.File("out.pdf"));
-        using Bitmap page400 = await preview.RenderAsync(0, 400);
+        using Bitmap page400 = await preview.RenderBitmapAsync(0, 400);
         Assert.True(page400.GetPixel(70, 70).GetBrightness() > 0.9f, "The box should have moved off the left.");
         Assert.True(page400.GetPixel(330, 70).GetBrightness() < 0.1f, "The box should be on the right.");
         Color added = page400.GetPixel(70, 330);
         Assert.True(added.R > 200 && added.G < 80, $"The added object should stay on the left: {added}");
+    }
+
+    [Theory]
+    [InlineData("clockwise", 1, 0)]
+    [InlineData("anticlockwise", 0, 1)]
+    [InlineData("mirror", 1, 0)]
+    [InlineData("upside down", 0, 1)]
+    public void PicturesTurnAndMirrorTheRightWay(string change, int x, int y)
+    {
+        // A red top-left pixel on white, to see where it lands.
+        using var square = new Bitmap(2, 2);
+        using (Graphics g = Graphics.FromImage(square)) g.Clear(Color.White);
+        square.SetPixel(0, 0, Color.Red);
+        using var stream = new MemoryStream();
+        square.Save(stream, ImageFormat.Png);
+        byte[] picture = stream.ToArray();
+        byte[] changed = change switch
+        {
+            "clockwise" => ImageLook.Turn(picture, clockwise: true),
+            "anticlockwise" => ImageLook.Turn(picture, clockwise: false),
+            "mirror" => ImageLook.Flip(picture, leftToRight: true),
+            _ => ImageLook.Flip(picture, leftToRight: false),
+        };
+        using var result = new Bitmap(new MemoryStream(changed));
+        Assert.Equal(Color.Red.ToArgb(), result.GetPixel(x, y).ToArgb());
+        Assert.Equal(Color.White.ToArgb(), result.GetPixel(1 - x, 1 - y).ToArgb());
     }
 
     [Fact]
@@ -116,7 +142,7 @@ public class PageAndImageTests
         icon.SetPixel(10, 10, Color.White);
         var item = new PageObject { Kind = MarkKind.Image, Bounds = new RectangleF(0, 0, 20, 20), Tint = Color.FromArgb(255, 37, 99, 235).ToArgb() };
         Assert.True(ImageLook.IsStyled(item));
-        using Bitmap recoloured = ImageLook.Render(icon, item, 100);
+        using Bitmap recoloured = ImageLook.Render(icon.ToSkia(), item, 100).ToGdi();
         Color dot = recoloured.GetPixel(10, 10), empty = recoloured.GetPixel(2, 2);
         Assert.Equal((37, 99, 235), (dot.R, dot.G, dot.B));
         Assert.Equal(0, empty.A);

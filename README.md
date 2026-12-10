@@ -240,6 +240,10 @@ page and the selection, and every tool also works from the keyboard.
 Works on Windows 10 (version 1809 or later) and Windows 11. The exe isn't code-signed, so SmartScreen may warn the
 first time; choose **More info → Run anyway**.
 
+**Sheaf Preview for Windows and Android** comes as a pre-release beside these: `SheafPreview-win-x64.zip` and an
+Android APK for phones and tablets (Android 8.0 or later). It has the notebooks and the PDF editor's writing tools,
+on the same notebooks and settings as Sheaf; its release notes say what it does and doesn't do yet.
+
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
 choose otherwise. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an
 exact copy of the layout and for older .doc, .xls and .ppt files. PDF to OneNote needs the OneNote desktop app (free
@@ -328,6 +332,20 @@ For 32-bit Windows or Windows on ARM, name the runtime and a folder of its own (
 dotnet publish src/Sheaf/Sheaf.csproj -p:PublishProfile=FolderProfile -p:RuntimeIdentifier=win-arm64 -p:PublishDir=bin/publish/win-arm64/
 ```
 
+Sheaf Preview (Avalonia) for Windows, and for Android (needs the .NET Android workload and the Android SDK):
+
+```bash
+dotnet run --project src/Sheaf.Desktop -- --sandbox sandbox/run
+```
+
+```bash
+dotnet publish src/Sheaf.Desktop/Sheaf.Desktop.csproj -p:PublishProfile=FolderProfile
+```
+
+```bash
+dotnet publish src/Sheaf.Android/Sheaf.Android.csproj -c Release -f net10.0-android
+```
+
 **Sandbox mode** keeps the settings, history, signature, work files and log of a test run in one folder:
 
 ```bash
@@ -344,12 +362,16 @@ Other command-line options: `Sheaf.exe [files…] [--tool <id>]`, for example `-
 | `src/Sheaf.Core/Editing` | The document model (pages and the objects added to them), shape geometry and pens (`ShapeGeometry`), paths and their points (`PathEditing`), text with styled words, scripts and fractions (`TextLayout`), quick equation typing (`MathText`), recognising held strokes (`ShapeRecognizer`), pictures (`ImageLook`), opening and saving with the editable layer, paper rulings (`PaperPattern`), form fields, finding text and codes, redaction |
 | `src/Sheaf.Core/Notes` | Notebooks (cover, last page and sections stored in the PDF) and reading handwriting with Windows' recogniser |
 | `src/Sheaf.Core/Scanning`, `Ocr` | Page edges, straightening and filters; writing scans; OCR and the invisible text layer |
-| `src/Sheaf.Core/Pdf`, `Rendering`, `Office` | Page operations, taking text out for redaction (`TextRemover`), stamping, compression, encryption, rendering with Windows.Data.Pdf, Office conversion (`Office/BuiltIn`: Sheaf's own Word, Excel, PowerPoint and PDF to Word converters), OneNote |
+| `src/Sheaf.Core/Pdf`, `Rendering`, `Office` | Page operations, taking text out for redaction (`TextRemover`), stamping, compression, encryption, pictures with Skia (`Pictures`), Office conversion (`Office/BuiltIn`: Sheaf's own Word, Excel, PowerPoint and PDF to Word converters), OneNote |
+| `src/Sheaf.Core/Services` | What each platform does its own way: drawing PDF pages, OCR, handwriting, system fonts (`PlatformServices`); the Windows versions are in `Services/Windows` |
+| `src/Sheaf.Shared` | What the apps share apart from their screens: settings, history, the notebook library, undo (`EditHistory`), page operations, saving and autosave, handwriting work, finding, editor geometry, the Skia page painter (`Drawing/PageDrawing`), and the design values (palette, icons, easing, shelf layout) |
+| `src/Sheaf.UI` | Sheaf Preview's screens in Avalonia, for Windows and Android: Home, the editor (`Editor/PageCanvas`), settings |
+| `src/Sheaf.Desktop`, `src/Sheaf.Android` | The two Sheaf Preview apps around `Sheaf.UI` (Android's PDF renderer and "Open with" are in `Sheaf.Android`) |
 | `src/Sheaf/Shell` | The window: custom title bar with tabs |
 | `src/Sheaf/Pages` | Home, Settings, batch tool tabs; `Document` (the editor: canvas, tool rail, style bar, pen tray, layers, page strip, panels) and `Scan` |
 | `src/Sheaf/Tools` | One class per batch tool; `ToolCatalog` lists them all |
 | `src/Sheaf/Ui` | `Theme` (every colour and size), fonts, icons, motion, and the controls in `Ui/Controls` |
-| `src/Sheaf/Platform` | Settings, history, signature, activity log, single instance, scanner, Windows calls |
+| `src/Sheaf/Platform` | Single instance, scanner, Recycle Bin, Windows calls (settings and history are in `Sheaf.Shared`) |
 | `tests/Sheaf.Core.Tests` | Engine tests; they render pages to check that what Sheaf draws lands where a reader sees it, and cover shapes, paths, pens, erasing, cropping, styled text, recognition and redaction |
 | `tools/make-icon.ps1` | Draws the app icon, the same mark as the title bar |
 

@@ -83,7 +83,7 @@ public class PathsAndBrushesTests
         DocumentStore.Save(edit, file, keepEditable: true);
 
         using var preview = await PdfPreview.OpenAsync(file);
-        using Bitmap page = await preview.RenderAsync(0, 200);
+        using Bitmap page = await preview.RenderBitmapAsync(0, 200);
         Assert.True(page.GetPixel(150, 60).GetBrightness() < 0.2f, "Inside the triangle is filled.");
         Assert.True(page.GetPixel(40, 150).GetBrightness() > 0.8f, "Outside it is not.");
         PageObject back = Assert.Single(DocumentStore.Open(file, temp.File("again"), null).Pages[0].Objects);

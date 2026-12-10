@@ -1,14 +1,13 @@
-using Microsoft.VisualBasic.FileIO;
 using Sheaf.Core.Editing;
 using Sheaf.Core.Notes;
 
-namespace Sheaf.Platform;
+namespace Sheaf.Shared;
 
 /// <summary>
 /// The notebook library: a folder of notebook PDFs, with one level of subfolders as shelves. Nothing is kept
 /// apart from the files, so notebooks copied in, moved or synced by OneDrive show up as they are.
 /// </summary>
-internal static class NotebookLibrary
+public static class NotebookLibrary
 {
     // Notebooks already read, by path, while their file is unchanged.
     static readonly Dictionary<string, (DateTime Written, long Length, NotebookInfo Info)> Known = new(StringComparer.OrdinalIgnoreCase);
@@ -166,12 +165,11 @@ internal static class NotebookLibrary
         return target;
     }
 
-    /// <summary>Sends a notebook or a shelf to the Recycle Bin, from where it can be put back.</summary>
+    /// <summary>Sends a notebook or a shelf to the system's bin (on Windows the Recycle Bin), from where it can be put back.</summary>
     public static void Recycle(string path)
     {
-        if (Directory.Exists(path)) FileSystem.DeleteDirectory(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-        else FileSystem.DeleteFile(path, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-        ActivityLog.Write($"Moved {path} to the Recycle Bin");
+        PlatformFiles.Current.Recycle(path);
+        ActivityLog.Write($"Moved {path} to {PlatformFiles.Current.BinName}");
         NotifyChanged();
     }
 }

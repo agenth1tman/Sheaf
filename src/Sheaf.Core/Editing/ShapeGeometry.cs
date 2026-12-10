@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using SkiaSharp;
 
 namespace Sheaf.Core.Editing;
 
@@ -34,36 +34,30 @@ public static class ShapeGeometry
     // Turning and flipping ------------------------------------------------------------------------------
 
     /// <summary>How an object is drawn turned and flipped about its middle; null when it is neither.</summary>
-    public static Matrix? Transform(PageObject item)
+    public static SKMatrix? Transform(PageObject item)
     {
         if (item.Rotation == 0 && !item.FlipX && !item.FlipY) return null;
         float cx = item.X + item.Width / 2, cy = item.Y + item.Height / 2;
-        var matrix = new Matrix();
-        matrix.Translate(-cx, -cy, MatrixOrder.Append);
-        matrix.Scale(item.FlipX ? -1 : 1, item.FlipY ? -1 : 1, MatrixOrder.Append);
-        matrix.Rotate(item.Rotation, MatrixOrder.Append);
-        matrix.Translate(cx, cy, MatrixOrder.Append);
-        return matrix;
+        // Moved so its middle is at the origin, flipped, turned, and moved back.
+        return SKMatrix.CreateTranslation(-cx, -cy)
+            .PostConcat(SKMatrix.CreateScale(item.FlipX ? -1 : 1, item.FlipY ? -1 : 1))
+            .PostConcat(SKMatrix.CreateRotationDegrees(item.Rotation))
+            .PostConcat(SKMatrix.CreateTranslation(cx, cy));
     }
 
     /// <summary>A page point in the object's own unturned frame, for hit tests and resizing.</summary>
     public static PointF ToLocal(PageObject item, PointF point)
     {
-        using Matrix? matrix = Transform(item);
-        if (matrix is null) return point;
-        matrix.Invert();
-        PointF[] points = [point];
-        matrix.TransformPoints(points);
-        return points[0];
+        if (Transform(item) is not { } matrix || !matrix.TryInvert(out SKMatrix back)) return point;
+        SKPoint local = back.MapPoint(point.X, point.Y);
+        return new PointF(local.X, local.Y);
     }
 
     /// <summary>Points of the object's own frame where they show on the page, turned and flipped.</summary>
     public static PointF[] ToPage(PageObject item, params PointF[] local)
     {
-        using Matrix? matrix = Transform(item);
-        PointF[] points = [.. local];
-        matrix?.TransformPoints(points);
-        return points;
+        if (Transform(item) is not { } matrix) return [.. local];
+        return [.. local.Select(point => matrix.MapPoint(point.X, point.Y)).Select(point => new PointF(point.X, point.Y))];
     }
 
     /// <summary>The box round an object as it shows: its corners turned with it, then the box round those.</summary>
@@ -90,10 +84,10 @@ public static class ShapeGeometry
     // Erasing ---------------------------------------------------------------------------------------------
 
     /// <summary>The area the eraser rubbed out of an object, in its own frame; null when it was never erased.</summary>
-    public static GraphicsPath? ErasedPath(PageObject item)
+    public static SKPath? ErasedPath(PageObject item)
     {
         if (item.Erased.Count == 0) return null;
-        var area = new GraphicsPath(FillMode.Winding);
+        var area = new SKPath { FillType = SKPathFillType.Winding };
         for (int i = 0; i < item.Erased.Count; i++)
         {
             List<PointF> path = item.Erased[i];
@@ -102,22 +96,23 @@ public static class ShapeGeometry
             // An area taken whole: its outline, filled.
             if (width < 0 && path.Count >= 3)
             {
-                area.AddPolygon([.. path]);
+                area.AddPoly([.. path.Select(Sk)], close: true);
                 continue;
             }
             width = Math.Max(0.5f, width);
             if (path.Count == 1 || path.All(p => Distance(p, path[0]) < 0.01f))
             {
-                area.AddEllipse(path[0].X - width / 2, path[0].Y - width / 2, width, width);
+                area.AddOval(SKRect.Create(path[0].X - width / 2, path[0].Y - width / 2, width, width));
                 continue;
             }
-            using var stroke = new GraphicsPath();
-            stroke.AddLines([.. path]);
-            using var pen = new Pen(Color.Black, width) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
-            stroke.Widen(pen, null, 0.1f);
-            area.AddPath(stroke, false);
+            // The area a round pen of that width covers along the eraser's path.
+            using var stroke = new SKPath();
+            stroke.AddPoly([.. path.Select(Sk)], close: false);
+            using var pen = new SKPaint { Style = SKPaintStyle.Stroke, StrokeWidth = width, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
+            using var covered = new SKPath();
+            if (pen.GetFillPath(stroke, covered)) area.AddPath(covered);
         }
-        area.FillMode = FillMode.Winding;
+        area.FillType = SKPathFillType.Winding;
         return area;
     }
 
@@ -127,41 +122,54 @@ public static class ShapeGeometry
     /// </summary>
     public static List<RectangleF> KeptAfterErasing(PageObject item)
     {
-        using GraphicsPath? erased = ErasedPath(item);
+        using SKPath? erased = ErasedPath(item);
         if (erased is null) return [];
         // Generous room round the box: line ends, arrow heads and thick pens reach past it.
         float room = Math.Max(10, PenWidth(item) * 4 + 12);
-        using var kept = new Region(RectangleF.Inflate(item.Bounds, room, room));
-        using (var rubbed = new Region(erased)) kept.Exclude(rubbed);
+        RectangleF box = RectangleF.Inflate(item.Bounds, room, room);
+        // Worked out on a grid four times finer than a point, then given back in points.
         const float Fine = 4;
-        using var fine = new Matrix(Fine, 0, 0, Fine, 0, 0);
-        return [.. kept.GetRegionScans(fine).Select(r => new RectangleF(r.X / Fine, r.Y / Fine, r.Width / Fine, r.Height / Fine))];
+        var area = new SKRectI((int)MathF.Floor(box.Left * Fine), (int)MathF.Floor(box.Top * Fine), (int)MathF.Ceiling(box.Right * Fine), (int)MathF.Ceiling(box.Bottom * Fine));
+        using var fine = new SKPath(erased);
+        fine.Transform(SKMatrix.CreateScale(Fine, Fine));
+        using var kept = new SKRegion(area);
+        using var rubbed = new SKRegion();
+        using (var within = new SKRegion(area)) rubbed.SetPath(fine, within);
+        kept.Op(rubbed, SKRegionOperation.Difference);
+        var result = new List<RectangleF>();
+        using SKRegion.RectIterator rects = kept.CreateRectIterator();
+        while (rects.Next(out SKRectI r)) result.Add(new RectangleF(r.Left / Fine, r.Top / Fine, r.Width / Fine, r.Height / Fine));
+        return result;
     }
 
     // Outlines --------------------------------------------------------------------------------------------
 
     /// <summary>The outline of a closed shape, in its own frame (before it is turned).</summary>
-    public static GraphicsPath Outline(PageObject item)
+    public static SKPath Outline(PageObject item)
     {
-        var path = new GraphicsPath();
+        var path = new SKPath();
         RectangleF b = item.Bounds;
         switch (item.Kind)
         {
             case MarkKind.Ellipse:
-                path.AddEllipse(b);
+                path.AddOval(Sk(b));
                 break;
             case MarkKind.SemiCircle when b.Width < 0.01f || b.Height < 0.01f:
-                // GDI+ refuses an arc with no size, as a semicircle has when a drag starts.
-                path.AddLine(b.Left, b.Bottom, b.Right, b.Bottom);
+                // A semicircle with no size yet, as when a drag starts: just its flat side.
+                path.MoveTo(b.Left, b.Bottom);
+                path.LineTo(b.Right, b.Bottom);
                 break;
             case MarkKind.SemiCircle:
                 // The flat side at the bottom, the arc filling the box above it.
-                path.AddArc(b.X, b.Y, b.Width, 2 * b.Height, 180, 180);
-                path.CloseFigure();
+                path.ArcTo(SKRect.Create(b.X, b.Y, b.Width, 2 * b.Height), 180, 180, forceMoveTo: true);
+                path.Close();
                 break;
             case MarkKind.Pie:
                 float sweep = Math.Clamp(item.Sweep, 5, 355);
-                path.AddPie(b.X, b.Y, Math.Max(1, b.Width), Math.Max(1, b.Height), (360 - sweep) / 2, sweep);
+                var oval = SKRect.Create(b.X, b.Y, Math.Max(1, b.Width), Math.Max(1, b.Height));
+                path.MoveTo(oval.MidX, oval.MidY);
+                path.ArcTo(oval, (360 - sweep) / 2, sweep, forceMoveTo: false);
+                path.Close();
                 break;
             case MarkKind.Heart:
                 AddHeart(path, b);
@@ -202,27 +210,28 @@ public static class ShapeGeometry
     }
 
     /// <summary>A heart filling the box: two round lobes at the top meeting in a point at the bottom.</summary>
-    static void AddHeart(GraphicsPath path, RectangleF b)
+    static void AddHeart(SKPath path, RectangleF b)
     {
-        PointF P(float x, float y) => new(b.X + x * b.Width, b.Y + y * b.Height);
-        path.AddBezier(P(0.5f, 0.28f), P(0.5f, 0.12f), P(0.36f, 0), P(0.22f, 0));
-        path.AddBezier(P(0.22f, 0), P(0.07f, 0), P(0, 0.14f), P(0, 0.3f));
-        path.AddBezier(P(0, 0.3f), P(0, 0.56f), P(0.3f, 0.76f), P(0.5f, 1));
-        path.AddBezier(P(0.5f, 1), P(0.7f, 0.76f), P(1, 0.56f), P(1, 0.3f));
-        path.AddBezier(P(1, 0.3f), P(1, 0.14f), P(0.93f, 0), P(0.78f, 0));
-        path.AddBezier(P(0.78f, 0), P(0.64f, 0), P(0.5f, 0.12f), P(0.5f, 0.28f));
-        path.CloseFigure();
+        SKPoint P(float x, float y) => new(b.X + x * b.Width, b.Y + y * b.Height);
+        path.MoveTo(P(0.5f, 0.28f));
+        path.CubicTo(P(0.5f, 0.12f), P(0.36f, 0), P(0.22f, 0));
+        path.CubicTo(P(0.07f, 0), P(0, 0.14f), P(0, 0.3f));
+        path.CubicTo(P(0, 0.56f), P(0.3f, 0.76f), P(0.5f, 1));
+        path.CubicTo(P(0.7f, 0.76f), P(1, 0.56f), P(1, 0.3f));
+        path.CubicTo(P(1, 0.14f), P(0.93f, 0), P(0.78f, 0));
+        path.CubicTo(P(0.64f, 0), P(0.5f, 0.12f), P(0.5f, 0.28f));
+        path.Close();
     }
 
     /// <summary>
     /// A polygon whose corners are rounded by <paramref name="radius"/> (never more than half of either side), each
     /// corner a curve that meets both sides smoothly.
     /// </summary>
-    static void AddRounded(GraphicsPath path, IReadOnlyList<PointF> corners, float radius)
+    static void AddRounded(SKPath path, IReadOnlyList<PointF> corners, float radius)
     {
         if (radius <= 0.01f)
         {
-            path.AddPolygon([.. corners]);
+            path.AddPoly([.. corners.Select(Sk)], close: true);
             return;
         }
         int n = corners.Count;
@@ -233,23 +242,24 @@ public static class ShapeGeometry
             float cut = Math.Min(radius, Math.Min(Distance(corner, before), Distance(corner, after)) / 2);
             cuts[i] = (Toward(corner, before, cut), Toward(corner, after, cut));
         }
+        path.MoveTo(Sk(cuts[0].In));
         for (int i = 0; i < n; i++)
         {
             PointF corner = corners[i];
             var (into, outOf) = cuts[i];
             // A cubic that hugs the corner like a quarter circle would (0.55 of the way to it).
-            path.AddBezier(into, Lerp(into, corner, 0.55f), Lerp(outOf, corner, 0.55f), outOf);
-            path.AddLine(outOf, cuts[(i + 1) % n].In);
+            path.CubicTo(Sk(Lerp(into, corner, 0.55f)), Sk(Lerp(outOf, corner, 0.55f)), Sk(outOf));
+            path.LineTo(Sk(cuts[(i + 1) % n].In));
         }
-        path.CloseFigure();
+        path.Close();
     }
 
     // Lines and curves ------------------------------------------------------------------------------------
 
     /// <summary>The path a line or curve follows, trimmed where a filled triangle end covers it.</summary>
-    public static GraphicsPath Stroke(PageObject item)
+    public static SKPath Stroke(PageObject item)
     {
-        var path = new GraphicsPath();
+        var path = new SKPath();
         if (item.Strokes.FirstOrDefault() is not { Count: >= 2 } points) return path;
         var (startEnd, endEnd) = Ends(item);
         PointF start = points[0], end = points[^1];
@@ -258,7 +268,9 @@ public static class ShapeGeometry
             var through = points.ToList();
             if (startEnd == LineEnd.Triangle) through[0] = Toward(through[0], through[1], HeadLength(item) * 0.8f);
             if (endEnd == LineEnd.Triangle) through[^1] = Toward(through[^1], through[^2], HeadLength(item) * 0.8f);
-            path.AddBeziers(SplineBeziers(through));
+            PointF[] beziers = SplineBeziers(through);
+            path.MoveTo(Sk(beziers[0]));
+            for (int i = 1; i + 2 < beziers.Length; i += 3) path.CubicTo(Sk(beziers[i]), Sk(beziers[i + 1]), Sk(beziers[i + 2]));
             return path;
         }
         if (item.Kind == MarkKind.Curve && points.Count >= 3)
@@ -266,13 +278,15 @@ public static class ShapeGeometry
             PointF bend = points[1];
             if (startEnd == LineEnd.Triangle) start = Toward(start, bend, HeadLength(item) * 0.8f);
             if (endEnd == LineEnd.Triangle) end = Toward(end, bend, HeadLength(item) * 0.8f);
-            // A quadratic through the bend handle, written as the cubic PDF and GDI+ both draw.
-            path.AddBezier(start, Lerp(start, points[1], 2 / 3f), Lerp(end, points[1], 2 / 3f), end);
+            // A quadratic through the bend handle, written as the cubic the PDF and the screen both draw.
+            path.MoveTo(Sk(start));
+            path.CubicTo(Sk(Lerp(start, points[1], 2 / 3f)), Sk(Lerp(end, points[1], 2 / 3f)), Sk(end));
             return path;
         }
         if (startEnd == LineEnd.Triangle) start = Toward(start, end, HeadLength(item) * 0.8f);
         if (endEnd == LineEnd.Triangle) end = Toward(end, start, HeadLength(item) * 0.8f);
-        path.AddLine(start, end);
+        path.MoveTo(Sk(start));
+        path.LineTo(Sk(end));
         return path;
     }
 
@@ -649,24 +663,8 @@ public static class ShapeGeometry
     /// </summary>
     public static List<List<PointF>> PenStrokes(PageObject item)
     {
-        using GraphicsPath path = IsClosedShape(item.Kind) ? Outline(item) : Stroke(item);
-        path.Flatten(null, 0.3f);
-        var strokes = new List<List<PointF>>();
-        if (path.PointCount == 0) return strokes;
-        PointF[] points = path.PathPoints;
-        byte[] types = path.PathTypes;
-        List<PointF>? current = null;
-        for (int i = 0; i < points.Length; i++)
-        {
-            if ((types[i] & 0x7) == 0)
-            {
-                current = [];
-                strokes.Add(current);
-            }
-            current?.Add(points[i]);
-            if ((types[i] & 0x80) != 0 && current is { Count: > 0 }) current.Add(current[0]);
-        }
-        return strokes;
+        using SKPath path = IsClosedShape(item.Kind) ? Outline(item) : Stroke(item);
+        return PathPieces.Contours(path, 0.3f, repeatStart: true);
     }
 
     // Points -----------------------------------------------------------------------------------------
@@ -682,12 +680,11 @@ public static class ShapeGeometry
     }
 
     /// <summary>The points a pie, semicircle or other bent shape follows, for drawing it as a polygon.</summary>
-    public static PointF[] Flatten(GraphicsPath path)
-    {
-        using var copy = (GraphicsPath)path.Clone();
-        copy.Flatten(null, 0.25f);
-        return copy.PathPoints;
-    }
+    public static PointF[] Flatten(SKPath path) => PathPieces.Points(path, 0.25f);
+
+    static SKPoint Sk(PointF point) => new(point.X, point.Y);
+
+    static SKRect Sk(RectangleF rect) => SKRect.Create(rect.X, rect.Y, rect.Width, rect.Height);
 
     /// <summary>Points along a quadratic curve (start, bend handle, end), for hit tests and bounds.</summary>
     public static PointF[] CurvePoints(IReadOnlyList<PointF> points, int steps = 32)
@@ -738,7 +735,7 @@ public static class ShapeGeometry
         if (item.Kind == MarkKind.Path)
         {
             // Round the path itself, not its handles, which reach out past its curves.
-            using GraphicsPath outline = Outline(item);
+            using SKPath outline = Outline(item);
             PointF[] along = outline.PointCount == 0 ? [] : Flatten(outline);
             if (along.Length == 0) return;
             float x = along.Min(p => p.X), y = along.Min(p => p.Y);

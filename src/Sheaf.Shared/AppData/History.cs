@@ -1,10 +1,10 @@
-namespace Sheaf.Platform;
+namespace Sheaf.Shared;
 
 /// <summary>A file a tool produced.</summary>
-internal sealed record HistoryEntry(string Path, string Tool, DateTime Made, long Size);
+public sealed record HistoryEntry(string Path, string Tool, DateTime Made, long Size);
 
 /// <summary>The list on the Recent page: files Sheaf has made, newest first.</summary>
-internal static class History
+public static class History
 {
     const int Limit = 300;
     static List<HistoryEntry>? _entries;

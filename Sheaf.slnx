@@ -2,6 +2,9 @@
   <Folder Name="/src/">
     <Project Path="src/Sheaf.Core/Sheaf.Core.csproj" />
     <Project Path="src/Sheaf/Sheaf.csproj" />
+    <Project Path="src/Sheaf.Shared/Sheaf.Shared.csproj" />
+    <Project Path="src/Sheaf.UI/Sheaf.UI.csproj" />
+    <Project Path="src/Sheaf.Desktop/Sheaf.Desktop.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Sheaf.Core.Tests/Sheaf.Core.Tests.csproj" />

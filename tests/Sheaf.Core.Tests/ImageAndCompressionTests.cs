@@ -28,6 +28,24 @@ public class ImageAndCompressionTests
         Assert.Equal(842, Math.Round(result.Pages[1].MediaBox.Width));
     }
 
+    [Theory]
+    [InlineData("gif")]
+    [InlineData("tif")]
+    public void GifAndTiffStillMakePages(string extension)
+    {
+        // The PDF library reads JPEG, PNG and BMP; other pictures are turned into PNG on the way in.
+        using var temp = new TempFolder();
+        string picture = SaveImage(temp.File("photo." + extension), 120, 80, extension == "gif" ? ImageFormat.Gif : ImageFormat.Tiff);
+        using (var document = new PdfDocument())
+        {
+            ImagePages.AddImagePage(document, picture, new ImagePageLayout(PageSizeChoice.FitImage, PageOrientationChoice.Auto, 0));
+            PdfFiles.Save(document, temp.File("out.pdf"));
+        }
+        using PdfDocument result = PdfFiles.OpenForImport(temp.File("out.pdf"));
+        Assert.Equal(1, result.PageCount);
+        Assert.Equal(90, Math.Round(result.Pages[0].MediaBox.Width));
+    }
+
     [Fact]
     public void NotAnImageGivesPlainMessage()
     {
@@ -61,7 +79,7 @@ public class ImageAndCompressionTests
 
         Assert.True(new FileInfo(temp.File("small.pdf")).Length < new FileInfo(source).Length * 0.6);
         using var preview = await PdfPreview.OpenAsync(temp.File("small.pdf"));
-        using Bitmap page = await preview.RenderAsync(0, 200);
+        using Bitmap page = await preview.RenderBitmapAsync(0, 200);
         Assert.True(page.GetPixel(page.Width / 2, page.Height / 2).GetBrightness() < 0.95f);
     }
 
@@ -91,7 +109,7 @@ public class ImageAndCompressionTests
 
         Assert.Equal(2, preview.PageCount);
         Assert.Equal(600, Math.Round(preview.GetPageSize(1).Width));
-        using Bitmap bitmap = await preview.RenderAsync(0, 120);
+        using Bitmap bitmap = await preview.RenderBitmapAsync(0, 120);
         Assert.Equal(120, bitmap.Width);
 
         await preview.SaveImageAsync(1, temp.File("page.png"), PageImageFormat.Png, 144);

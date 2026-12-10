@@ -173,7 +173,7 @@ public static class ShapeRecognizer
 
     static List<PointF> OutlineOf(MarkKind kind, RectangleF box)
     {
-        using var path = ShapeGeometry.Outline(new PageObject { Kind = kind, Bounds = box });
+        using SkiaSharp.SKPath path = ShapeGeometry.Outline(new PageObject { Kind = kind, Bounds = box });
         var outline = ShapeGeometry.Flatten(path).ToList();
         outline.Add(outline[0]);
         return outline;

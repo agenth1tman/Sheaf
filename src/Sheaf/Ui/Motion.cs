@@ -5,22 +5,6 @@ using Sheaf.Platform;
 
 namespace Sheaf.Ui;
 
-internal enum Easing
-{
-    /// <summary>Entering, leaving, a press: cubic-bezier(0.23, 1, 0.32, 1).</summary>
-    Out,
-    /// <summary>Something moving across the screen: cubic-bezier(0.77, 0, 0.175, 1).</summary>
-    InOut,
-    /// <summary>Hover and colour changes: the CSS "ease" curve.</summary>
-    Standard,
-    /// <summary>Sheets and toasts: cubic-bezier(0.32, 0.72, 0, 1).</summary>
-    Drawer,
-    /// <summary>Something let go that settles into place: a damped spring that overshoots by about 4 %.</summary>
-    Spring,
-    /// <summary>Plain time, for an animation that eases its parts itself.</summary>
-    Linear,
-}
-
 /// <summary>
 /// One clock drives every running animation, once per screen refresh (<see cref="FrameClock"/>), interpolated by
 /// elapsed time so a dropped frame never slows it down. With Windows' "Show animations" off, every animation jumps
@@ -66,35 +50,7 @@ internal static class Motion
 
     internal static void Forget(IFrame animation) => Running.Remove(animation);
 
-    public static double Ease(Easing easing, double t) => easing switch
-    {
-        Easing.Out => Bezier(0.23, 1, 0.32, 1, t),
-        Easing.InOut => Bezier(0.77, 0, 0.175, 1, t),
-        Easing.Drawer => Bezier(0.32, 0.72, 0, 1, t),
-        Easing.Spring => t >= 1 ? 1 : 1 - Math.Exp(-8 * t) * Math.Cos(8 * t),
-        Easing.Linear => Math.Clamp(t, 0, 1),
-        _ => Bezier(0.25, 0.1, 0.25, 1, t),
-    };
-
-    /// <summary>The y of a CSS cubic-bezier at progress x, found by Newton's method on x(t).</summary>
-    static double Bezier(double x1, double y1, double x2, double y2, double x)
-    {
-        if (x <= 0) return 0;
-        if (x >= 1) return 1;
-        double t = x;
-        for (int i = 0; i < 8; i++)
-        {
-            double error = Curve(x1, x2, t) - x;
-            double slope = Slope(x1, x2, t);
-            if (Math.Abs(error) < 1e-5 || Math.Abs(slope) < 1e-6) break;
-            t = Math.Clamp(t - error / slope, 0, 1);
-        }
-        return Curve(y1, y2, t);
-    }
-
-    static double Curve(double p1, double p2, double t) => 3 * (1 - t) * (1 - t) * t * p1 + 3 * (1 - t) * t * t * p2 + t * t * t;
-
-    static double Slope(double p1, double p2, double t) => 3 * (1 - t) * (1 - t) * p1 + 6 * (1 - t) * t * (p2 - p1) + 3 * t * t * (1 - p2);
+    public static double Ease(Easing easing, double t) => Easings.Ease(easing, t);
 }
 
 internal interface IFrame
@@ -240,44 +196,6 @@ internal sealed class FrameLoop(Func<double, bool> frame) : IFrame
     {
         _stopped = true;
         Motion.Forget(this);
-    }
-}
-
-/// <summary>
-/// A value pulled toward <see cref="Target"/> by a damped spring, stepped in real time. It keeps its speed when the
-/// target moves, so motion that is thrown or interrupted carries on smoothly instead of starting again.
-/// </summary>
-/// <param name="response">Seconds for one swing: smaller is snappier.</param>
-/// <param name="damping">1 settles without overshooting; lower bounces more.</param>
-internal sealed class Spring(double response, double damping)
-{
-    const double MaxStep = 1 / 480.0;
-
-    public double Value { get; set; }
-    public double Velocity { get; set; }
-    public double Target { get; set; }
-    public double Response { get; set; } = response;
-    public double Damping { get; set; } = damping;
-
-    public void Step(double seconds)
-    {
-        double stiffness = Math.Pow(2 * Math.PI / Response, 2), friction = 4 * Math.PI * Damping / Response;
-        // Small fixed steps keep a stiff spring stable however long the frame took.
-        for (double left = seconds; left > 1e-9; left -= MaxStep)
-        {
-            double dt = Math.Min(MaxStep, left);
-            Velocity += ((Target - Value) * stiffness - Velocity * friction) * dt;
-            Value += Velocity * dt;
-        }
-    }
-
-    /// <summary>Near enough to the target, and slow enough, that stopping there can't be seen.</summary>
-    public bool IsSettled(double tolerance) => Math.Abs(Target - Value) < tolerance && Math.Abs(Velocity) < tolerance * 20;
-
-    public void Snap()
-    {
-        Value = Target;
-        Velocity = 0;
     }
 }
 

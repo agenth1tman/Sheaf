@@ -1,0 +1,110 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:Sheaf.UI.Controls"
+             xmlns:v="using:Sheaf.UI.Views"
+             xmlns:shared="using:Sheaf.Shared"
+             x:Class="Sheaf.UI.Views.HomeView">
+  <UserControl.Styles>
+    <Style Selector="StackPanel#Page">
+      <Setter Property="Margin" Value="32,24,32,32" />
+    </Style>
+    <Style Selector="v|HomeView.compact StackPanel#Page">
+      <Setter Property="Margin" Value="16,16,16,24" />
+    </Style>
+    <!-- Bigger touch targets on phones. -->
+    <Style Selector="v|HomeView.compact Button">
+      <Setter Property="MinHeight" Value="44" />
+    </Style>
+  </UserControl.Styles>
+
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+    <StackPanel x:Name="Page" Spacing="28">
+      <WrapPanel ItemSpacing="8" LineSpacing="8">
+        <Button x:Name="OpenButton" Classes="primary">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <c:Icon Shape="folder" Width="16" Height="16" Foreground="White" />
+            <TextBlock Text="Open PDF…" />
+          </StackPanel>
+        </Button>
+        <Button x:Name="NewButton">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+            <TextBlock Text="New Notebook" />
+          </StackPanel>
+        </Button>
+      </WrapPanel>
+
+      <StackPanel Spacing="12">
+        <Grid ColumnDefinitions="*,Auto">
+          <TextBlock x:Name="ShelfTitle" Text="Notebooks" Classes="title" VerticalAlignment="Center" />
+          <Button x:Name="NewShelfButton" Grid.Column="1" Classes="quiet">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <c:Icon Shape="folder" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+              <TextBlock Text="New Shelf" />
+            </StackPanel>
+          </Button>
+          <Button x:Name="ShelfBack" Grid.Column="1" Classes="quiet" IsVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <c:Icon Shape="chevron-left" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+              <TextBlock Text="All Notebooks" />
+            </StackPanel>
+          </Button>
+        </Grid>
+        <ItemsControl x:Name="Notebooks">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel ItemSpacing="20" LineSpacing="20" />
+            </ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="shared:LibraryItem">
+              <Button Classes="tile" Width="120" Tag="{Binding}" Click="OnTileClick" ContextRequested="OnTileMenu"
+                      AutomationProperties.Name="{Binding Title}">
+                <StackPanel Spacing="8">
+                  <Panel Height="156">
+                    <c:NotebookCover Cover="{Binding Cover}" Title="{Binding Title}"
+                                     IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotebook}}" />
+                    <Border CornerRadius="8" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                            IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotNotebook}}">
+                      <c:Icon Shape="{Binding Kind, Converter={x:Static v:HomeView.FolderIcon}}" Width="32" Height="32"
+                              Foreground="{DynamicResource Text2}" />
+                    </Border>
+                  </Panel>
+                  <StackPanel Spacing="2">
+                    <TextBlock Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Details}" Classes="small" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </StackPanel>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock x:Name="NoNotebooks" Classes="secondary" IsVisible="False" TextWrapping="Wrap"
+                   Text="No notebooks yet. Make one with New Notebook: it saves itself as you write." />
+      </StackPanel>
+
+      <StackPanel Spacing="8">
+        <TextBlock Text="Recent" Classes="title" />
+        <ItemsControl x:Name="Recent">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate x:DataType="v:RecentItem">
+              <Button Classes="row" Tag="{Binding}" Click="OnRecentClick" ContextRequested="OnRecentMenu" AutomationProperties.Name="{Binding Name}">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <Border Width="32" Height="32" CornerRadius="6" Background="{DynamicResource Raised}">
+                    <c:Icon Shape="file" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+                  </Border>
+                  <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Spacing="1">
+                    <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Folder}" Classes="small" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                  <TextBlock Grid.Column="2" Text="{Binding When}" Classes="small" VerticalAlignment="Center" />
+                </Grid>
+              </Button>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <TextBlock x:Name="NoRecent" Classes="secondary" IsVisible="False" Text="Files you open or make show here." />
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

@@ -1,6 +1,6 @@
 using System.Collections.Concurrent;
-using Microsoft.Win32;
 using PdfSharp.Fonts;
+using Sheaf.Core.Services;
 
 namespace Sheaf.Core.Fonts;
 
@@ -78,12 +78,12 @@ public static class EmbeddedFonts
     }
 }
 
-/// <summary>Finds the file of a font installed in Windows, for text people add to their own documents.</summary>
+/// <summary>Finds the file of a font installed on the system (<see cref="PlatformServices.Fonts"/>), for text people add to their own documents.</summary>
 public static class SystemFonts
 {
     public sealed record FontFile(string Path, bool IsBold, bool IsItalic);
 
-    static readonly Lazy<Dictionary<string, string>> Registered = new(ReadRegistry);
+    static readonly Lazy<Dictionary<string, string>> Registered = new(() => new(PlatformServices.Fonts.Installed(), StringComparer.OrdinalIgnoreCase));
     static readonly Lock RegisteredLock = new();
 
     /// <summary>Adds a font file people chose themselves, under its family name.</summary>
@@ -107,26 +107,5 @@ public static class SystemFonts
     static string? Lookup(string name)
     {
         lock (RegisteredLock) return Registered.Value.GetValueOrDefault(name);
-    }
-
-    /// <summary>"Arial Bold (TrueType)" → C:\Windows\Fonts\arialbd.ttf. Font collections (.ttc) are skipped.</summary>
-    static Dictionary<string, string> ReadRegistry()
-    {
-        var fonts = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        string folder = Environment.GetFolderPath(Environment.SpecialFolder.Fonts);
-        // Fonts installed for everyone, then those installed for this user only (their paths are full).
-        foreach (RegistryKey root in new[] { Registry.LocalMachine, Registry.CurrentUser })
-        {
-            using RegistryKey? key = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts");
-            if (key is null) continue;
-            foreach (string valueName in key.GetValueNames())
-            {
-                if (key.GetValue(valueName) is not string file || !file.EndsWith(".ttf", StringComparison.OrdinalIgnoreCase)) continue;
-                string name = valueName.Replace("(TrueType)", "", StringComparison.OrdinalIgnoreCase).Trim();
-                string path = Path.IsPathRooted(file) ? file : Path.Combine(folder, file);
-                if (File.Exists(path)) fonts.TryAdd(name, path);
-            }
-        }
-        return fonts;
     }
 }

@@ -1,6 +1,8 @@
+#if WINDOWS
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+#endif
 
 namespace Sheaf.Core.Office;
 
@@ -13,10 +15,12 @@ public sealed record ConversionJob(string Input, string Output);
 
 /// <summary>
 /// Converts documents with Microsoft Office through COM automation or LibreOffice in headless mode when one is
-/// installed, and otherwise with Sheaf's own converters (<see cref="BuiltIn"/>), so it always works.
+/// installed, and otherwise with Sheaf's own converters (<see cref="BuiltIn"/>), so it always works. Outside
+/// Windows only the built-in converters run.
 /// </summary>
 public static class OfficeConverter
 {
+#if WINDOWS
     static readonly TimeSpan LibreOfficeTimeout = TimeSpan.FromMinutes(3);
     static readonly Lazy<string?> SofficePath = new(FindLibreOffice);
 
@@ -30,6 +34,13 @@ public static class OfficeConverter
     public static bool HasOfficeApp(string progId) => Type.GetTypeFromProgID(progId) is not null;
 
     public static string? LibreOfficePath => SofficePath.Value;
+#else
+    public static ConverterApp AppFor(Conversion conversion) => ConverterApp.BuiltIn;
+
+    public static bool HasOfficeApp(string progId) => false;
+
+    public static string? LibreOfficePath => null;
+#endif
 
     /// <summary>
     /// Converts each job in turn with <paramref name="app"/> (or the best one installed). Returns one entry per job:
@@ -39,8 +50,10 @@ public static class OfficeConverter
         Conversion conversion, IReadOnlyList<ConversionJob> jobs, IProgress<int>? progress, CancellationToken cancel, ConverterApp? app = null) =>
         (app ?? AppFor(conversion)) switch
         {
+#if WINDOWS
             ConverterApp.MicrosoftOffice => ConvertWithOfficeAsync(conversion, jobs, progress, cancel),
             ConverterApp.LibreOffice => Task.Run(() => ConvertWithLibreOffice(conversion, jobs, progress, cancel), cancel),
+#endif
             _ => Task.Run(() => ConvertBuiltIn(conversion, jobs, progress, cancel), cancel),
         };
 
@@ -79,6 +92,7 @@ public static class OfficeConverter
         _ => "Word",
     };
 
+#if WINDOWS
     static string OfficeProgId(Conversion conversion) => $"{OfficeAppName(conversion)}.Application";
 
     // Microsoft Office -------------------------------------------------------------------------
@@ -362,6 +376,8 @@ public static class OfficeConverter
         ];
         return candidates.FirstOrDefault(path => path.Length > 0 && File.Exists(path));
     }
+
+#endif
 
     // Shared -----------------------------------------------------------------------------------
 

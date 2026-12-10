@@ -67,7 +67,7 @@ internal sealed class SpectrumBox : Panel
         for (int y = 0; y < height; y++)
             for (int x = 0; x < width; x++)
                 pixels[y * width + x] = new Hsv(_value.H, x / (double)Math.Max(1, width - 1), 1 - y / (double)Math.Max(1, height - 1)).ToColor().ToArgb();
-        _field = new Core.Scanning.Pixels(width, height, pixels).ToBitmap();
+        _field = new Core.Scanning.Pixels(width, height, pixels).ToGdi();
         _fieldHue = _value.H;
         return _field;
     }

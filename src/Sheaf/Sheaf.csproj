@@ -1,6 +1,12 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <!-- Windows 10 SDK projections give us Windows.Data.Pdf for rendering pages. -->
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- The UI is built in code, not in the designer, so designer serialization hints don't apply. -->
+    <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <OutputType>WinExe</OutputType>
     <RootNamespace>Sheaf</RootNamespace>
     <AssemblyName>Sheaf</AssemblyName>
@@ -14,6 +20,14 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Sheaf.Core\Sheaf.Core.csproj" />
+    <ProjectReference Include="..\Sheaf.Shared\Sheaf.Shared.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Settings, the library, history and the design values come from the shared project, as everywhere here. -->
+    <Using Include="Sheaf.Shared" />
+    <Using Include="Sheaf.Shared.Design" />
+    <Using Include="Sheaf.Shared.Editing" />
   </ItemGroup>
 
   <ItemGroup>
@@ -22,5 +36,10 @@
     <None Include="..\Sheaf.Core\Assets\Fonts\OFL-*.txt" Link="Licenses\%(Filename).txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <None Include="..\Sheaf.Core\Assets\Licenses\*.txt" Link="Licenses\%(Filename).txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
+
+  <!-- Skia's native libraries come with their debug symbols; a release has no use for them (they are bigger than the app). -->
+  <Target Name="LeaveOutNativeSymbols" AfterTargets="Publish">
+    <Delete Files="$(PublishDir)libSkiaSharp.pdb;$(PublishDir)libHarfBuzzSharp.pdb" />
+  </Target>
 
 </Project>

@@ -1,10 +1,6 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
-using Windows.Graphics.Imaging;
-using Windows.Storage.Streams;
-using WinBitmapDecoder = Windows.Graphics.Imaging.BitmapDecoder;
-using WinBitmapEncoder = Windows.Graphics.Imaging.BitmapEncoder;
+using Sheaf.Core.Rendering;
+using SkiaSharp;
 
 namespace Sheaf.Core.Editing;
 
@@ -19,45 +15,29 @@ public static class ImageLook
 
     /// <summary>
     /// The picture made no bigger than <paramref name="maxSide"/> pixels along its longer side (photos turned the
-    /// way their camera says), or the same bytes when it already fits or can't be read. Windows' decoder scales as it
-    /// reads, so a huge picture never sits whole in memory: a 20,000-pixel one would take most of a gigabyte.
+    /// way their camera says), or the same bytes when it already fits or can't be read. A JPEG is decoded at a
+    /// fraction of its size when that is still big enough, so a huge photo never sits whole in memory: a
+    /// 20,000-pixel one would take most of a gigabyte.
     /// </summary>
     public static byte[] Fit(byte[] data, int maxSide = MaxSide)
     {
-        try { return Task.Run(() => FitAsync(data, maxSide)).GetAwaiter().GetResult(); }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException or IOException)
-        {
-            return data;
-        }
-    }
-
-    static async Task<byte[]> FitAsync(byte[] data, int maxSide)
-    {
-        using IRandomAccessStream input = new MemoryStream(data).AsRandomAccessStream();
-        WinBitmapDecoder decoder = await WinBitmapDecoder.CreateAsync(input).AsTask().ConfigureAwait(false);
-        uint width = decoder.OrientedPixelWidth, height = decoder.OrientedPixelHeight;
+        using SKData encoded = SKData.CreateCopy(data);
+        using SKCodec? codec = SKCodec.Create(encoded);
+        if (codec is null) return data;
+        int width = codec.Info.Width, height = codec.Info.Height;
         if (Math.Max(width, height) <= maxSide) return data;
-        double scale = maxSide / (double)Math.Max(width, height);
-        uint outWidth = (uint)Math.Max(1, Math.Round(width * scale)), outHeight = (uint)Math.Max(1, Math.Round(height * scale));
-        // The scale applies before the photo is turned upright, so a sideways photo's sides swap.
-        bool turned = width != decoder.PixelWidth;
-        var transform = new BitmapTransform
-        {
-            ScaledWidth = turned ? outHeight : outWidth,
-            ScaledHeight = turned ? outWidth : outHeight,
-            InterpolationMode = BitmapInterpolationMode.Fant,
-        };
-        PixelDataProvider pixels = await decoder.GetPixelDataAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied, transform,
-            ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb).AsTask().ConfigureAwait(false);
-        bool jpeg = decoder.DecoderInformation.CodecId == WinBitmapDecoder.JpegDecoderId;
-        using var output = new InMemoryRandomAccessStream();
-        WinBitmapEncoder encoder = await WinBitmapEncoder.CreateAsync(jpeg ? WinBitmapEncoder.JpegEncoderId : WinBitmapEncoder.PngEncoderId, output).AsTask().ConfigureAwait(false);
-        encoder.SetPixelData(BitmapPixelFormat.Bgra8, jpeg ? BitmapAlphaMode.Ignore : BitmapAlphaMode.Premultiplied, outWidth, outHeight, 96, 96, pixels.DetachPixelData());
-        await encoder.FlushAsync().AsTask().ConfigureAwait(false);
-        using Stream result = output.AsStreamForRead();
-        using var copy = new MemoryStream();
-        await result.CopyToAsync(copy).ConfigureAwait(false);
-        return copy.ToArray();
+        float scale = maxSide / (float)Math.Max(width, height);
+        // The size is worked out before the photo is turned upright, so a sideways photo's sides swap after.
+        int outWidth = Math.Max(1, (int)Math.Round(width * scale)), outHeight = Math.Max(1, (int)Math.Round(height * scale));
+        SKSizeI read = codec.GetScaledDimensions(scale);
+        if (read.Width < outWidth || read.Height < outHeight) read = new SKSizeI(width, height);
+        var info = new SKImageInfo(read.Width, read.Height, SKColorType.Bgra8888,
+            codec.Info.AlphaType == SKAlphaType.Opaque ? SKAlphaType.Opaque : SKAlphaType.Premul, SKColorSpace.CreateSrgb());
+        using var decoded = new SKBitmap(info);
+        if (codec.GetPixels(info, decoded.GetPixels()) is not (SKCodecResult.Success or SKCodecResult.IncompleteInput)) return data;
+        using SKBitmap sized = Pictures.Resized(decoded, outWidth, outHeight);
+        using SKBitmap upright = Pictures.Oriented(sized, codec.EncodedOrigin);
+        return codec.EncodedFormat == SKEncodedImageFormat.Jpeg ? Pictures.Jpeg(upright, 90) : Pictures.Png(upright);
     }
 
     /// <summary>True when the picture shows differently from its plain bytes.</summary>
@@ -70,103 +50,67 @@ public static class ImageLook
     public static byte[] Bake(byte[] data, PageObject item)
     {
         if (!IsStyled(item)) return data;
-        using var source = Image.FromStream(new MemoryStream(data));
-        using Bitmap styled = Render(source, item, int.MaxValue);
-        using var png = new MemoryStream();
-        styled.Save(png, ImageFormat.Png);
-        return png.ToArray();
+        using SKBitmap source = Pictures.Decode(data);
+        using SKBitmap styled = Render(source, item, int.MaxValue);
+        return Pictures.Png(styled);
     }
 
     /// <summary>
     /// The picture with its corners rounded and its opacity applied, at most <paramref name="maxSide"/> pixels on
     /// its longer side. Corners are drawn with a smoothed edge rather than cut.
     /// </summary>
-    public static Bitmap Render(Image source, PageObject item, int maxSide)
+    public static SKBitmap Render(SKBitmap source, PageObject item, int maxSide)
     {
         float shrink = Math.Min(1f, maxSide / (float)Math.Max(source.Width, source.Height));
         int width = Math.Max(1, (int)Math.Round(source.Width * shrink)), height = Math.Max(1, (int)Math.Round(source.Height * shrink));
-        var result = new Bitmap(width, height, PixelFormat.Format32bppPArgb);
-        using Graphics g = Graphics.FromImage(result);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
-        using var fade = new ImageAttributes();
-        var colours = new ColorMatrix { Matrix33 = Math.Clamp(item.Opacity, 0, 1) };
+        SKBitmap result = Pictures.New(width, height);
+        using var canvas = new SKCanvas(result);
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White.WithAlpha((byte)Math.Round(255 * Math.Clamp(item.Opacity, 0, 1))) };
         if (item.Tint >> 24 != 0)
         {
             // Every pixel becomes the tint, keeping how see-through it is.
             Color tint = Color.FromArgb(item.Tint);
-            colours.Matrix00 = colours.Matrix11 = colours.Matrix22 = 0;
-            colours.Matrix40 = tint.R / 255f;
-            colours.Matrix41 = tint.G / 255f;
-            colours.Matrix42 = tint.B / 255f;
+            paint.ColorFilter = SKColorFilter.CreateBlendMode(new SKColor(tint.R, tint.G, tint.B), SKBlendMode.SrcIn);
         }
-        fade.SetColorMatrix(colours);
-        using var brush = new TextureBrush(source, new Rectangle(0, 0, source.Width, source.Height), fade) { WrapMode = WrapMode.Clamp };
-        brush.ScaleTransform(width / (float)source.Width, height / (float)source.Height);
         // The radius is in page points; the picture may be stretched, so each corner is an ellipse in pixels.
         float radiusX = item.CornerRadius * width / Math.Max(1f, item.Width), radiusY = item.CornerRadius * height / Math.Max(1f, item.Height);
-        using GraphicsPath shape = Rounded(new RectangleF(0, 0, width, height), radiusX, radiusY);
-        g.FillPath(brush, shape);
-        return result;
-    }
-
-    static GraphicsPath Rounded(RectangleF box, float radiusX, float radiusY)
-    {
-        var path = new GraphicsPath();
-        float rx = Math.Min(radiusX, box.Width / 2), ry = Math.Min(radiusY, box.Height / 2);
-        if (rx < 0.5f || ry < 0.5f)
+        var box = new SKRect(0, 0, width, height);
+        float rx = Math.Min(radiusX, width / 2f), ry = Math.Min(radiusY, height / 2f);
+        if (rx >= 0.5f && ry >= 0.5f)
         {
-            path.AddRectangle(box);
-            return path;
+            using var shape = new SKRoundRect(box, rx, ry);
+            canvas.ClipRoundRect(shape, antialias: true);
         }
-        path.AddArc(box.Left, box.Top, 2 * rx, 2 * ry, 180, 90);
-        path.AddArc(box.Right - 2 * rx, box.Top, 2 * rx, 2 * ry, 270, 90);
-        path.AddArc(box.Right - 2 * rx, box.Bottom - 2 * ry, 2 * rx, 2 * ry, 0, 90);
-        path.AddArc(box.Left, box.Bottom - 2 * ry, 2 * rx, 2 * ry, 90, 90);
-        path.CloseFigure();
-        return path;
+        using SKImage image = SKImage.FromBitmap(source);
+        canvas.DrawImage(image, box, Pictures.Smooth(shrink), paint);
+        return result;
     }
 
     /// <summary>The part of the picture inside <paramref name="part"/>, given as fractions of its width and height.</summary>
     public static byte[] Crop(byte[] data, RectangleF part)
     {
-        using var source = Image.FromStream(new MemoryStream(data));
+        using SKBitmap source = Pictures.Decode(data);
         var area = Rectangle.Round(new RectangleF(part.X * source.Width, part.Y * source.Height, part.Width * source.Width, part.Height * source.Height));
         area.Intersect(new Rectangle(0, 0, source.Width, source.Height));
         if (area.Width < 1 || area.Height < 1) return data;
-        using var cropped = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppArgb);
-        cropped.SetResolution(source.HorizontalResolution, source.VerticalResolution);
-        using (Graphics g = Graphics.FromImage(cropped)) g.DrawImage(source, new Rectangle(0, 0, area.Width, area.Height), area, GraphicsUnit.Pixel);
-        return Encode(cropped, source.RawFormat);
+        using var cropped = new SKBitmap();
+        if (!source.ExtractSubset(cropped, new SKRectI(area.Left, area.Top, area.Right, area.Bottom))) return data;
+        return Encode(cropped, data);
     }
 
     /// <summary>The picture turned a quarter clockwise, or anticlockwise.</summary>
-    public static byte[] Turn(byte[] data, bool clockwise) => Transform(data, clockwise ? RotateFlipType.Rotate90FlipNone : RotateFlipType.Rotate270FlipNone);
+    public static byte[] Turn(byte[] data, bool clockwise) => Transform(data, clockwise ? SKEncodedOrigin.RightTop : SKEncodedOrigin.LeftBottom);
 
     /// <summary>The picture mirrored left to right, or upside down.</summary>
-    public static byte[] Flip(byte[] data, bool leftToRight) => Transform(data, leftToRight ? RotateFlipType.RotateNoneFlipX : RotateFlipType.RotateNoneFlipY);
+    public static byte[] Flip(byte[] data, bool leftToRight) => Transform(data, leftToRight ? SKEncodedOrigin.TopRight : SKEncodedOrigin.BottomLeft);
 
-    static byte[] Transform(byte[] data, RotateFlipType change)
+    static byte[] Transform(byte[] data, SKEncodedOrigin change)
     {
-        using var source = Image.FromStream(new MemoryStream(data));
-        using var copy = new Bitmap(source);
-        copy.RotateFlip(change);
-        return Encode(copy, source.RawFormat);
+        using SKBitmap source = Pictures.Decode(data);
+        using SKBitmap changed = Pictures.Oriented(source, change);
+        return Encode(changed, data);
     }
 
     /// <summary>Photos stay JPEG; anything else becomes PNG so transparency survives.</summary>
-    static byte[] Encode(Bitmap bitmap, ImageFormat original)
-    {
-        using var output = new MemoryStream();
-        if (original.Equals(ImageFormat.Jpeg))
-        {
-            ImageCodecInfo jpeg = ImageCodecInfo.GetImageEncoders().First(codec => codec.FormatID == ImageFormat.Jpeg.Guid);
-            using var options = new EncoderParameters(1);
-            options.Param[0] = new EncoderParameter(Encoder.Quality, 92L);
-            bitmap.Save(output, jpeg, options);
-        }
-        else bitmap.Save(output, ImageFormat.Png);
-        return output.ToArray();
-    }
+    static byte[] Encode(SKBitmap bitmap, byte[] original) => Pictures.IsJpeg(original) ? Pictures.Jpeg(bitmap, 92) : Pictures.Png(bitmap);
 }

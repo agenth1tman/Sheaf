@@ -10,9 +10,5 @@ publish/
 *.user
 *.suo
 
-# AI assistant files (local only)
-.claude/
-CLAUDE.md
-
 # Test runs made with --sandbox
 sandbox/

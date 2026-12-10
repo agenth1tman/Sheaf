@@ -229,7 +229,8 @@ public class ShapeTests
         foreach (MarkKind kind in new[] { MarkKind.SemiCircle, MarkKind.Pie, MarkKind.Rectangle, MarkKind.Ellipse, MarkKind.Heart, MarkKind.Star, MarkKind.Parallelogram })
         {
             using var outline = ShapeGeometry.Outline(new PageObject { Kind = kind, Bounds = new RectangleF(10, 10, 100, 60), CornerRadius = 8 });
-            RectangleF bounds = outline.GetBounds();
+            SkiaSharp.SKRect box = outline.Bounds;
+            var bounds = new RectangleF(box.Left, box.Top, box.Width, box.Height);
             Assert.True(bounds.Width > 50 && bounds.Height > 20, $"{kind} outline is {bounds}.");
         }
     }

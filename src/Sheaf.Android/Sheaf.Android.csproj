@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Sheaf on Android phones and tablets, a pre-release: notebooks and the PDF editor first. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
+    <RootNamespace>Sheaf.Android</RootNamespace>
+    <ApplicationId>io.github.agenth1tman.sheaf</ApplicationId>
+    <ApplicationTitle>Sheaf</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <!-- A preview of the next version, beside the WinForms 1.2 releases. -->
+    <Version>1.3.0-preview.1</Version>
+    <ApplicationDisplayVersion>1.3.0-preview.1</ApplicationDisplayVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <!-- Nothing is trimmed away while the preview hasn't been run on a device: some libraries find code by reflection. -->
+    <PublishTrimmed>false</PublishTrimmed>
+    <!-- Ahead-of-time compiling needs trimming, so the preview runs on the JIT. -->
+    <RunAOTCompilation>false</RunAOTCompilation>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="Android.App" />
+    <Using Remove="Android.Widget" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Android" Version="12.2.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sheaf.UI\Sheaf.UI.csproj" />
+  </ItemGroup>
+
+</Project>

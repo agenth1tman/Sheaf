@@ -12,6 +12,7 @@ internal static class Program
     {
         var launch = LaunchOptions.Parse(args);
         if (launch.SandboxFolder is not null) AppPaths.UseSandbox(launch.SandboxFolder);
+        PlatformFiles.Current = new RecycleBin();
 
         ApplicationConfiguration.Initialize();
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);

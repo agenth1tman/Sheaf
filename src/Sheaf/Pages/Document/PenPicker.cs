@@ -12,18 +12,7 @@ internal sealed class PenPicker : Control, IItemHost
 {
     const int TileWidth = 38, TileHeight = 30, Gap = 2;
 
-    static readonly (PenKind Pen, string Name, string About)[] Pens =
-    [
-        (PenKind.Pen, "Pen", "A steady line"),
-        (PenKind.Pencil, "Pencil", "Grainy, like graphite"),
-        (PenKind.Marker, "Marker", "Bold and solid"),
-        (PenKind.Highlighter, "Highlighter", "Wide and see-through; follows the lines of text it crosses"),
-        (PenKind.Brush, "Brush", "Swells and tapers"),
-        (PenKind.Crayon, "Crayon", "Waxy, with the paper showing through"),
-        (PenKind.PaintBrush, "Paint Brush", "Bristles of paint that run dry towards the end"),
-        (PenKind.Watercolor, "Watercolour", "Thin washes of colour that deepen where they overlap"),
-        (PenKind.Calligraphy, "Calligraphy", "A broad nib at an angle: thick and thin as the stroke turns"),
-    ];
+    static readonly (PenKind Pen, string Name, string About)[] Pens = [.. PenKinds.All];
 
     // The same id every time, so the pencil's and crayon's grain in the samples doesn't change as they repaint.
     static readonly Guid SampleId = new("5b4f0f3e-2b8a-4f8e-9c55-31a4d6c0a1e7");

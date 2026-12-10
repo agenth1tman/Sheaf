@@ -117,11 +117,9 @@ public static class PdfToWord
         /// <summary>A page with no text: its picture, then its text read with OCR.</summary>
         public void Scan(PdfPreview preview, int index, double width, CancellationToken cancel)
         {
-            using Bitmap image = preview.RenderAsync(index, (int)(width / 72 * ScanDpi), cancel).GetAwaiter().GetResult();
-            using var png = new MemoryStream();
-            image.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+            using SkiaSharp.SKBitmap image = preview.RenderAsync(index, (int)(width / 72 * ScanDpi), cancel).GetAwaiter().GetResult();
             double shown = Math.Min(ContentWidth, width);
-            body.Append(new W.Paragraph(PictureRun(png.ToArray(), ImagePartType.Png, shown, shown * image.Height / image.Width)));
+            body.Append(new W.Paragraph(PictureRun(Pictures.Png(image), ImagePartType.Png, shown, shown * image.Height / image.Width)));
             try
             {
                 List<Editing.PageWord> words = TextRecognizer.ReadAsync(image, null, cancel).GetAwaiter().GetResult();

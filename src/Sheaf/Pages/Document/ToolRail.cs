@@ -183,7 +183,7 @@ internal sealed class ToolRail : Surface
 
     RailTool ShownOf(RailTool[] family) => _shown.GetValueOrDefault(family[0].Tool) ?? family[0];
 
-    static string? KeyName(Keys key) => key == Keys.None ? null : key.ToString();
+    static string? KeyName(char key) => key == '\0' ? null : key.ToString();
 
     static void Describe(AppButton button, RailTool[] family, RailTool tool)
     {
@@ -264,7 +264,7 @@ internal sealed class ToolRail : Surface
 
     public IEnumerable<RailTool> Tools => _buttons.SelectMany(pair => pair.Family);
 
-    public RailTool? FindByKey(Keys key) => Tools.FirstOrDefault(tool => tool.Key == key && key != Keys.None);
+    public RailTool? FindByKey(Keys key) => Tools.FirstOrDefault(tool => tool.Key != '\0' && (Keys)tool.Key == key);
 
     protected override void OnResize(EventArgs eventargs)
     {

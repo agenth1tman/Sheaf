@@ -1,5 +1,5 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using SkiaSharp;
 
 namespace Sheaf.Core.Editing;
 
@@ -32,18 +32,18 @@ public static class PathEditing
     }
 
     /// <summary>Adds the path's outline to <paramref name="path"/>: one figure, closed when the path is.</summary>
-    public static void AddTo(GraphicsPath path, PageObject item)
+    public static void AddTo(SKPath path, PageObject item)
     {
         if (!IsWellFormed(item) || Anchors(item).Count < 2) return;
-        path.StartFigure();
+        path.MoveTo(Anchors(item)[0].X, Anchors(item)[0].Y);
         // A piece with no handles out of either end is straight, and goes in as a line.
         for (int s = 0; s < SegmentCount(item); s++)
         {
             var (a, b, c, d) = Segment(item, s);
-            if (ShapeGeometry.Distance(a, b) < 0.01f && ShapeGeometry.Distance(c, d) < 0.01f) path.AddLine(a, d);
-            else path.AddBezier(a, b, c, d);
+            if (ShapeGeometry.Distance(a, b) < 0.01f && ShapeGeometry.Distance(c, d) < 0.01f) path.LineTo(d.X, d.Y);
+            else path.CubicTo(b.X, b.Y, c.X, c.Y, d.X, d.Y);
         }
-        if (item.Closed) path.CloseFigure();
+        if (item.Closed) path.Close();
     }
 
     public static int SegmentCount(PageObject item) => !IsWellFormed(item) ? 0 : item.Closed ? Anchors(item).Count : Anchors(item).Count - 1;
@@ -196,22 +196,22 @@ public static class PathEditing
                 points = [.. through.Select(p => (p, p, p))];
                 break;
             default:
-                using (GraphicsPath outline = ShapeGeometry.Outline(item)) points = FromOutline(outline, out closed);
+                using (SKPath outline = ShapeGeometry.Outline(item)) points = FromOutline(outline, out closed);
                 break;
         }
         if (points.Count < 2) return;
 
-        using Matrix? turn = ShapeGeometry.Transform(item);
+        SKMatrix? turn = ShapeGeometry.Transform(item);
         RectangleF? cropped = item.IsCropped && turn is null ? item.CropBounds : null;
         (bool Left, bool Top, bool Right, bool Bottom) sides = (item.CropLeft > 0, item.CropTop > 0, item.CropRight > 0, item.CropBottom > 0);
         SetPoints(item, points, closed);
-        if (turn is not null)
+        if (turn is { } matrix)
             foreach (List<PointF> list in item.Strokes.Concat(item.Erased))
-            {
-                PointF[] moved = [.. list];
-                turn.TransformPoints(moved);
-                for (int i = 0; i < moved.Length; i++) list[i] = moved[i];
-            }
+                for (int i = 0; i < list.Count; i++)
+                {
+                    SKPoint moved = matrix.MapPoint(list[i].X, list[i].Y);
+                    list[i] = new PointF(moved.X, moved.Y);
+                }
         item.Rotation = 0;
         item.FlipX = item.FlipY = false;
         item.CornerRadius = 0;
@@ -229,38 +229,29 @@ public static class PathEditing
     }
 
     /// <summary>The points and handles of the first figure of an outline, and whether it closes.</summary>
-    static List<(PointF Anchor, PointF In, PointF Out)> FromOutline(GraphicsPath outline, out bool closed)
+    static List<(PointF Anchor, PointF In, PointF Out)> FromOutline(SKPath outline, out bool closed)
     {
         closed = false;
         var anchors = new List<PointF>();
         var ins = new List<PointF>();
         var outs = new List<PointF>();
-        if (outline.PointCount == 0) return [];
-        PointF[] points = outline.PathPoints;
-        byte[] types = outline.PathTypes;
-        int i = 0;
-        while (i < points.Length)
+        foreach (PathPiece piece in PathPieces.Of(outline))
         {
-            int type = types[i] & 0x7, last = i;
-            if (type == 0)
+            if (piece.Kind == PieceKind.Start)
             {
                 if (anchors.Count > 0) break;
-                anchors.Add(points[i]); ins.Add(points[i]); outs.Add(points[i]);
-                i++;
+                anchors.Add(piece.A); ins.Add(piece.A); outs.Add(piece.A);
             }
-            else if (type == 3 && i + 2 < points.Length)
+            else if (piece.Kind == PieceKind.Curve && anchors.Count > 0)
             {
-                outs[^1] = points[i];
-                anchors.Add(points[i + 2]); ins.Add(points[i + 1]); outs.Add(points[i + 2]);
-                last = i + 2;
-                i += 3;
+                outs[^1] = piece.A;
+                anchors.Add(piece.C); ins.Add(piece.B); outs.Add(piece.C);
             }
-            else
+            else if (piece.Kind == PieceKind.Line && anchors.Count > 0)
             {
-                anchors.Add(points[i]); ins.Add(points[i]); outs.Add(points[i]);
-                i++;
+                anchors.Add(piece.A); ins.Add(piece.A); outs.Add(piece.A);
             }
-            if ((types[last] & 0x80) != 0)
+            else if (piece.Kind == PieceKind.Close)
             {
                 closed = true;
                 break;

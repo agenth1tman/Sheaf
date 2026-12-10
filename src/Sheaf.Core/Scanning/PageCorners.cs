@@ -1,4 +1,5 @@
 using System.Drawing;
+using SkiaSharp;
 
 namespace Sheaf.Core.Scanning;
 
@@ -11,7 +12,7 @@ public static class PageCorners
     const int WorkSize = 360;
 
     /// <summary>Corners in photo pixels, top-left, top-right, bottom-right, bottom-left; null when no page stands out.</summary>
-    public static PointF[]? Find(Bitmap photo)
+    public static PointF[]? Find(SKBitmap photo)
     {
         Pixels small = Pixels.Shrunk(photo, WorkSize);
         int width = small.Width, height = small.Height, count = width * height;

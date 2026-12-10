@@ -1,11 +1,10 @@
 ﻿using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using Sheaf.Core.Ocr;
 using Sheaf.Core.Pdf;
 using Sheaf.Core.Rendering;
+using SkiaSharp;
 
 namespace Sheaf.Core.Editing;
 
@@ -19,7 +18,7 @@ namespace Sheaf.Core.Editing;
 public static class Redactor
 {
     const float Dpi = 200;
-    const long JpegQuality = 88;
+    const int JpegQuality = 88;
 
     /// <summary>Writes the redacted copy to <paramref name="path"/>; returns how many marks were applied.</summary>
     public static async Task<int> ApplyAsync(EditDocument document, string path, string workFolder, bool clean, bool searchable = false, CancellationToken cancel = default)
@@ -63,7 +62,7 @@ public static class Redactor
                     if (lettersOut.Contains(i) && !scrambled) continue;
                     cancel.ThrowIfCancellationRequested();
                     SizeF size = preview.GetPageSize(i);
-                    using Bitmap bitmap = await preview.RenderAsync(i, (int)Math.Round(size.Width / 72 * Dpi), cancel).ConfigureAwait(false);
+                    using SKBitmap bitmap = await preview.RenderAsync(i, (int)Math.Round(size.Width / 72 * Dpi), cancel).ConfigureAwait(false);
                     if (lettersOut.Contains(i))
                     {
                         // The pixelated or blurred look still comes from a picture of the words, laid over the gap they left.
@@ -112,10 +111,9 @@ public static class Redactor
     /// <summary>A mark's box in the saved page's PDF user space, a little larger so letters on its edge go too.</summary>
     static XRect ToPdf(PdfPage page, PageEntry entry, RectangleF bounds)
     {
-        using Matrix turn = Turn(entry);
-        PointF[] corners = [new(bounds.Left, bounds.Top), new(bounds.Right, bounds.Bottom)];
-        turn.TransformPoints(corners);
-        var area = new XRect(PageCanvas.ToPdf(page, new XPoint(corners[0].X, corners[0].Y)), PageCanvas.ToPdf(page, new XPoint(corners[1].X, corners[1].Y)));
+        SKMatrix turn = Turn(entry);
+        SKPoint a = turn.MapPoint(bounds.Left, bounds.Top), b = turn.MapPoint(bounds.Right, bounds.Bottom);
+        var area = new XRect(PageCanvas.ToPdf(page, new XPoint(a.X, a.Y)), PageCanvas.ToPdf(page, new XPoint(b.X, b.Y)));
         area.Inflate(0.5, 0.5);
         return area;
     }
@@ -124,14 +122,14 @@ public static class Redactor
     static void DrawCovers(PdfPage page, PageEntry entry, List<PageObject> marks, List<(RectangleF Area, byte[] Jpeg)> patches, List<XImage> images)
     {
         using PageCanvas canvas = PageCanvas.Open(page);
-        using Matrix turn = Turn(entry);
+        SKMatrix turn = Turn(entry);
         foreach (PageObject mark in marks.Where(mark => mark.Cover is not (RedactCover.Pixelate or RedactCover.Blur)))
         {
-            using GraphicsPath path = Shape(mark);
+            using SKPath path = Shape(mark);
             path.Transform(turn);
-            RectangleF box = path.GetBounds();
+            SKRect box = path.Bounds;
             Color fill = mark.Cover switch { RedactCover.White => Color.White, RedactCover.Color => Color.FromArgb(255, Color.FromArgb(mark.FillColor)), _ => Color.Black };
-            canvas.Graphics.DrawRectangle(new XSolidBrush(XColor.FromArgb(255, fill.R, fill.G, fill.B)), box.X, box.Y, box.Width, box.Height);
+            canvas.Graphics.DrawRectangle(new XSolidBrush(XColor.FromArgb(255, fill.R, fill.G, fill.B)), box.Left, box.Top, box.Width, box.Height);
         }
         foreach (var (area, jpeg) in patches)
         {
@@ -142,25 +140,23 @@ public static class Redactor
     }
 
     /// <summary>Pictures of the pixelated or blurred marks, with where each goes on the page as shown (in points).</summary>
-    static List<(RectangleF Area, byte[] Jpeg)> Patches(Bitmap bitmap, PageEntry entry, List<PageObject> marks, float scale)
+    static List<(RectangleF Area, byte[] Jpeg)> Patches(SKBitmap bitmap, PageEntry entry, List<PageObject> marks, float scale)
     {
         var patches = new List<(RectangleF, byte[])>();
-        using Matrix toBitmap = Turn(entry);
-        toBitmap.Scale(scale, scale, MatrixOrder.Append);
+        SKMatrix toBitmap = Turn(entry).PostConcat(SKMatrix.CreateScale(scale, scale));
         var canvas = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         foreach (PageObject mark in marks.Where(mark => mark.Cover is RedactCover.Pixelate or RedactCover.Blur))
         {
-            using GraphicsPath path = Shape(mark);
+            using SKPath path = Shape(mark);
             path.Transform(toBitmap);
-            Rectangle area = Rectangle.Intersect(Rectangle.Ceiling(path.GetBounds()), canvas);
+            Rectangle area = Rectangle.Intersect(Ceiling(path.Bounds), canvas);
             if (area.Width <= 0 || area.Height <= 0) continue;
-            using Bitmap small = Shrink(bitmap, area, mark.Cover, out InterpolationMode stretch);
-            using var patch = new Bitmap(area.Width, area.Height);
-            using (Graphics g = Graphics.FromImage(patch))
+            using SKBitmap small = Shrink(bitmap, area, mark.Cover);
+            using SKBitmap patch = Pictures.New(area.Width, area.Height, opaque: true);
+            using (var g = new SKCanvas(patch))
             {
-                g.InterpolationMode = stretch;
-                g.PixelOffsetMode = PixelOffsetMode.Half;
-                g.DrawImage(small, new Rectangle(0, 0, area.Width, area.Height));
+                using SKImage cells = SKImage.FromBitmap(small);
+                g.DrawImage(cells, new SKRect(0, 0, area.Width, area.Height), Stretch(mark.Cover));
             }
             patches.Add((new RectangleF(area.X / scale, area.Y / scale, area.Width / scale, area.Height / scale), Jpeg(patch)));
         }
@@ -168,31 +164,34 @@ public static class Redactor
     }
 
     /// <summary>Maps page points (before a turn added in Sheaf) to the page as it is saved, turned.</summary>
-    public static Matrix Turn(PageEntry entry) => entry.Rotation switch
+    public static SKMatrix Turn(PageEntry entry) => entry.Rotation switch
     {
-        90 => new Matrix(0, 1, -1, 0, entry.Height, 0),
-        180 => new Matrix(-1, 0, 0, -1, entry.Width, entry.Height),
-        270 => new Matrix(0, -1, 1, 0, 0, entry.Width),
-        _ => new Matrix(),
+        90 => new SKMatrix(0, -1, entry.Height, 1, 0, 0, 0, 0, 1),
+        180 => new SKMatrix(-1, 0, entry.Width, 0, -1, entry.Height, 0, 0, 1),
+        270 => new SKMatrix(0, 1, 0, -1, 0, entry.Width, 0, 0, 1),
+        _ => SKMatrix.Identity,
     };
 
-    public static GraphicsPath Shape(PageObject mark)
+    public static SKPath Shape(PageObject mark)
     {
-        var path = new GraphicsPath();
+        var path = new SKPath();
+        RectangleF box = mark.Bounds;
         switch (mark.RedactShape)
         {
-            case RedactShape.Ellipse: path.AddEllipse(mark.Bounds); break;
-            case RedactShape.Freeform when mark.Strokes.FirstOrDefault() is { Count: > 2 } points: path.AddPolygon([.. points]); break;
-            default: path.AddRectangle(mark.Bounds); break;
+            case RedactShape.Ellipse: path.AddOval(new SKRect(box.Left, box.Top, box.Right, box.Bottom)); break;
+            case RedactShape.Freeform when mark.Strokes.FirstOrDefault() is { Count: > 2 } points: path.AddPoly([.. points.Select(p => new SKPoint(p.X, p.Y))]); break;
+            default: path.AddRect(new SKRect(box.Left, box.Top, box.Right, box.Bottom)); break;
         }
         return path;
     }
+
+    static Rectangle Ceiling(SKRect box) => Rectangle.FromLTRB((int)MathF.Floor(box.Left), (int)MathF.Floor(box.Top), (int)MathF.Ceiling(box.Right), (int)MathF.Ceiling(box.Bottom));
 
     /// <summary>
     /// The text OCR reads on a redrawn page, leaving out any word that touches a mark (a pixelated or blurred
     /// area can read as letters). Null when Windows has no OCR language.
     /// </summary>
-    static async Task<List<PageWord>?> ReadAroundAsync(Bitmap page, List<RectangleF> covered, CancellationToken cancel)
+    static async Task<List<PageWord>?> ReadAroundAsync(SKBitmap page, List<RectangleF> covered, CancellationToken cancel)
     {
         try
         {
@@ -208,19 +207,19 @@ public static class Redactor
     static RectangleF Scale(RectangleF box, float scale) => new(box.X * scale, box.Y * scale, box.Width * scale, box.Height * scale);
 
     /// <summary>Paints each mark's cover onto the page image; returns the areas covered, in pixels.</summary>
-    static List<RectangleF> Cover(Bitmap bitmap, PageEntry entry, List<PageObject> marks, float scale)
+    static List<RectangleF> Cover(SKBitmap bitmap, PageEntry entry, List<PageObject> marks, float scale)
     {
         var covered = new List<RectangleF>();
-        using Graphics g = Graphics.FromImage(bitmap);
-        using Matrix toBitmap = Turn(entry);
-        toBitmap.Scale(scale, scale, MatrixOrder.Append);
+        using var g = new SKCanvas(bitmap);
+        SKMatrix toBitmap = Turn(entry).PostConcat(SKMatrix.CreateScale(scale, scale));
         var canvas = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
         foreach (PageObject mark in marks)
         {
-            using GraphicsPath path = Shape(mark);
+            using SKPath path = Shape(mark);
             path.Transform(toBitmap);
-            covered.Add(path.GetBounds());
-            Rectangle area = Rectangle.Intersect(Rectangle.Ceiling(path.GetBounds()), canvas);
+            SKRect bounds = path.Bounds;
+            covered.Add(new RectangleF(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+            Rectangle area = Rectangle.Intersect(Ceiling(bounds), canvas);
             area.Inflate(1, 1);
             area.Intersect(canvas);
             if (area.Width <= 0 || area.Height <= 0) continue;
@@ -229,8 +228,8 @@ public static class Redactor
                 case RedactCover.Pixelate or RedactCover.Blur: Scramble(bitmap, g, path, area, mark.Cover); break;
                 default:
                     Color fill = mark.Cover switch { RedactCover.White => Color.White, RedactCover.Color => Color.FromArgb(255, Color.FromArgb(mark.FillColor)), _ => Color.Black };
-                    using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
-                    using (var edge = new Pen(fill, 2)) g.DrawPath(edge, path);
+                    using (var paint = new SKPaint { IsAntialias = true, Color = new SKColor(fill.R, fill.G, fill.B), Style = SKPaintStyle.StrokeAndFill, StrokeWidth = 2 })
+                        g.DrawPath(path, paint);
                     break;
             }
         }
@@ -238,42 +237,39 @@ public static class Redactor
     }
 
     /// <summary>
-    /// The area of a page image shrunk to a few cells, for a pixelate or blur cover: stretched back with
-    /// <paramref name="stretch"/>, it becomes blocks or a smear. The editor's preview uses it too, so it looks the same.
+    /// How many cells an area of <paramref name="area"/> pixels shrinks to for a pixelate or blur cover: stretched
+    /// back, hard-edged for pixelate and smooth for blur, it becomes blocks or a smear. The editor's preview uses
+    /// the same cells, so it looks the same.
     /// </summary>
-    public static Bitmap Shrink(Bitmap page, Rectangle area, RedactCover cover, out InterpolationMode stretch)
+    public static Size Cells(Size area, RedactCover cover)
     {
-        bool pixelate = cover == RedactCover.Pixelate;
-        stretch = pixelate ? InterpolationMode.NearestNeighbor : InterpolationMode.HighQualityBilinear;
-        float cell = Math.Max(6, Math.Max(area.Width, area.Height) / (pixelate ? 14f : 24f));
-        var small = new Bitmap(Math.Max(1, (int)(area.Width / cell)), Math.Max(1, (int)(area.Height / cell)));
-        using Graphics shrink = Graphics.FromImage(small);
-        shrink.InterpolationMode = InterpolationMode.HighQualityBilinear;
-        shrink.DrawImage(page, new Rectangle(0, 0, small.Width, small.Height), area, GraphicsUnit.Pixel);
-        return small;
+        float cell = Math.Max(6, Math.Max(area.Width, area.Height) / (cover == RedactCover.Pixelate ? 14f : 24f));
+        return new Size(Math.Max(1, (int)(area.Width / cell)), Math.Max(1, (int)(area.Height / cell)));
     }
+
+    /// <summary>The area of a page image shrunk to its <see cref="Cells"/>.</summary>
+    static SKBitmap Shrink(SKBitmap page, Rectangle area, RedactCover cover)
+    {
+        Size cells = Cells(area.Size, cover);
+        return Pictures.Resized(page, cells.Width, cells.Height, new SKRectI(area.Left, area.Top, area.Right, area.Bottom));
+    }
+
+    /// <summary>How the cells are stretched back: hard-edged blocks, or a smooth smear.</summary>
+    static SKSamplingOptions Stretch(RedactCover cover) =>
+        cover == RedactCover.Pixelate ? new SKSamplingOptions(SKFilterMode.Nearest) : new SKSamplingOptions(SKFilterMode.Linear);
 
     /// <summary>Shrinks the area to a few cells and stretches it back: blocks (pixelate) or a smear (blur).</summary>
-    static void Scramble(Bitmap bitmap, Graphics g, GraphicsPath path, Rectangle area, RedactCover cover)
+    static void Scramble(SKBitmap bitmap, SKCanvas g, SKPath path, Rectangle area, RedactCover cover)
     {
-        using Bitmap small = Shrink(bitmap, area, cover, out InterpolationMode stretch);
-        GraphicsState state = g.Save();
-        g.SetClip(path);
-        g.InterpolationMode = stretch;
-        g.PixelOffsetMode = PixelOffsetMode.Half;
-        g.DrawImage(small, area);
-        g.Restore(state);
+        using SKBitmap small = Shrink(bitmap, area, cover);
+        using SKImage cells = SKImage.FromBitmap(small);
+        g.Save();
+        g.ClipPath(path, antialias: true);
+        g.DrawImage(cells, new SKRect(area.Left, area.Top, area.Right, area.Bottom), Stretch(cover));
+        g.Restore();
     }
 
-    static byte[] Jpeg(Bitmap bitmap)
-    {
-        ImageCodecInfo codec = ImageCodecInfo.GetImageEncoders().First(encoder => encoder.FormatID == ImageFormat.Jpeg.Guid);
-        using var parameters = new EncoderParameters(1);
-        parameters.Param[0] = new EncoderParameter(Encoder.Quality, JpegQuality);
-        using var stream = new MemoryStream();
-        bitmap.Save(stream, codec, parameters);
-        return stream.ToArray();
-    }
+    static byte[] Jpeg(SKBitmap bitmap) => Pictures.Jpeg(bitmap, JpegQuality);
 
     /// <summary>Removes form fields whose widgets sit on a page that is being replaced, values and all.</summary>
     static void RemoveFieldsOn(PdfDocument document, PdfPage page)

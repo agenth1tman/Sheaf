@@ -17,7 +17,11 @@ public static class OneNoteExport
     const int Dpi = 150;
     static readonly XNamespace One = "http://schemas.microsoft.com/office/onenote/2013/onenote";
 
+#if WINDOWS
     public static bool IsAvailable => Type.GetTypeFromProgID(ProgId) is not null;
+#else
+    public static bool IsAvailable => false;
+#endif
 
     /// <summary>A rendered PDF page: PNG bytes and its size in pixels.</summary>
     public sealed record PagePicture(byte[] Png, int Width, int Height);
@@ -57,18 +61,19 @@ public static class OneNoteExport
                 cancel.ThrowIfCancellationRequested();
                 progress?.Report($"Preparing page {i + 1} of {preview.PageCount}…");
                 SizeF size = preview.GetPageSize(i);
-                using Bitmap image = await preview.RenderAsync(i, (int)(size.Width / 72 * Dpi), cancel).ConfigureAwait(false);
-                using var png = new MemoryStream();
-                image.Save(png, System.Drawing.Imaging.ImageFormat.Png);
-                pictures.Add(new PagePicture(png.ToArray(), image.Width, image.Height));
+                using SkiaSharp.SKBitmap image = await preview.RenderAsync(i, (int)(size.Width / 72 * Dpi), cancel).ConfigureAwait(false);
+                pictures.Add(new PagePicture(Pictures.Png(image), image.Width, image.Height));
             }
         }
         progress?.Report("Sending to OneNote…");
         string title = Path.GetFileNameWithoutExtension(pdfPath);
+#if WINDOWS
         await RunOnStaThread(() => Send(Path.GetFullPath(pdfPath), title, pictures)).ConfigureAwait(false);
+#endif
         return pictures.Count;
     }
 
+#if WINDOWS
     static void Send(string pdfPath, string title, IReadOnlyList<PagePicture> pictures)
     {
         object? application = null;
@@ -105,4 +110,5 @@ public static class OneNoteExport
         thread.Start();
         return completion.Task;
     }
+#endif
 }

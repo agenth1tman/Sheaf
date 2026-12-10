@@ -97,7 +97,7 @@ public class PaperTests
         string path = temp.File("ruled.pdf");
         DocumentStore.Save(edit, path, keepEditable: true);
         using var preview = await PdfPreview.OpenAsync(path);
-        using Bitmap page = await preview.RenderAsync(0, 400);
+        using Bitmap page = await preview.RenderBitmapAsync(0, 400);
         // Dark ink in many separate rows down the page: the lines, or the rows of dots.
         var rows = Enumerable.Range(0, page.Height).Select(y => Enumerable.Range(0, page.Width).Any(x => page.GetPixel(x, y).GetBrightness() < 0.6f)).ToList();
         int bands = rows.Where((ink, y) => ink && (y == 0 || !rows[y - 1])).Count();

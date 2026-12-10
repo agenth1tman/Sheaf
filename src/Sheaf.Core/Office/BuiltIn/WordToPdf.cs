@@ -4,6 +4,7 @@ using DocumentFormat.OpenXml.Packaging;
 using MigraDoc.DocumentObjectModel;
 using MigraDoc.DocumentObjectModel.Tables;
 using MigraDoc.Rendering;
+using Sheaf.Core.Pdf;
 using A = DocumentFormat.OpenXml.Drawing;
 using DW = DocumentFormat.OpenXml.Drawing.Wordprocessing;
 using W = DocumentFormat.OpenXml.Wordprocessing;
@@ -299,7 +300,10 @@ public static class WordToPdf
             using var stream = part.GetStream();
             using var copy = new MemoryStream();
             stream.CopyTo(copy);
-            var image = paragraph.AddImage("base64:" + System.Convert.ToBase64String(copy.ToArray()));
+            byte[] readable;
+            try { readable = PdfImages.Readable(copy.ToArray()); }
+            catch (Exception ex) when (ex is ArgumentException or OutOfMemoryException or System.Runtime.InteropServices.ExternalException) { return; }
+            var image = paragraph.AddImage("base64:" + System.Convert.ToBase64String(readable));
             if (extent?.Cx?.Value is long cx && extent.Cy?.Value is long cy && cx > 0 && cy > 0)
             {
                 double width = cx / EmuPerPoint, height = cy / EmuPerPoint;

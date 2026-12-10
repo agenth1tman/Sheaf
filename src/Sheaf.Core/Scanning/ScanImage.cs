@@ -1,4 +1,5 @@
 using System.Drawing;
+using SkiaSharp;
 
 namespace Sheaf.Core.Scanning;
 
@@ -27,9 +28,9 @@ public static class ScanImage
     /// Maps the four corners (top-left, top-right, bottom-right, bottom-left) to an upright rectangle, as if the
     /// page had been scanned flat.
     /// </summary>
-    public static Bitmap Straighten(Bitmap photo, PointF[] corners) => Straighten(Pixels.From(photo), corners);
+    public static SKBitmap Straighten(SKBitmap photo, PointF[] corners) => Straighten(Pixels.From(photo), corners);
 
-    public static Bitmap Straighten(Pixels source, PointF[] corners)
+    public static SKBitmap Straighten(Pixels source, PointF[] corners)
     {
         float Distance(PointF a, PointF b) => MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
         float width = Math.Max(Distance(corners[0], corners[1]), Distance(corners[3], corners[2]));
@@ -49,7 +50,7 @@ public static class ScanImage
                 output[y * w + x] = Sample(source, sx, sy);
             }
         });
-        return new Pixels(w, h, output).ToBitmap();
+        return new Pixels(w, h, output).ToSkia();
     }
 
     /// <summary>The 3×3 projective map (last entry 1) that takes each point of <paramref name="from"/> to <paramref name="to"/>.</summary>
@@ -101,7 +102,7 @@ public static class ScanImage
     }
 
     /// <summary>A cleaned-up copy of a straightened page.</summary>
-    public static Bitmap Clean(Bitmap page, ScanFilter filter)
+    public static SKBitmap Clean(SKBitmap page, ScanFilter filter)
     {
         Pixels image = Pixels.From(page);
         int[] data = image.Data;
@@ -130,7 +131,7 @@ public static class ScanImage
                 Saturate(data, 1.15, whiten: 238);
                 break;
         }
-        return image.ToBitmap();
+        return image.ToSkia();
     }
 
     /// <summary>

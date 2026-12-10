@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:c="using:Sheaf.UI.Controls"
+             xmlns:v="using:Sheaf.UI.Views"
+             x:Class="Sheaf.UI.Views.MainView"
+             Background="{DynamicResource Chrome}">
+  <UserControl.Styles>
+    <!-- On a phone the bar is taller, for fingers, and the title takes the room tabs would. -->
+    <Style Selector="v|MainView.compact Border#Bar">
+      <Setter Property="Height" Value="52" />
+    </Style>
+  </UserControl.Styles>
+  <Grid RowDefinitions="Auto,*">
+    <Border x:Name="Bar" Height="40" Background="{DynamicResource Chrome}">
+      <Grid ColumnDefinitions="Auto,*,Auto" Margin="12,0">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <Border Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Accent}">
+            <TextBlock Text="S" Foreground="White" FontWeight="Bold" FontSize="12"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <TextBlock x:Name="PlaceTitle" Text="Home" Classes="title" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
+          <Button x:Name="ThemeButton" Classes="quiet" Padding="8" MinHeight="0" ToolTip.Tip="Light or Dark" AutomationProperties.Name="Light or Dark">
+            <c:Icon x:Name="ThemeIcon" Shape="moon" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="SettingsButton" Classes="quiet" Padding="8" MinHeight="0" ToolTip.Tip="Settings" AutomationProperties.Name="Settings">
+            <c:Icon Shape="settings" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+        </StackPanel>
+      </Grid>
+    </Border>
+    <Border Grid.Row="1" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
+      <Panel x:Name="Place">
+        <v:HomeView x:Name="Home" />
+        <v:NewNotebookSheet x:Name="NewNotebook" IsVisible="False" />
+        <v:SettingsSheet x:Name="Settings" />
+        <v:PromptSheet x:Name="Prompt" />
+      </Panel>
+    </Border>
+  </Grid>
+</UserControl>

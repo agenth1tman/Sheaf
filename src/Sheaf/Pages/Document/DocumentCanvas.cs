@@ -2,6 +2,8 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using Sheaf.Core;
 using Sheaf.Core.Editing;
+using SkiaSharp;
+using static Sheaf.Shared.Editing.EditorGeometry;
 using Sheaf.Ui;
 using Sheaf.Ui.Controls;
 using FormField = Sheaf.Core.Editing.FormField;
@@ -9,18 +11,6 @@ using FormField = Sheaf.Core.Editing.FormField;
 namespace Sheaf.Pages.Document;
 
 internal enum AlignEdge { Left, Centre, Right, Top, Middle, Bottom }
-
-internal enum EditTool
-{
-    Select, Hand,
-    Text, Rectangle, Ellipse, Line, Arrow, Draw, Image,
-    Highlight, Underline, Strikeout, Note,
-    Signature, Date, Check, Cross,
-    RedactRectangle, RedactEllipse, RedactFreeform, RedactText,
-    Triangle, SemiCircle, Pie, Curve, SelectText, LiftRectangle, LiftFreeform,
-    Heart, Star, Parallelogram,
-    EraseArea, EraseStroke, LiftPen, VertexSelect, PenPath, Zoom, Lasso,
-}
 
 /// <summary>
 /// The document as one column of pages: renders them at the current zoom off the UI thread, draws the objects
@@ -31,11 +21,6 @@ internal sealed class DocumentCanvas : Panel
 {
     const int PageGap = 20, PageMargin = 28, HandleSize = 8, HitTolerance = 5, WheelStep = 72, LineStep = 48;
     static readonly float[] ZoomSteps = [0.25f, 0.33f, 0.5f, 0.67f, 0.75f, 0.9f, 1f, 1.1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f];
-    static List<PageObject> _clipboard = [];
-    // Copied objects stay in the app; the clipboard gets a mark saying so (with a stamp to tell copies apart), so
-    // pasting knows whether what is there now is Sheaf's or something copied in another app since.
-    const string ClipboardMark = "Sheaf.PageObjects";
-    static string _clipboardStamp = "";
 
     readonly List<RectangleF> _pages = [];
     readonly List<PageObject> _selection = [];
@@ -989,7 +974,7 @@ internal sealed class DocumentCanvas : Panel
         {
             var outline = new PageObject();
             PathEditing.SetPoints(outline, points, closed: true);
-            using GraphicsPath around = ShapeGeometry.Outline(outline);
+            using var around = ShapeGeometry.Outline(outline);
             var area = new PageObject { Kind = MarkKind.Polygon, Strokes = [[.. ShapeGeometry.Flatten(around)]] };
             area.FitToStrokes();
             _ = LiftAsync(page, area, freeform: true);
@@ -1315,57 +1300,6 @@ internal sealed class DocumentCanvas : Panel
         return null;
     }
 
-    static bool Hits(PageObject item, PointF p, float tolerance)
-    {
-        // A turned or flipped object is tested in its own frame.
-        p = ShapeGeometry.ToLocal(item, p);
-        float reach = tolerance + ShapeGeometry.PenWidth(item) / 2;
-        // Nearly everything on a page is nowhere near the pointer, and its box says so without a look at its points.
-        // (Generous, for line ends and curves that bow a little past their box.)
-        RectangleF near = item.Bounds;
-        near.Inflate(2 * reach + 4, 2 * reach + 4);
-        if (!near.Contains(p) && item.Kind is MarkKind.Ink or MarkKind.Line or MarkKind.Arrow) return false;
-        switch (item.Kind)
-        {
-            case MarkKind.Curve or MarkKind.Spline when item.Strokes.FirstOrDefault() is { Count: >= 2 }:
-                return Near(ShapeGeometry.PathPoints(item), p, reach);
-            case MarkKind.Line or MarkKind.Arrow or MarkKind.Ink:
-                foreach (List<PointF> stroke in item.Strokes)
-                    if (Near(stroke, p, reach)) return true;
-                return false;
-            case MarkKind.Redaction:
-                using (GraphicsPath path = PagePainter.RedactionPath(item)) return path.IsVisible(p);
-            case var _ when ShapeGeometry.IsClosedShape(item.Kind):
-                using (GraphicsPath outline = ShapeGeometry.Outline(item))
-                {
-                    // A shape with no fill is picked by its outline: a click inside it goes through to what is under it.
-                    if (item.FillColor >> 24 != 0 && outline.IsVisible(p)) return true;
-                    using var edge = new Pen(Color.Black, ShapeGeometry.PenWidth(item) + 2 * tolerance);
-                    return outline.PointCount > 0 && outline.IsOutlineVisible(p, edge);
-                }
-            default:
-                RectangleF bounds = item.Bounds;
-                bounds.Inflate(tolerance, tolerance);
-                return bounds.Contains(p);
-        }
-    }
-
-    /// <summary>Whether a point is within <paramref name="reach"/> of a line through <paramref name="points"/>.</summary>
-    static bool Near(IReadOnlyList<PointF> points, PointF p, float reach)
-    {
-        for (int i = 1; i < points.Count; i++)
-            if (Distance(p, points[i - 1], points[i]) <= reach) return true;
-        return false;
-    }
-
-    static float Distance(PointF p, PointF a, PointF b)
-    {
-        float dx = b.X - a.X, dy = b.Y - a.Y, lengthSquared = dx * dx + dy * dy;
-        float t = lengthSquared == 0 ? 0 : Math.Clamp(((p.X - a.X) * dx + (p.Y - a.Y) * dy) / lengthSquared, 0, 1);
-        float x = a.X + t * dx - p.X, y = a.Y + t * dy - p.Y;
-        return MathF.Sqrt(x * x + y * y);
-    }
-
     // Changes -----------------------------------------------------------------------------------
 
     void StartChange()
@@ -1436,7 +1370,7 @@ internal sealed class DocumentCanvas : Panel
     {
         if (_selection.Count == 0 || Document is null) return;
         StartChange();
-        List<PageObject> copies = FreshCopies(_selection, 10);
+        List<PageObject> copies = ObjectClipboard.FreshCopies(_selection, 10);
         Document.Pages[_selectionPage].Objects.AddRange(copies);
         FinishChange();
         Select(_selectionPage, copies);
@@ -1446,7 +1380,7 @@ internal sealed class DocumentCanvas : Panel
     {
         get
         {
-            if (_clipboard.Count > 0) return true;
+            if (ObjectClipboard.HasObjects) return true;
             try { return Clipboard.ContainsImage() || Clipboard.ContainsText() || Clipboard.ContainsFileDropList() || Clipboard.ContainsData("PNG"); }
             catch (System.Runtime.InteropServices.ExternalException) { return false; }
         }
@@ -1456,12 +1390,11 @@ internal sealed class DocumentCanvas : Panel
     public void Copy()
     {
         if (_selection.Count == 0) return;
-        _clipboard = [.. _selection.Select(item => item.Clone())];
-        _clipboardStamp = Guid.NewGuid().ToString("N");
+        ObjectClipboard.Copy(_selection);
         try
         {
             var data = new DataObject();
-            data.SetData(ClipboardMark, _clipboardStamp);
+            data.SetData(ObjectClipboard.Mark, ObjectClipboard.Stamp);
             if (_selection is [{ Kind: MarkKind.Image } picture] && ImageCache.Get(picture) is { } image)
             {
                 data.SetImage(ImageLook.IsStyled(picture) ? ImageCache.Styled(picture, image) : image);
@@ -1493,7 +1426,7 @@ internal sealed class DocumentCanvas : Panel
         IDataObject? data = null;
         try { data = Clipboard.GetDataObject(); }
         catch (System.Runtime.InteropServices.ExternalException) { }
-        bool ours = data?.GetData(ClipboardMark) is string stamp && stamp == _clipboardStamp;
+        bool ours = ObjectClipboard.IsOurs(data?.GetData(ObjectClipboard.Mark));
         if (!ours && data is not null)
         {
             if (PictureOn(data) is { } picture) { PastePictures([picture]); return; }
@@ -1511,13 +1444,11 @@ internal sealed class DocumentCanvas : Panel
                 return;
             }
         }
-        if (_clipboard.Count == 0) return;
+        if (!ObjectClipboard.HasObjects) return;
         (int page, PointF? at) = PasteTarget();
-        List<PageObject> copies = FreshCopies(_clipboard, 0);
-        RectangleF box = copies.Select(ShapeGeometry.VisibleBounds).Aggregate(RectangleF.Union);
+        List<PageObject> copies = ObjectClipboard.Paste();
         // Under the pointer, or a little down and right of where it was copied from.
-        PointF shift = at is { } point ? new PointF(point.X - (box.X + box.Width / 2), point.Y - (box.Y + box.Height / 2)) : new PointF(12, 12);
-        foreach (PageObject copy in copies) copy.Offset(shift.X, shift.Y);
+        ObjectClipboard.Place(copies, at);
         KeepOnPage(page, copies);
         StartChange();
         Document.Pages[page].Objects.AddRange(copies);
@@ -1534,14 +1465,7 @@ internal sealed class DocumentCanvas : Panel
     }
 
     /// <summary>Moves objects back onto a page when some of them would hang off it.</summary>
-    void KeepOnPage(int page, List<PageObject> items)
-    {
-        PageEntry entry = Document!.Pages[page];
-        RectangleF box = items.Select(ShapeGeometry.VisibleBounds).Aggregate(RectangleF.Union);
-        float dx = box.Width > entry.Width ? -box.X : Math.Clamp(0, -box.X, entry.Width - box.Right);
-        float dy = box.Height > entry.Height ? -box.Y : Math.Clamp(0, -box.Y, entry.Height - box.Bottom);
-        if (dx != 0 || dy != 0) foreach (PageObject item in items) item.Offset(dx, dy);
-    }
+    void KeepOnPage(int page, List<PageObject> items) => ObjectClipboard.KeepOnPage(Document!.Pages[page], items);
 
     /// <summary>A picture copied in another app (a PNG keeps its see-through parts), as file bytes.</summary>
     static byte[]? PictureOn(IDataObject data)
@@ -1703,24 +1627,6 @@ internal sealed class DocumentCanvas : Panel
         KeepOnPage(page, moving);
         _selectionPage = page;
         Announce($"Moved to page {page + 1}.");
-    }
-
-    /// <summary>Copies with new ids, nudged along; copies of a group form a new group of their own.</summary>
-    static List<PageObject> FreshCopies(IEnumerable<PageObject> items, float offset)
-    {
-        var groups = new Dictionary<Guid, Guid>();
-        return [.. items.Select(item =>
-        {
-            PageObject copy = item.Clone();
-            copy.Id = Guid.NewGuid();
-            if (copy.Group is { } group)
-            {
-                if (!groups.TryGetValue(group, out Guid fresh)) groups[group] = fresh = Guid.NewGuid();
-                copy.Group = fresh;
-            }
-            copy.Offset(offset, offset);
-            return copy;
-        })];
     }
 
     /// <summary>
@@ -1922,9 +1828,6 @@ internal sealed class DocumentCanvas : Panel
 
     public MathTool MathToolShown => _math.Shown;
 
-    /// <summary>Pen strokes: what can be tidied or turned into text (not highlighter, not shapes).</summary>
-    public static bool IsWriting(PageObject item) => item.Kind == MarkKind.Ink && item.Pen != PenKind.Highlighter && !item.Hidden;
-
     public event EventHandler? TidyRequested;
 
     public event EventHandler? ConvertToTextRequested;
@@ -2000,8 +1903,6 @@ internal sealed class DocumentCanvas : Panel
         _readoutAt = new PointF(location.X + Px(16), location.Y - Px(34));
         Invalidate();
     }
-
-    static double Normalize(double degrees) => ((degrees + 180) % 360 + 360) % 360 - 180;
 
     /// <summary>A right-click on a math tool: its angle typed in, levelled, or the tool put away.</summary>
     void ShowMathMenu(Point location)
@@ -2617,14 +2518,6 @@ internal sealed class DocumentCanvas : Panel
         return _selection.Select(ShapeGeometry.VisibleBounds).Aggregate(RectangleF.Union);
     }
 
-    /// <summary>A box's handle points in page space, in the order single objects use (corners and sides), then its middle.</summary>
-    static PointF[] BoxPoints(RectangleF b)
-    {
-        float cx = b.Left + b.Width / 2, cy = b.Top + b.Height / 2;
-        return [new(b.Left, b.Top), new(cx, b.Top), new(b.Right, b.Top), new(b.Left, cy), new(b.Right, cy),
-            new(b.Left, b.Bottom), new(cx, b.Bottom), new(b.Right, b.Bottom), new(cx, cy)];
-    }
-
     List<RectangleF> ManyHandles(RectangleF box)
     {
         float size = Px(HandleSize), pad = Px(3) / Math.Max(0.01f, PixelsPerPoint);
@@ -2677,8 +2570,7 @@ internal sealed class DocumentCanvas : Panel
             item.FontSize = was.FontSize;
             if (!ShapeGeometry.TurnsAsBox(item.Kind) && item.Strokes.Count > 0)
             {
-                using var scale = new Matrix(sx, 0, 0, sy, box.X - start.X * sx, box.Y - start.Y * sy);
-                Transform(item, scale);
+                Transform(item, new SKMatrix(sx, 0, box.X - start.X * sx, 0, sy, box.Y - start.Y * sy, 0, 0, 1));
                 continue;
             }
             // A turned box keeps its turn: its middle moves with the box, and its sides scale along the page's
@@ -2691,8 +2583,6 @@ internal sealed class DocumentCanvas : Panel
         }
         Invalidate();
     }
-
-    static double AngleOf(PointF centre, PointF point) => Math.Atan2(point.Y - centre.Y, point.X - centre.X) * 180 / Math.PI;
 
     /// <summary>Turning with the round handle; Shift keeps to steps of 15 degrees.</summary>
     void TurnByHandle(MouseEventArgs e)
@@ -2707,15 +2597,6 @@ internal sealed class DocumentCanvas : Panel
         Invalidate();
     }
 
-    /// <summary>An angle as -180 to 180 degrees.</summary>
-    static float Normalize(float degrees)
-    {
-        degrees %= 360;
-        if (degrees > 180) degrees -= 360;
-        if (degrees <= -180) degrees += 360;
-        return Math.Abs(degrees) < 0.01f ? 0 : degrees;
-    }
-
     // How far each line, curve or drawing has been turned since it was chosen, for the angle box (their points
     // move as they turn, so they keep no angle of their own).
     readonly Dictionary<Guid, float> _pointTurns = [];
@@ -2726,15 +2607,12 @@ internal sealed class DocumentCanvas : Panel
     /// <summary>Puts an object's points (and what was rubbed out of it) where they are once turned from where they were.</summary>
     void TurnPoints(PageObject item, PageObject original, float degrees, PointF centre)
     {
-        using var turn = new Matrix();
-        turn.RotateAt(degrees, centre);
+        SKMatrix turn = SKMatrix.CreateRotationDegrees(degrees, centre.X, centre.Y);
         item.Strokes = [.. original.Strokes.Select(stroke => stroke.ToList())];
         item.Erased = [.. original.Erased.Select(path => path.ToList())];
         Transform(item, turn);
         _pointTurns[item.Id] = Normalize(AngleShown(original) + degrees);
     }
-
-    static bool Turnable(PageObject item) => item.Kind is not (MarkKind.Highlight or MarkKind.Underline or MarkKind.Strikeout or MarkKind.Note or MarkKind.Redaction);
 
     public bool CanTurn => _selection.Any(Turnable);
 
@@ -2748,17 +2626,15 @@ internal sealed class DocumentCanvas : Panel
         if (items.Count == 0) return;
         RectangleF area = items.Select(ShapeGeometry.VisibleBounds).Aggregate(RectangleF.Union);
         var pivot = new PointF(area.X + area.Width / 2, area.Y + area.Height / 2);
-        using var turn = new Matrix();
-        turn.RotateAt(degrees, pivot);
+        SKMatrix turn = SKMatrix.CreateRotationDegrees(degrees, pivot.X, pivot.Y);
         StartChange();
         foreach (PageObject item in items)
         {
             if (ShapeGeometry.TurnsAsBox(item.Kind))
             {
-                PointF[] middle = [new(item.X + item.Width / 2, item.Y + item.Height / 2)];
-                float x = middle[0].X, y = middle[0].Y;
-                turn.TransformPoints(middle);
-                item.Offset(middle[0].X - x, middle[0].Y - y);
+                float x = item.X + item.Width / 2, y = item.Y + item.Height / 2;
+                SKPoint middle = turn.MapPoint(x, y);
+                item.Offset(middle.X - x, middle.Y - y);
                 item.Rotation = Normalize(item.Rotation + degrees);
             }
             else Transform(item, turn);
@@ -2793,7 +2669,7 @@ internal sealed class DocumentCanvas : Panel
         if (items.Count == 0) return;
         RectangleF area = items.Select(ShapeGeometry.VisibleBounds).Aggregate(RectangleF.Union);
         float pivotX = area.X + area.Width / 2, pivotY = area.Y + area.Height / 2;
-        using var mirror = new Matrix(across ? -1 : 1, 0, 0, across ? 1 : -1, across ? 2 * pivotX : 0, across ? 0 : 2 * pivotY);
+        var mirror = new SKMatrix(across ? -1 : 1, 0, across ? 2 * pivotX : 0, 0, across ? 1 : -1, across ? 0 : 2 * pivotY, 0, 0, 1);
         StartChange();
         foreach (PageObject item in items)
         {
@@ -2810,21 +2686,7 @@ internal sealed class DocumentCanvas : Panel
         FinishChange();
     }
 
-    /// <summary>Moves every point of a line, drawing or polygon through a transform, then fits its box.</summary>
-    static void Transform(PageObject item, Matrix matrix)
-    {
-        foreach (List<PointF> stroke in item.Strokes.Concat(item.Erased))
-        {
-            PointF[] points = [.. stroke];
-            matrix.TransformPoints(points);
-            for (int i = 0; i < points.Length; i++) stroke[i] = points[i];
-        }
-        if (item.Strokes.Count > 0) ShapeGeometry.Fit(item);
-    }
-
     // Erasing --------------------------------------------------------------------------------------------
-
-    static bool Erasable(PageObject item) => !item.Hidden && !item.Locked && item.Kind is not (MarkKind.Text or MarkKind.Note or MarkKind.Redaction);
 
     /// <summary>
     /// The eraser moving from one point to another: the stroke eraser takes away whatever it touches; the eraser
@@ -2894,94 +2756,6 @@ internal sealed class DocumentCanvas : Panel
         InvalidateOverlay(part);
     }
 
-    /// <summary>Whether the eraser, moving from one point to another, touches an object's ink, outline, fill or picture.</summary>
-    static bool Touches(PageObject item, PointF a, PointF b, float radius)
-    {
-        float length = ShapeGeometry.Distance(a, b);
-        int steps = Math.Clamp((int)(length / Math.Max(0.5f, radius / 2)), 1, 200);
-        GraphicsPath? outline = ShapeGeometry.IsClosedShape(item.Kind) ? ShapeGeometry.Outline(item) : null;
-        using var edge = new Pen(Color.Black, Math.Max(0.1f, item.StrokeWidth) + 2 * radius);
-        try
-        {
-            for (int i = 0; i <= steps; i++)
-            {
-                PointF p = new(a.X + (b.X - a.X) * i / steps, a.Y + (b.Y - a.Y) * i / steps);
-                if (outline is not null)
-                {
-                    PointF local = ShapeGeometry.ToLocal(item, p);
-                    if (item.FillColor >> 24 != 0 && outline.IsVisible(local)) return true;
-                    if (outline.IsOutlineVisible(local, edge)) return true;
-                }
-                else if (Hits(item, p, radius)) return true;
-            }
-            return false;
-        }
-        finally { outline?.Dispose(); }
-    }
-
-    /// <summary>
-    /// Takes the points of a drawing that lie under the eraser out, splitting strokes where it crosses them. False
-    /// when nothing of the drawing is left.
-    /// </summary>
-    static bool RubInk(PageObject item, PointF a, PointF b, float radius)
-    {
-        a = ShapeGeometry.ToLocal(item, a);
-        b = ShapeGeometry.ToLocal(item, b);
-        float reach = radius + ShapeGeometry.PenWidth(item) / 2;
-        bool pressured = item.Pressures.Count == item.Strokes.Count;
-        var strokes = new List<List<PointF>>();
-        var pressures = new List<List<float>>();
-        for (int s = 0; s < item.Strokes.Count; s++)
-        {
-            List<PointF> stroke = item.Strokes[s];
-            List<float>? weights = pressured && item.Pressures[s].Count == stroke.Count ? item.Pressures[s] : null;
-            // Points closer together than the eraser, so it can't slip between two of them.
-            var points = new List<PointF>();
-            var pressure = new List<float>();
-            for (int i = 0; i < stroke.Count; i++)
-            {
-                if (i > 0)
-                {
-                    float gap = ShapeGeometry.Distance(stroke[i - 1], stroke[i]);
-                    int extra = Math.Min(200, (int)(gap / Math.Max(0.3f, radius / 2)));
-                    for (int k = 1; k <= extra; k++)
-                    {
-                        float t = k / (float)(extra + 1);
-                        points.Add(ShapeGeometry.Lerp(stroke[i - 1], stroke[i], t));
-                        pressure.Add(weights is null ? 1 : weights[i - 1] + (weights[i] - weights[i - 1]) * t);
-                    }
-                }
-                points.Add(stroke[i]);
-                pressure.Add(weights?[i] ?? 1);
-            }
-            List<PointF>? run = null;
-            List<float>? runPressure = null;
-            for (int i = 0; i < points.Count; i++)
-            {
-                if (Distance(points[i], a, b) <= reach)
-                {
-                    run = null;
-                    continue;
-                }
-                if (run is null)
-                {
-                    strokes.Add(run = []);
-                    pressures.Add(runPressure = []);
-                }
-                run.Add(points[i]);
-                runPressure!.Add(pressure[i]);
-            }
-        }
-        // A crumb left between two passes goes too.
-        for (int i = strokes.Count - 1; i >= 0; i--)
-            if (strokes[i].Count < 2) { strokes.RemoveAt(i); pressures.RemoveAt(i); }
-        if (strokes.Count == 0) return false;
-        item.Strokes = strokes;
-        item.Pressures = pressured ? pressures : [];
-        item.FitToStrokes();
-        return true;
-    }
-
     void FinishErasing()
     {
         _rubbing.Clear();
@@ -2993,39 +2767,6 @@ internal sealed class DocumentCanvas : Panel
     }
 
     // Vertex Select --------------------------------------------------------------------------------------
-
-    /// <summary>Kinds whose own points Vertex Select moves; the other shapes and lines become paths when first edited.</summary>
-    static bool HasOwnPoints(PageObject item) => item.Kind is MarkKind.Path or MarkKind.Polygon or MarkKind.Line or MarkKind.Arrow
-        or MarkKind.Spline or MarkKind.Ink || item is { Kind: MarkKind.Redaction, RedactShape: RedactShape.Freeform };
-
-    static bool HasPoints(PageObject item) => (HasOwnPoints(item) && item.Strokes.Count > 0) || PathEditing.CanBecomePath(item);
-
-    /// <summary>The object as Vertex Select edits it: itself, or for a shape not yet a path, the path it would become.</summary>
-    static PageObject Editable(PageObject item)
-    {
-        if (HasOwnPoints(item) || !PathEditing.CanBecomePath(item)) return item;
-        PageObject path = item.Clone();
-        PathEditing.MakePath(path);
-        return path;
-    }
-
-    /// <summary>Makes a shape the path it shows as, the first time one of its points is moved.</summary>
-    static void MakeEditable(PageObject item)
-    {
-        if (!HasOwnPoints(item) && PathEditing.CanBecomePath(item)) PathEditing.MakePath(item);
-    }
-
-    /// <summary>The points Vertex Select shows: a path's or polygon's corners, a line's ends, every point of a drawing.</summary>
-    static List<(int Stroke, int Index, PointF At)> PointsOf(PageObject item)
-    {
-        PageObject source = Editable(item);
-        var points = new List<(int, int, PointF)>();
-        if (!HasOwnPoints(source)) return points;
-        int strokes = source.Kind == MarkKind.Ink ? source.Strokes.Count : Math.Min(1, source.Strokes.Count);
-        for (int s = 0; s < strokes; s++)
-            for (int i = 0; i < source.Strokes[s].Count; i++) points.Add((s, i, source.Strokes[s][i]));
-        return points;
-    }
 
     PointF[] ScreenPoints(int page, IEnumerable<PointF> points)
     {
@@ -3455,8 +3196,8 @@ internal sealed class DocumentCanvas : Panel
     GraphicsPath ScreenOutline(PageObject item, int page)
     {
         var path = new GraphicsPath();
-        if (ShapeGeometry.IsClosedShape(item.Kind)) using (GraphicsPath outline = ShapeGeometry.Outline(item)) path.AddPath(outline, false);
-        else if (ShapeGeometry.IsLine(item.Kind)) using (GraphicsPath line = ShapeGeometry.Stroke(item)) path.AddPath(line, false);
+        if (ShapeGeometry.IsClosedShape(item.Kind)) using (GraphicsPath outline = ShapeGeometry.Outline(item).ToGdi()) path.AddPath(outline, false);
+        else if (ShapeGeometry.IsLine(item.Kind)) using (GraphicsPath line = ShapeGeometry.Stroke(item).ToGdi()) path.AddPath(line, false);
         else if (item.Kind == MarkKind.Ink)
             foreach (List<PointF> stroke in item.Strokes.Where(stroke => stroke.Count >= 2))
             {
@@ -3465,7 +3206,7 @@ internal sealed class DocumentCanvas : Panel
             }
         else if (item.Kind == MarkKind.Redaction) using (GraphicsPath shape = PagePainter.RedactionPath(item)) path.AddPath(shape, false);
         else path.AddRectangle(item.Bounds);
-        using (Matrix? turn = ShapeGeometry.Transform(item)) if (turn is not null) path.Transform(turn);
+        using (Matrix? turn = ShapeGeometry.Transform(item).ToGdi()) if (turn is not null) path.Transform(turn);
         using Matrix matrix = PageMatrix(page);
         path.Transform(matrix);
         return path;
@@ -3697,17 +3438,6 @@ internal sealed class DocumentCanvas : Panel
         FinishChange();
     }
 
-    static List<PointF> TriangleIn(RectangleF box) =>
-        [new(box.X + box.Width / 2, box.Top), new(box.Right, box.Bottom), new(box.Left, box.Bottom)];
-
-    /// <summary>Where a quadratic curve passes halfway along.</summary>
-    static PointF CurveMiddle(List<PointF> points) =>
-        new(0.25f * points[0].X + 0.5f * points[1].X + 0.25f * points[^1].X, 0.25f * points[0].Y + 0.5f * points[1].Y + 0.25f * points[^1].Y);
-
-    /// <summary>The bend handle that makes a curve between two ends pass through <paramref name="middle"/>.</summary>
-    static PointF BendThrough(PointF start, PointF middle, PointF end) =>
-        new(2 * middle.X - (start.X + end.X) / 2, 2 * middle.Y - (start.Y + end.Y) / 2);
-
     /// <summary>A pen stroke held still: if it looks like a shape, it becomes that shape.</summary>
     void SnapHeldStroke()
     {
@@ -3754,34 +3484,6 @@ internal sealed class DocumentCanvas : Panel
         var chosen = Document.Pages[_dragPage].Objects.Where(item => !item.Hidden && !item.Locked && MostlyInside(item, loop)).ToList();
         Select(chosen.Count == 0 ? -1 : _dragPage, chosen);
         Announce(chosen.Count == 0 ? "Nothing inside the loop." : $"Chose {Words.Count(chosen.Count, "object", "objects")}.");
-    }
-
-    static bool MostlyInside(PageObject item, List<PointF> loop)
-    {
-        List<PointF> samples = item.Strokes.Count > 0 && item.Kind is MarkKind.Ink or MarkKind.Path or MarkKind.Spline or MarkKind.Line or MarkKind.Arrow
-            ? [.. item.Strokes.SelectMany(stroke => stroke)]
-            : [];
-        if (samples.Count == 0)
-        {
-            RectangleF b = item.Bounds;
-            samples = [.. ShapeGeometry.ToPage(item, new(b.Left, b.Top), new(b.Right, b.Top), new(b.Right, b.Bottom), new(b.Left, b.Bottom), new(b.Left + b.Width / 2, b.Top + b.Height / 2))];
-        }
-        int step = Math.Max(1, samples.Count / 120), checkedCount = 0, inside = 0;
-        for (int i = 0; i < samples.Count; i += step, checkedCount++)
-            if (Inside(loop, samples[i])) inside++;
-        return inside >= checkedCount * 0.6;
-    }
-
-    /// <summary>Whether a point is inside a closed loop (the even-odd rule: a ray from it crosses the edge an odd number of times).</summary>
-    static bool Inside(List<PointF> loop, PointF point)
-    {
-        bool inside = false;
-        for (int i = 0, j = loop.Count - 1; i < loop.Count; j = i++)
-        {
-            PointF a = loop[i], b = loop[j];
-            if ((a.Y > point.Y) != (b.Y > point.Y) && point.X < (b.X - a.X) * (point.Y - a.Y) / (b.Y - a.Y) + a.X) inside = !inside;
-        }
-        return inside;
     }
 
     // Pens and fingers ---------------------------------------------------------------------------
@@ -3921,13 +3623,6 @@ internal sealed class DocumentCanvas : Panel
     {
         AutoScrollPosition = new Point(Math.Max(0, x), Math.Max(0, y));
         AfterScroll();
-    }
-
-    static PointF Snap45(PointF from, PointF to)
-    {
-        double angle = Math.Atan2(to.Y - from.Y, to.X - from.X), length = Math.Sqrt(Math.Pow(to.X - from.X, 2) + Math.Pow(to.Y - from.Y, 2));
-        double snapped = Math.Round(angle / (Math.PI / 4)) * (Math.PI / 4);
-        return new PointF(from.X + (float)(Math.Cos(snapped) * length), from.Y + (float)(Math.Sin(snapped) * length));
     }
 
     protected override void OnMouseUp(MouseEventArgs e)

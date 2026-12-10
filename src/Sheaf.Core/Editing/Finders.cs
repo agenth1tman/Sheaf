@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Text;
 using System.Text.RegularExpressions;
 using PdfSharp.Drawing;
@@ -133,7 +132,7 @@ public static class Finders
         {
             cancel.ThrowIfCancellationRequested();
             SizeF size = preview.GetPageSize(page);
-            using Bitmap bitmap = await preview.RenderAsync(page, RenderWidth, cancel).ConfigureAwait(false);
+            using SkiaSharp.SKBitmap bitmap = await preview.RenderAsync(page, RenderWidth, cancel).ConfigureAwait(false);
             float scale = size.Width / bitmap.Width;
             Result[]? results = reader.DecodeMultiple(Luminance(bitmap));
             foreach (Result result in results ?? [])
@@ -146,21 +145,8 @@ public static class Finders
         return found;
     }
 
-    static RGBLuminanceSource Luminance(Bitmap bitmap)
-    {
-        var area = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
-        BitmapData data = bitmap.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            byte[] bytes = new byte[data.Stride * data.Height];
-            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
-            return new RGBLuminanceSource(bytes, data.Width, data.Height, RGBLuminanceSource.BitmapFormat.BGRA32);
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
-        }
-    }
+    static RGBLuminanceSource Luminance(SkiaSharp.SKBitmap bitmap) =>
+        new(bitmap.Bytes, bitmap.Width, bitmap.Height, RGBLuminanceSource.BitmapFormat.BGRA32);
 
     /// <summary>
     /// The whole symbol around the points ZXing reports: QR and similar codes report the centres of their

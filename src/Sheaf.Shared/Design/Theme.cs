@@ -1,9 +1,9 @@
-namespace Sheaf.Ui;
+namespace Sheaf.Shared.Design;
 
-internal enum ThemeMode { Dark, Light }
+public enum ThemeMode { Dark, Light }
 
 /// <summary>Every colour of one theme. Controls read these while painting, so switching theme is a repaint.</summary>
-internal sealed record Palette(
+public sealed record Palette(
     Color Chrome, Color Panel, Color Raised, Color Hover, Color Active, Color Line, Color Line2, Color Canvas,
     Color Text, Color Text2, Color Text3, Color Disabled,
     Color Accent, Color AccentHover, Color AccentPressed, Color AccentSoft, Color AccentText,
@@ -13,7 +13,7 @@ internal sealed record Palette(
 /// The design system: graphite surfaces, one accent for the primary action, selection and focus, Geist type.
 /// Status colours appear only on status words. Sizes are logical (96 DPI) pixels.
 /// </summary>
-internal static class Theme
+public static class Theme
 {
     static readonly Color AccentBase = Hex(0x2563EB);
 

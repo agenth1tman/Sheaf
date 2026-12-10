@@ -105,7 +105,7 @@ public class TextAndErasingTests
         DocumentStore.Save(edit, path, keepEditable: true);
 
         using var preview = await PdfPreview.OpenAsync(path);
-        using Bitmap page = await preview.RenderAsync(0, 200);
+        using Bitmap page = await preview.RenderBitmapAsync(0, 200);
         Assert.True(page.GetPixel(50, 50).GetBrightness() < 0.2f, "The part kept is drawn.");
         Assert.True(page.GetPixel(150, 50).GetBrightness() > 0.8f, "The cropped half is left out.");
         Assert.True(page.GetPixel(50, 150).GetBrightness() > 0.8f, "The erased stripe is left out.");

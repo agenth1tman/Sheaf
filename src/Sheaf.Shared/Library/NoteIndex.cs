@@ -1,17 +1,17 @@
 using System.Text.Json;
 using Sheaf.Core.Editing;
 
-namespace Sheaf.Platform;
+namespace Sheaf.Shared;
 
 /// <summary>A page of a notebook that has the words searched for, and the words around them.</summary>
-internal sealed record NoteHit(string Path, string Notebook, int Page, string Snippet);
+public sealed record NoteHit(string Path, string Notebook, int Page, string Snippet);
 
 /// <summary>
 /// The text of every notebook in the library, page by page, for searching from Home: the file's own text, text
 /// boxes, and handwriting (which Sheaf saves as hidden text under the ink). Kept in notebook-index.json and read
 /// again only for notebooks that changed since.
 /// </summary>
-internal static class NoteIndex
+public static class NoteIndex
 {
     sealed class Entry
     {

@@ -1,5 +1,5 @@
 using System.Drawing;
-using System.Drawing.Drawing2D;
+using SkiaSharp;
 using PdfSharp.Drawing;
 using PdfSharp.Drawing.Layout;
 using PdfSharp.Pdf;
@@ -33,18 +33,14 @@ static class OverlayWriter
     /// <summary>Draws one object, turned and flipped about its middle when it is.</summary>
     static void Draw(XGraphics g, PageObject item, List<XImage> images)
     {
-        using Matrix? turn = ShapeGeometry.Transform(item);
+        SKMatrix? turn = ShapeGeometry.Transform(item);
         if (turn is null && !item.IsCropped && item.Erased.Count == 0)
         {
             DrawUnturned(g, item, images);
             return;
         }
         XGraphicsState state = g.Save();
-        if (turn is not null)
-        {
-            float[] m = turn.Elements;
-            g.MultiplyTransform(new XMatrix(m[0], m[1], m[2], m[3], m[4], m[5]), XMatrixOrder.Prepend);
-        }
+        if (turn is { } m) g.MultiplyTransform(new XMatrix(m.ScaleX, m.SkewY, m.SkewX, m.ScaleY, m.TransX, m.TransY), XMatrixOrder.Prepend);
         // A crop keeps part of the box, in the object's own frame.
         if (item.IsCropped)
         {
@@ -69,7 +65,7 @@ static class OverlayWriter
         {
             case MarkKind.Text: DrawText(g, item, rect); break;
             case var _ when ShapeGeometry.IsClosedShape(item.Kind):
-                using (GraphicsPath outline = ShapeGeometry.Outline(item))
+                using (SKPath outline = ShapeGeometry.Outline(item))
                 {
                     if (Fill(item) is { } fill) g.DrawPath(fill, ToPdf(outline));
                     if (item.StrokeWidth <= 0) break;
@@ -85,7 +81,7 @@ static class OverlayWriter
                 DrawInk(g, item);
                 break;
             case MarkKind.Image when item.ImageData is { Length: > 0 } data:
-                XImage image = XImage.FromStream(new MemoryStream(ImageLook.Bake(data, item)));
+                XImage image = PdfImages.Open(ImageLook.Bake(data, item));
                 images.Add(image);
                 g.DrawImage(image, rect);
                 break;
@@ -198,7 +194,7 @@ static class OverlayWriter
     {
         if (Pen(item) is not { } pen) return;
         if (item.Pen == PenKind.Pen)
-            using (GraphicsPath line = ShapeGeometry.Stroke(item)) g.DrawPath(pen, ToPdf(line));
+            using (SKPath line = ShapeGeometry.Stroke(item)) g.DrawPath(pen, ToPdf(line));
         else DrawPieces(g, item, ShapeGeometry.InkPieces(item, ShapeGeometry.PenStrokes(item), []));
         var solid = new XSolidBrush(Color(item.StrokeColor, item.Opacity));
         foreach (EndMark end in ShapeGeometry.EndMarks(item))
@@ -237,37 +233,32 @@ static class OverlayWriter
         }
     }
 
-    /// <summary>A GDI+ path (lines and curves) as the same path in the PDF.</summary>
-    static XGraphicsPath ToPdf(GraphicsPath path)
+    /// <summary>A path (lines and curves) as the same path in the PDF.</summary>
+    static XGraphicsPath ToPdf(SKPath path)
     {
         var result = new XGraphicsPath();
-        if (path.PointCount == 0) return result;
-        PointF[] points = path.PathPoints;
-        byte[] types = path.PathTypes;
-        PointF current = points[0];
-        for (int i = 0; i < points.Length;)
+        PointF current = default;
+        static XPoint X(PointF point) => new(point.X, point.Y);
+        foreach (PathPiece piece in PathPieces.Of(path))
         {
-            int type = types[i] & 0x7;
-            int last = i;
-            if (type == 0)
+            switch (piece.Kind)
             {
-                result.StartFigure();
-                current = points[i++];
-                continue;
+                case PieceKind.Start:
+                    result.StartFigure();
+                    current = piece.A;
+                    break;
+                case PieceKind.Line:
+                    result.AddLine(X(current), X(piece.A));
+                    current = piece.A;
+                    break;
+                case PieceKind.Curve:
+                    result.AddBezier(X(current), X(piece.A), X(piece.B), X(piece.C));
+                    current = piece.C;
+                    break;
+                case PieceKind.Close:
+                    result.CloseFigure();
+                    break;
             }
-            if (type == 3 && i + 2 < points.Length)
-            {
-                result.AddBezier(new XPoint(current.X, current.Y), new XPoint(points[i].X, points[i].Y), new XPoint(points[i + 1].X, points[i + 1].Y), new XPoint(points[i + 2].X, points[i + 2].Y));
-                current = points[i + 2];
-                last = i + 2;
-                i += 3;
-            }
-            else
-            {
-                result.AddLine(new XPoint(current.X, current.Y), new XPoint(points[i].X, points[i].Y));
-                current = points[i++];
-            }
-            if ((types[last] & 0x80) != 0) result.CloseFigure();
         }
         return result;
     }

@@ -82,7 +82,7 @@ public class StampingTests
     static async Task<RectangleF> InkBounds(string path)
     {
         using var preview = await PdfPreview.OpenAsync(path);
-        using Bitmap bitmap = await preview.RenderAsync(0, RenderWidth);
+        using Bitmap bitmap = await preview.RenderBitmapAsync(0, RenderWidth);
         int left = bitmap.Width, top = bitmap.Height, right = -1, bottom = -1;
         for (int y = 0; y < bitmap.Height; y++)
             for (int x = 0; x < bitmap.Width; x++)
@@ -112,7 +112,7 @@ public class StampingTests
             PdfFiles.Save(document, path);
 
         using var preview = await PdfPreview.OpenAsync(path);
-        using Bitmap page = await preview.RenderAsync(0, RenderWidth);
+        using Bitmap page = await preview.RenderBitmapAsync(0, RenderWidth);
         Color middle = page.GetPixel(page.Width / 2, page.Height / 2);
         Assert.InRange(middle.R, 100, 155);
     }
@@ -130,7 +130,7 @@ public class StampingTests
             PdfFiles.Save(document, path);
         }
         using var preview = await PdfPreview.OpenAsync(path);
-        using Bitmap page = await preview.RenderAsync(0, RenderWidth);
+        using Bitmap page = await preview.RenderBitmapAsync(0, RenderWidth);
         int darkest = 255;
         for (int y = 0; y < page.Height; y++)
             for (int x = 0; x < page.Width; x++) darkest = Math.Min(darkest, page.GetPixel(x, y).R);
@@ -149,7 +149,7 @@ public class StampingTests
             PdfFiles.Save(document, path);
         }
         using var preview = await PdfPreview.OpenAsync(path);
-        using Bitmap page = await preview.RenderAsync(0, RenderWidth);
+        using Bitmap page = await preview.RenderBitmapAsync(0, RenderWidth);
         bool red = false;
         for (int y = 0; y < page.Height / 3 && !red; y++)
             for (int x = 0; x < page.Width / 3 && !red; x++)

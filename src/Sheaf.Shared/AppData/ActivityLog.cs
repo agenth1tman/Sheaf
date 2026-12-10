@@ -1,9 +1,9 @@
 using System.Globalization;
 
-namespace Sheaf.Platform;
+namespace Sheaf.Shared;
 
 /// <summary>A plain text log of startups, finished tasks and errors, so "it failed once" can be traced.</summary>
-internal static class ActivityLog
+public static class ActivityLog
 {
     const long RotateAtBytes = 512 * 1024;
     static readonly Lock WriteLock = new();

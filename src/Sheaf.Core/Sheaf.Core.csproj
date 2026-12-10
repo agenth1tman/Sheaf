@@ -1,19 +1,48 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<!-- A runtime given when publishing a Windows app (dotnet publish -r win-x86) is for its Windows build only. -->
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="RuntimeIdentifier">
 
   <PropertyGroup>
+    <!-- Windows 10 SDK projections give the Windows build its PDF engine, OCR and handwriting recognition. -->
+    <TargetFrameworks>net10.0-windows10.0.19041.0;net10.0-android</TargetFrameworks>
+    <SupportedOSPlatformVersion Condition="$(TargetFramework.Contains('-windows'))">10.0.17763.0</SupportedOSPlatformVersion>
     <RootNamespace>Sheaf.Core</RootNamespace>
   </PropertyGroup>
 
+  <PropertyGroup Condition="$(TargetFramework.Contains('-android'))">
+    <RuntimeIdentifier />
+  </PropertyGroup>
+
   <ItemGroup>
-    <Using Remove="System.Windows.Forms" />
+    <!-- Points, sizes, rectangles and colours: plain value types, on every platform. -->
+    <Using Include="System.Drawing" />
+    <!-- The core uses no Android UI types; left in, their names clash with the libraries' own. -->
+    <Using Remove="Android.App" />
+    <Using Remove="Android.Widget" />
+    <Using Remove="Android.OS.Bundle" />
+  </ItemGroup>
+
+  <!-- What only Windows has: its PDF engine, OCR, handwriting and font registry, Office and OneNote through COM. -->
+  <ItemGroup Condition="!$(TargetFramework.Contains('-windows'))">
+    <Compile Remove="Services\Windows\**" />
+    <Compile Remove="Office\OfficeDialogs.cs" />
+    <Compile Remove="Office\OfficeRegistry.cs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="$(TargetFramework.Contains('-windows'))">
+    <!-- Windows' own decoder, for the TIFF pictures and Office EMF drawings Skia can't read. -->
+    <PackageReference Include="System.Drawing.Common" Version="10.0.13" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Pinned: 6.2.4 is the last MIT release. 6.5.0 and later are AGPL-3.0. -->
     <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" />
     <PackageReference Include="PdfPig" Version="0.1.16" />
-    <PackageReference Include="PDFsharp-GDI" Version="6.2.4" />
-    <PackageReference Include="PDFsharp-MigraDoc-GDI" Version="6.2.4" />
+    <!-- The version Avalonia draws with, so the app and the core share one. -->
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="PDFsharp" Version="6.2.4" />
+    <PackageReference Include="PDFsharp-MigraDoc" Version="6.2.4" />
+    <!-- PDFsharp asks for 8.0.1, which has known security problems; the Windows app used to get a newer one with WinForms. -->
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
   </ItemGroup>
 

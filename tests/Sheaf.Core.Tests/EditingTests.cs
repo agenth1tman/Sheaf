@@ -38,7 +38,7 @@ public class EditingTests
         DocumentStore.Save(document, temp.File("out.pdf"), keepEditable: true);
 
         using (var preview = await PdfPreview.OpenAsync(temp.File("out.pdf")))
-        using (Bitmap page = await preview.RenderAsync(0, 400))
+        using (Bitmap page = await preview.RenderBitmapAsync(0, 400))
         {
             Color inside = page.GetPixel(70, 50);
             Assert.True(inside.R > 200 && inside.G < 80, $"Rectangle not drawn: {inside}");
@@ -50,7 +50,7 @@ public class EditingTests
         Assert.Equal("Approved", reopened.Pages[1].Objects.First(o => o.Kind == MarkKind.Text).Text);
 
         using (var preview = await PdfPreview.OpenAsync(reopened.Sources[0]))
-        using (Bitmap clean = await preview.RenderAsync(0, 400))
+        using (Bitmap clean = await preview.RenderBitmapAsync(0, 400))
         {
             Assert.True(clean.GetPixel(70, 50).GetBrightness() > 0.9f, "The stored layer was not removed from the working copy.");
         }
@@ -91,7 +91,7 @@ public class EditingTests
         DocumentStore.Save(document, temp.File("out.pdf"), keepEditable: true);
 
         using (var preview = await PdfPreview.OpenAsync(temp.File("out.pdf")))
-        using (Bitmap page = await preview.RenderAsync(0, 400))
+        using (Bitmap page = await preview.RenderBitmapAsync(0, 400))
         {
             Assert.True(page.GetPixel(24, 24).GetBrightness() > 0.9f, "The corner was filled.");
             Assert.True(page.GetPixel(120, 120).R > 200 && page.GetPixel(120, 120).G < 80, "The middle wasn't filled.");

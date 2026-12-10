@@ -1,6 +1,7 @@
-using System.Drawing;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
+using Sheaf.Core.Rendering;
+using SkiaSharp;
 
 namespace Sheaf.Core.Pdf;
 
@@ -14,7 +15,6 @@ public sealed record ImagePageLayout(PageSizeChoice Size, PageOrientationChoice 
 /// <summary>Turns images into PDF pages. JPEGs are embedded as they are, without re-encoding.</summary>
 public static class ImagePages
 {
-    const int ExifOrientationTag = 0x0112;
     const double MaxPagePoints = 14400;
     static readonly XSize A4 = new(595.28, 841.89);
     static readonly XSize Letter = new(612, 792);
@@ -40,7 +40,7 @@ public static class ImagePages
     {
         try
         {
-            return XImage.FromFile(path);
+            return PdfImages.Open(File.ReadAllBytes(path));
         }
         catch (Exception ex)
         {
@@ -54,12 +54,10 @@ public static class ImagePages
         try
         {
             using var stream = File.OpenRead(path);
-            using var image = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: false);
-            if (!image.PropertyIdList.Contains(ExifOrientationTag)) return 0;
-            byte value = image.GetPropertyItem(ExifOrientationTag)?.Value?[0] ?? 1;
-            return value switch { 3 or 4 => 2, 5 or 6 => 1, 7 or 8 => 3, _ => 0 };
+            using SKCodec? codec = SKCodec.Create(stream);
+            return codec is null ? 0 : Pictures.QuarterTurns(codec.EncodedOrigin);
         }
-        catch (Exception ex) when (ex is ArgumentException or IOException or System.Runtime.InteropServices.ExternalException)
+        catch (Exception ex) when (ex is ArgumentException or IOException)
         {
             return 0;
         }

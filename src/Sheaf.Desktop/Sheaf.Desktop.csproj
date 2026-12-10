@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Sheaf on Avalonia for Windows: a pre-release beside the WinForms app until it does everything that does. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.17763.0</SupportedOSPlatformVersion>
+    <!-- The Avalonia apps are previews of the next version, beside the WinForms 1.2 releases. -->
+    <Version>1.3.0-preview.1</Version>
+    <RootNamespace>Sheaf.Desktop</RootNamespace>
+    <!-- Its own name, so it never stands in for (or over) the WinForms Sheaf.exe. -->
+    <AssemblyName>SheafPreview</AssemblyName>
+    <ApplicationIcon>..\Sheaf\Assets\App.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sheaf.UI\Sheaf.UI.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="..\..\LICENSE" Link="LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\Sheaf.Core\Assets\Fonts\OFL-*.txt" Link="Licenses\%(Filename).txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    <None Include="..\Sheaf.Core\Assets\Licenses\*.txt" Link="Licenses\%(Filename).txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+  </ItemGroup>
+
+  <!-- Skia's native libraries come with their debug symbols; a release has no use for them (they are bigger than the app). -->
+  <Target Name="LeaveOutNativeSymbols" AfterTargets="Publish">
+    <Delete Files="$(PublishDir)libSkiaSharp.pdb;$(PublishDir)libHarfBuzzSharp.pdb" />
+  </Target>
+
+</Project>

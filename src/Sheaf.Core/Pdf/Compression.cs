@@ -1,10 +1,10 @@
 ﻿using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.Filters;
+using Sheaf.Core.Rendering;
+using SkiaSharp;
 
 namespace Sheaf.Core.Pdf;
 
@@ -24,7 +24,7 @@ public static class Compression
     const double WorthReplacingRatio = 0.9;
     const int MinimumPixels = 64 * 64;
 
-    sealed record ImageBudget(int MaxSide, long Quality, bool IncludeLosslessImages);
+    sealed record ImageBudget(int MaxSide, int Quality, bool IncludeLosslessImages);
 
     /// <summary>Compresses a document opened for modifying. Returns the number of images re-encoded.</summary>
     public static int Compress(PdfDocument document, CompressionLevel level, CancellationToken cancel = default)
@@ -60,7 +60,7 @@ public static class Compression
         if (!HasPlainColorData(image, out int components)) return false;
 
         string? filter = SingleFilter(image);
-        using Bitmap? bitmap = filter switch
+        using SKBitmap? bitmap = filter switch
         {
             "/DCTDecode" => DecodeJpeg(image.Stream!.Value),
             "/FlateDecode" when budget.IncludeLosslessImages => DecodeFlate(image, components),
@@ -110,75 +110,46 @@ public static class Compression
         return null;
     }
 
-    static Bitmap? DecodeJpeg(byte[] data)
+    static SKBitmap? DecodeJpeg(byte[] data)
     {
-        try
-        {
-            using var stream = new MemoryStream(data);
-            using var decoded = Image.FromStream(stream, useEmbeddedColorManagement: false, validateImageData: true);
-            return new Bitmap(decoded);
-        }
-        catch (Exception ex) when (ex is ArgumentException or ExternalException or OutOfMemoryException)
-        {
-            return null;
-        }
+        try { return Pictures.Decode(data); }
+        catch (ArgumentException) { return null; }
     }
 
-    static Bitmap? DecodeFlate(PdfDictionary image, int components)
+    static SKBitmap? DecodeFlate(PdfDictionary image, int components)
     {
         int width = image.Elements.GetInteger("/Width"), height = image.Elements.GetInteger("/Height");
         byte[]? raw = Filtering.Decode(image.Stream!.Value, image.Elements.GetValue("/Filter")!, image.Elements.GetValue("/DecodeParms"));
         if (raw is null || width <= 0 || height <= 0 || raw.Length != (long)width * height * components) return null;
 
-        var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
-        BitmapData data = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
-        try
+        SKBitmap bitmap = Pictures.New(width, height, opaque: true);
+        var row = new byte[width * 4];
+        for (int y = 0; y < height; y++)
         {
-            var row = new byte[data.Stride];
-            for (int y = 0; y < height; y++)
-            {
-                FillBgrRow(raw, y * width * components, width, components, row);
-                Marshal.Copy(row, 0, data.Scan0 + y * data.Stride, row.Length);
-            }
-        }
-        finally
-        {
-            bitmap.UnlockBits(data);
+            FillBgraRow(raw, y * width * components, width, components, row);
+            Marshal.Copy(row, 0, bitmap.GetPixels() + y * bitmap.RowBytes, row.Length);
         }
         return bitmap;
     }
 
-    static void FillBgrRow(byte[] source, int offset, int width, int components, byte[] row)
+    static void FillBgraRow(byte[] source, int offset, int width, int components, byte[] row)
     {
         for (int x = 0; x < width; x++)
         {
             int s = offset + x * components;
-            row[x * 3 + 2] = source[s];
-            row[x * 3 + 1] = components == 3 ? source[s + 1] : source[s];
-            row[x * 3] = components == 3 ? source[s + 2] : source[s];
+            row[x * 4 + 2] = source[s];
+            row[x * 4 + 1] = components == 3 ? source[s + 1] : source[s];
+            row[x * 4] = components == 3 ? source[s + 2] : source[s];
+            row[x * 4 + 3] = 255;
         }
     }
 
-    static byte[] EncodeJpeg(Bitmap source, ImageBudget budget, out Size size)
+    static byte[] EncodeJpeg(SKBitmap source, ImageBudget budget, out Size size)
     {
         double scale = Math.Min(1.0, budget.MaxSide / (double)Math.Max(source.Width, source.Height));
         size = new Size(Math.Max(1, (int)Math.Round(source.Width * scale)), Math.Max(1, (int)Math.Round(source.Height * scale)));
-
-        using var resized = new Bitmap(size.Width, size.Height, PixelFormat.Format24bppRgb);
-        using (var graphics = Graphics.FromImage(resized))
-        {
-            graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
-            graphics.DrawImage(source, new Rectangle(Point.Empty, size));
-        }
-
-        using var output = new MemoryStream();
-        using var parameters = new EncoderParameters(1);
-        parameters.Param[0] = new EncoderParameter(Encoder.Quality, budget.Quality);
-        resized.Save(output, JpegCodec, parameters);
-        return output.ToArray();
+        if (size.Width == source.Width && size.Height == source.Height) return Pictures.Jpeg(source, budget.Quality);
+        using SKBitmap resized = Pictures.Resized(source, size.Width, size.Height);
+        return Pictures.Jpeg(resized, budget.Quality);
     }
-
-    static readonly ImageCodecInfo JpegCodec =
-        ImageCodecInfo.GetImageEncoders().First(codec => codec.FormatID == ImageFormat.Jpeg.Guid);
 }

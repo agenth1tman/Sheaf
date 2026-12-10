@@ -1,0 +1,28 @@
+<!-- A runtime given when publishing a Windows app (dotnet publish -r win-x86) is for its Windows build only. -->
+<Project Sdk="Microsoft.NET.Sdk" TreatAsLocalProperty="RuntimeIdentifier">
+
+  <!-- What the Windows and Android apps share apart from their screens: settings, the library, history, editing and saving. -->
+  <PropertyGroup>
+    <TargetFrameworks>net10.0-windows10.0.19041.0;net10.0-android</TargetFrameworks>
+    <SupportedOSPlatformVersion Condition="$(TargetFramework.Contains('-windows'))">10.0.17763.0</SupportedOSPlatformVersion>
+    <RootNamespace>Sheaf.Shared</RootNamespace>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="$(TargetFramework.Contains('-android'))">
+    <RuntimeIdentifier />
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Points, sizes, rectangles and colours: plain value types, on every platform. -->
+    <Using Include="System.Drawing" />
+    <!-- No Android UI types here; left in, their names clash with Sheaf's own. -->
+    <Using Remove="Android.App" />
+    <Using Remove="Android.Widget" />
+    <Using Remove="Android.OS.Bundle" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Sheaf.Core\Sheaf.Core.csproj" />
+  </ItemGroup>
+
+</Project>

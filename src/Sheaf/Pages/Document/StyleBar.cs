@@ -668,7 +668,7 @@ internal sealed class StyleBar : Surface
         _ruler.Visible = _protractor.Visible = _compass.Visible = _split9.Visible = drawing || _canvas.MathToolShown != MathTool.None;
         _tidyAuto.Visible = drawing;
         _tidyAuto.Selected = TidyAsYouWrite?.Invoke() == true;
-        _tidy.Visible = _toText.Visible = hasSelection && selection.All(DocumentCanvas.IsWriting);
+        _tidy.Visible = _toText.Visible = hasSelection && selection.All(EditorGeometry.IsWriting);
         SyncMath();
         _sweep.Visible = _sweepCaption.Visible = shape && (hasSelection ? selection.All(item => item.Kind == MarkKind.Pie) : _canvas.Tool == EditTool.Pie);
         bool pictures = image && hasSelection;

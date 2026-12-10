@@ -2,6 +2,7 @@ using System.Drawing.Drawing2D;
 using Sheaf.Core;
 using Sheaf.Core.IO;
 using Sheaf.Core.Rendering;
+using Sheaf.Ui;
 
 namespace Sheaf.Tools;
 
@@ -71,7 +72,7 @@ internal sealed class SourceFile : IDisposable
         {
             using PdfPreview preview = await PdfPreview.OpenAsync(Path);
             PageCount = preview.PageCount;
-            if (preview.PageCount > 0) SetThumbnail(await preview.RenderAsync(0, thumbnailWidth, cancel));
+            if (preview.PageCount > 0) SetThumbnail(await preview.RenderGdiAsync(0, thumbnailWidth, cancel));
         }
         catch (PasswordException)
         {

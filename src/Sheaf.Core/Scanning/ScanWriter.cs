@@ -1,41 +1,26 @@
 using System.Drawing;
-using System.Drawing.Imaging;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using Sheaf.Core.Editing;
 using Sheaf.Core.Ocr;
 using Sheaf.Core.Pdf;
 using Sheaf.Core.Rendering;
+using SkiaSharp;
 
 namespace Sheaf.Core.Scanning;
 
 /// <summary>A cleaned-up page ready to go into a PDF: the image and how it is stored.</summary>
-public sealed record PageImage(Bitmap Image, bool BlackAndWhite);
+public sealed record PageImage(SKBitmap Image, bool BlackAndWhite);
 
 /// <summary>Writes scanned pages into a PDF, optionally with invisible OCR text so it can be searched.</summary>
 public static class ScanWriter
 {
-    const long JpegQuality = 82;
+    const int JpegQuality = 82;
     static readonly (double Width, double Height)[] Papers = [(595.28, 841.89), (612, 792), (612, 1008)];
 
     /// <summary>The bytes a page takes in the PDF: JPEG for photos and colour, one bit per pixel for black and white.</summary>
-    public static byte[] Encode(PageImage page)
-    {
-        using var stream = new MemoryStream();
-        if (page.BlackAndWhite)
-        {
-            using Bitmap mono = page.Image.Clone(new Rectangle(0, 0, page.Image.Width, page.Image.Height), PixelFormat.Format1bppIndexed);
-            mono.Save(stream, ImageFormat.Png);
-        }
-        else
-        {
-            ImageCodecInfo codec = ImageCodecInfo.GetImageEncoders().First(encoder => encoder.FormatID == ImageFormat.Jpeg.Guid);
-            using var parameters = new EncoderParameters(1);
-            parameters.Param[0] = new EncoderParameter(Encoder.Quality, JpegQuality);
-            page.Image.Save(stream, codec, parameters);
-        }
-        return stream.ToArray();
-    }
+    public static byte[] Encode(PageImage page) =>
+        page.BlackAndWhite ? OneBitPng.Encode(Pixels.From(page.Image)) : Pictures.Jpeg(page.Image, JpegQuality);
 
     /// <summary>A4, Letter or Legal when the page's shape matches one (either way round); otherwise A4's width.</summary>
     public static XSize PaperFor(int width, int height)
@@ -111,7 +96,7 @@ public static class SearchablePdf
                 progress?.Report($"Reading page {i + 1} of {preview.PageCount}…");
                 SizeF size = preview.GetPageSize(i);
                 int width = (int)Math.Min(4200, size.Width / 72 * Dpi);
-                using Bitmap page = await preview.RenderAsync(i, width, cancel).ConfigureAwait(false);
+                using SKBitmap page = await preview.RenderAsync(i, width, cancel).ConfigureAwait(false);
                 layers[i] = [.. ScanWriter.Scale(await TextRecognizer.ReadAsync(page, language, cancel).ConfigureAwait(false), size.Width / page.Width)];
             }
         }

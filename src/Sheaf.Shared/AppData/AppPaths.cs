@@ -1,7 +1,7 @@
-namespace Sheaf.Platform;
+namespace Sheaf.Shared;
 
 /// <summary>Where Sheaf keeps its own files. Sandbox mode moves all of them into one folder for test runs.</summary>
-internal static class AppPaths
+public static class AppPaths
 {
     public static string DataFolder { get; private set; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Sheaf");

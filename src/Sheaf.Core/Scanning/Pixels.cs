@@ -1,7 +1,6 @@
-using System.Drawing;
-using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
+using Sheaf.Core.Rendering;
+using SkiaSharp;
 
 namespace Sheaf.Core.Scanning;
 
@@ -12,51 +11,31 @@ public sealed class Pixels(int width, int height, int[] data)
     public int Height { get; } = height;
     public int[] Data { get; } = data;
 
-    public static Pixels From(Bitmap bitmap)
+    /// <summary>How the values lie in memory: one int per pixel, blue in the low byte, alpha not multiplied in.</summary>
+    SKImageInfo Info => new(Width, Height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
+
+    public static Pixels From(SKBitmap bitmap)
     {
-        var area = new Rectangle(0, 0, bitmap.Width, bitmap.Height);
-        BitmapData locked = bitmap.LockBits(area, ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            var data = new int[bitmap.Width * bitmap.Height];
-            for (int y = 0; y < bitmap.Height; y++)
-                Marshal.Copy(locked.Scan0 + y * locked.Stride, data, y * bitmap.Width, bitmap.Width);
-            return new Pixels(bitmap.Width, bitmap.Height, data);
-        }
-        finally
-        {
-            bitmap.UnlockBits(locked);
-        }
+        var pixels = new Pixels(bitmap.Width, bitmap.Height, new int[bitmap.Width * bitmap.Height]);
+        GCHandle pinned = GCHandle.Alloc(pixels.Data, GCHandleType.Pinned);
+        try { using SKPixmap source = bitmap.PeekPixels(); source.ReadPixels(pixels.Info, pinned.AddrOfPinnedObject(), bitmap.Width * 4); }
+        finally { pinned.Free(); }
+        return pixels;
     }
 
     /// <summary>A smaller copy whose longest side is at most <paramref name="longest"/> pixels, averaged when shrinking.</summary>
-    public static Pixels Shrunk(Bitmap bitmap, int longest)
+    public static Pixels Shrunk(SKBitmap bitmap, int longest)
     {
         float scale = Math.Min(1f, longest / (float)Math.Max(bitmap.Width, bitmap.Height));
         if (scale >= 1f) return From(bitmap);
-        using var small = new Bitmap(Math.Max(1, (int)(bitmap.Width * scale)), Math.Max(1, (int)(bitmap.Height * scale)), PixelFormat.Format32bppArgb);
-        using (Graphics g = Graphics.FromImage(small))
-        {
-            g.InterpolationMode = InterpolationMode.HighQualityBilinear;
-            g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(bitmap, 0, 0, small.Width, small.Height);
-        }
+        using SKBitmap small = Pictures.Resized(bitmap, Math.Max(1, (int)(bitmap.Width * scale)), Math.Max(1, (int)(bitmap.Height * scale)));
         return From(small);
     }
 
-    public Bitmap ToBitmap()
+    public SKBitmap ToSkia()
     {
-        var bitmap = new Bitmap(Width, Height, PixelFormat.Format32bppArgb);
-        BitmapData locked = bitmap.LockBits(new Rectangle(0, 0, Width, Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
-        try
-        {
-            for (int y = 0; y < Height; y++)
-                Marshal.Copy(Data, y * Width, locked.Scan0 + y * locked.Stride, Width);
-        }
-        finally
-        {
-            bitmap.UnlockBits(locked);
-        }
+        var bitmap = new SKBitmap(Info);
+        Marshal.Copy(Data, 0, bitmap.GetPixels(), Data.Length);
         return bitmap;
     }
 
