@@ -13,7 +13,7 @@ namespace Sheaf.Core.Editing;
 /// usual (so every reader shows them) and also stores them, with a pointer to the content stream it added, so
 /// the next time Sheaf opens the file it removes that stream and the objects can be moved and changed again.
 /// </summary>
-public static class DocumentStore
+public static partial class DocumentStore
 {
     const string ObjectsKey = "/SheafObjects";
     const string OverlayKey = "/SheafOverlay";
@@ -25,7 +25,16 @@ public static class DocumentStore
     const string NotebookKey = "/SheafNotebook";
     // The words read from a page's handwriting, and which writing they were read from.
     const string WordsKey = "/SheafWords";
-    static readonly JsonSerializerOptions Json = new() { IncludeFields = false, Converters = { new CompactPointConverter(), new CompactFloatConverter() } };
+    static readonly StoreJson Json = StoreJson.Default;
+
+    // What Sheaf stores in a PDF, as JSON written by generated code rather than found by reflection, so the Android
+    // app can be trimmed and compiled ahead of time. The output is the same as before.
+    [System.Text.Json.Serialization.JsonSourceGenerationOptions(IncludeFields = false, Converters = [typeof(CompactPointConverter), typeof(CompactFloatConverter)])]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(StoredWords))]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(StoredNotebook))]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(StoredPaper))]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(List<PageObject>))]
+    sealed partial class StoreJson : System.Text.Json.Serialization.JsonSerializerContext;
 
     /// <summary>A blank A4 document.</summary>
     public static EditDocument CreateBlank(string workFolder) => CreateBlank(workFolder, 595.28f, 841.89f);
@@ -224,8 +233,8 @@ public static class DocumentStore
             {
                 Signature = entry.HandwritingSignature,
                 Words = [.. entry.Handwriting.Select(word => new StoredWord { T = word.Text, X = word.Bounds.X, Y = word.Bounds.Y, W = word.Bounds.Width, H = word.Bounds.Height })],
-            }, Json));
-        byte[] json = JsonSerializer.SerializeToUtf8Bytes(entry.Objects, Json);
+            }, Json.StoredWords));
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(entry.Objects, Json.ListPageObject);
         using var packed = new MemoryStream();
         using (var zlib = new System.IO.Compression.ZLibStream(packed, System.IO.Compression.CompressionLevel.Fastest, leaveOpen: true)) zlib.Write(json);
         var stream = new PdfDictionary(page.Owner);
@@ -282,7 +291,7 @@ public static class DocumentStore
         page.Elements.Remove(WordsKey);
         try
         {
-            if (JsonSerializer.Deserialize<StoredWords>(json, Json) is not { } stored) return;
+            if (JsonSerializer.Deserialize(json, Json.StoredWords) is not { } stored) return;
             entry.HandwritingSignature = stored.Signature;
             entry.Handwriting = [.. stored.Words.Select(word => new PageWord(word.T, new RectangleF(word.X, word.Y, word.W, word.H)))];
         }
@@ -307,7 +316,7 @@ public static class DocumentStore
     {
         if (pdf.Internals.Catalog.Elements.GetString(NotebookKey) is not { Length: > 0 } json) return null;
         StoredNotebook? stored;
-        try { stored = JsonSerializer.Deserialize<StoredNotebook>(json, Json); }
+        try { stored = JsonSerializer.Deserialize(json, Json.StoredNotebook); }
         catch (JsonException) { stored = null; }
         if (stored is null) return new NotebookMeta();
         return new NotebookMeta
@@ -329,7 +338,7 @@ public static class DocumentStore
             Cover = notebook.Cover,
             LastPage = notebook.LastPage,
             Sections = [.. sections.Select(section => new StoredSection { Page = section.Index, Name = section.Name })],
-        }, Json));
+        }, Json.StoredNotebook));
         output.Outlines.Clear();
         foreach (var (index, name) in sections) output.Outlines.Add(name, pages[index], opened: true);
         output.PageMode = sections.Count > 0 ? PdfPageMode.UseOutlines : PdfPageMode.UseNone;
@@ -381,7 +390,7 @@ public static class DocumentStore
         {
             Background = entry.Background, Paper = entry.Paper, PaperSpacing = entry.PaperSpacing, PaperLines = entry.PaperLines,
             Width = entry.Width, Height = entry.Height, Rotation = entry.Rotation,
-        }, Json));
+        }, Json.StoredPaper));
     }
 
     /// <summary>
@@ -392,7 +401,7 @@ public static class DocumentStore
     {
         if (!page.Elements.ContainsKey(PageKey)) return;
         StoredPaper? stored = null;
-        try { stored = JsonSerializer.Deserialize<StoredPaper>(page.Elements.GetString(PageKey), Json); }
+        try { stored = JsonSerializer.Deserialize(page.Elements.GetString(PageKey), Json.StoredPaper); }
         catch (JsonException) { }
         var paper = (page.Elements.GetArray(PaperKey)?.Elements.OfType<PdfReference>() ?? []).Select(reference => reference.ObjectID).ToHashSet();
         page.Elements.Remove(PageKey);
@@ -427,7 +436,7 @@ public static class DocumentStore
         List<PageObject> objects;
         try
         {
-            objects = StoredJson(page) is { Length: > 0 } json ? JsonSerializer.Deserialize<List<PageObject>>(json, Json) ?? [] : [];
+            objects = StoredJson(page) is { Length: > 0 } json ? JsonSerializer.Deserialize(json, Json.ListPageObject) ?? [] : [];
         }
         catch (JsonException)
         {

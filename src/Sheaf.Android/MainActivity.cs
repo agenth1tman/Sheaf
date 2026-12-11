@@ -7,6 +7,7 @@ using Android.Runtime;
 using Avalonia.Android;
 using Sheaf.Core.Services;
 using Sheaf.UI;
+using Sheaf.UI.Theme;
 
 namespace Sheaf.Android;
 
@@ -21,6 +22,7 @@ public sealed class SheafApplication : AvaloniaAndroidApplication<App>
     public override void OnCreate()
     {
         PlatformServices.Pdf = new AndroidPdfRenderer();
+        MainActivity.UseTextSettings(Resources?.Configuration);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Shared.ActivityLog.Error("unhandled", e.ExceptionObject as Exception ?? new Exception("Unknown error"));
         base.OnCreate();
     }
@@ -31,7 +33,8 @@ public sealed class SheafApplication : AvaloniaAndroidApplication<App>
 /// with it ("Open with Sheaf"); a PDF opened that way saves back to where it came from when that app allows it.
 /// </summary>
 [Activity(Label = "Sheaf", Theme = "@style/Theme.AppCompat.NoActionBar", MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTask,
-    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize,
+    ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize |
+        ConfigChanges.FontScale | ConfigChanges.FontWeightAdjustment,
     WindowSoftInputMode = global::Android.Views.SoftInput.AdjustResize)]
 [IntentFilter([Intent.ActionView], Categories = [Intent.CategoryDefault, Intent.CategoryBrowsable], DataMimeType = "application/pdf")]
 public sealed class MainActivity : AvaloniaMainActivity
@@ -40,6 +43,21 @@ public sealed class MainActivity : AvaloniaMainActivity
     {
         base.OnCreate(savedInstanceState);
         _ = OpenFromAsync(Intent);
+    }
+
+    /// <summary>Font size and bold text changed in Android's settings while Sheaf was open: the text follows.</summary>
+    public override void OnConfigurationChanged(global::Android.Content.Res.Configuration newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        UseTextSettings(newConfig);
+    }
+
+    /// <summary>Android's font size and, from Android 12, bold text (which adds 300 to font weights).</summary>
+    internal static void UseTextSettings(global::Android.Content.Res.Configuration? config)
+    {
+        if (config is null) return;
+        bool bold = OperatingSystem.IsAndroidVersionAtLeast(31) && config.FontWeightAdjustment > 0;
+        TextLook.Use(config.FontScale, bold);
     }
 
     protected override void OnNewIntent(Intent? intent)

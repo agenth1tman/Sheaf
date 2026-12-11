@@ -435,9 +435,10 @@ public sealed class PageCanvas : Control
 
     // Input ------------------------------------------------------------------------------------------------
 
-    enum Gesture { None, Writing, Erasing, Moving, Resizing, Creating, Choosing, Panning, Pinching }
+    enum Gesture { None, Writing, Erasing, Moving, Resizing, Creating, Choosing, Panning, Pinching, PlacingText }
 
     Gesture _gesture;
+    (int Page, Gdi.PointF At) _textAt;
     readonly Dictionary<long, Point> _touches = [];
     Point _panFrom;
     double _pinchDistance, _pinchZoom;
@@ -500,7 +501,13 @@ public sealed class PageCanvas : Control
         {
             if (!StartResizing(point.Position)) StartSelecting(page, at, e.ClickCount);
         }
-        else if (Tool == EditTool.Text) PlaceText(page, at);
+        else if (Tool == EditTool.Text)
+        {
+            // Placed when the pen or finger lifts: Avalonia gives a tapped control focus then, which would take it
+            // straight back from the new text box.
+            _gesture = Gesture.PlacingText;
+            _textAt = (page, at);
+        }
         else if (IsShapeTool(Tool)) StartCreating(page, at);
         else StartWriting(page, at, point.Properties.Pressure);
     }
@@ -561,6 +568,7 @@ public sealed class PageCanvas : Control
             case Gesture.Resizing: FinishResizing(); break;
             case Gesture.Creating: FinishCreating(); break;
             case Gesture.Choosing: FinishChoosing(); break;
+            case Gesture.PlacingText: PlaceText(_textAt.Page, _textAt.At); break;
         }
         if (_gesture == Gesture.Pinching && _touches.Count == 1)
         {

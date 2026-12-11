@@ -242,7 +242,9 @@ first time; choose **More info → Run anyway**.
 
 **Sheaf Preview for Windows and Android** comes as a pre-release beside these: `SheafPreview-win-x64.zip` and an
 Android APK for phones and tablets (Android 8.0 or later). It has the notebooks and the PDF editor's writing tools,
-on the same notebooks and settings as Sheaf; its release notes say what it does and doesn't do yet.
+on the same notebooks and settings as Sheaf, and its text follows the system's text size (and bold text on Android);
+its release notes say what it does and doesn't do yet. The Android app has been run on emulated phones and tablets,
+not yet on a real device.
 
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
 choose otherwise. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an
@@ -346,6 +348,9 @@ dotnet publish src/Sheaf.Desktop/Sheaf.Desktop.csproj -p:PublishProfile=FolderPr
 dotnet publish src/Sheaf.Android/Sheaf.Android.csproj -c Release -f net10.0-android
 ```
 
+The Android release build is trimmed and compiled ahead of time, so it takes several minutes. Without your own
+signing key it is signed with the .NET debug key.
+
 **Sandbox mode** keeps the settings, history, signature, work files and log of a test run in one folder:
 
 ```bash
@@ -411,6 +416,9 @@ The file list, primary button, progress, cancel, result line and Recent files co
   pressure through Wintab needs a tablet driver; they were built to Windows' pen and touch input and to the Wintab
   interface but tested here with a mouse only.
 - Tidying straightens and evens handwriting; it doesn't redraw letters in a new hand.
+- Sheaf Preview for Android has run on Android 14 emulators (a phone and a tablet), not on a real device: pen
+  pressure, palm rejection with a real hand, a mouse on an Android tablet, and the speed of real hardware are
+  untested.
 - While you type in a text box, a fraction shows as a raised top and a lowered bottom; it stacks on the page once you
   finish typing.
 

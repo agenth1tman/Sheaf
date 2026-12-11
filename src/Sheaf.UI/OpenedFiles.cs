@@ -11,7 +11,8 @@ public static class OpenedFiles
 {
     static readonly Dictionary<string, Func<Task<Stream>>> Origins = new(StringComparer.OrdinalIgnoreCase);
 
-    static string Folder => Path.Combine(AppPaths.DataFolder, "Opened");
+    /// <summary>Where the copies of files handed over by other apps are kept.</summary>
+    public static string Folder => Path.Combine(AppPaths.DataFolder, "Opened");
 
     /// <summary>A path to open a picked file at: its own, or a copy in Sheaf's folder that saves back to it.</summary>
     public static async Task<string> PathOfAsync(IStorageFile file)

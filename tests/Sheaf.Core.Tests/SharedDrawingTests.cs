@@ -68,4 +68,15 @@ public class SharedDrawingTests
         Assert.StartsWith("1 page", items[1].Details);
         Assert.Equal(LibraryItem.Kinds.Up, LibraryShelf.Items(settings, Path.Combine(root, "Physics"))[0].Kind);
     }
+
+    /// <summary>Recent files say where they are in words for the library and for files other apps handed over.</summary>
+    [Fact]
+    public void RecentFilesSayWhereTheyAre()
+    {
+        string root = Path.Combine("C:", "Users", "Ann", "Sheaf Notebooks"), opened = Path.Combine("C:", "Data", "Opened");
+        Assert.Equal("Notebooks", LibraryShelf.Where(Path.Combine(root, "Maths.pdf"), root, opened));
+        Assert.Equal("Notebooks › Physics", LibraryShelf.Where(Path.Combine(root, "Physics", "Waves.pdf"), root, opened));
+        Assert.Equal("Opened from another app", LibraryShelf.Where(Path.Combine(opened, "Lease.pdf"), root, opened));
+        Assert.Equal(Path.Combine("D:", "Work"), LibraryShelf.Where(Path.Combine("D:", "Work", "Report.pdf"), root, opened));
+    }
 }

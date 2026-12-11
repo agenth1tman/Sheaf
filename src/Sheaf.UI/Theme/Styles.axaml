@@ -4,24 +4,25 @@
   <!-- Geist everywhere, as in the Windows app. -->
   <Style Selector=":is(TopLevel)">
     <Setter Property="FontFamily" Value="avares://Sheaf.UI/Assets/Fonts#Sheaf Geist" />
-    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontSize" Value="{DynamicResource TextSize}" />
+    <Setter Property="FontWeight" Value="{DynamicResource TextWeight}" />
     <Setter Property="Foreground" Value="{DynamicResource Text}" />
   </Style>
 
-  <!-- Type -->
+  <!-- Type: sizes and weights follow the system's text settings (Theme/TextLook). -->
   <Style Selector="TextBlock.title">
-    <Setter Property="FontSize" Value="15" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="{DynamicResource TitleSize}" />
+    <Setter Property="FontWeight" Value="{DynamicResource SemiBoldWeight}" />
   </Style>
   <Style Selector="TextBlock.heading">
-    <Setter Property="FontSize" Value="20" />
-    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="FontSize" Value="{DynamicResource HeadingSize}" />
+    <Setter Property="FontWeight" Value="{DynamicResource SemiBoldWeight}" />
   </Style>
   <Style Selector="TextBlock.secondary">
     <Setter Property="Foreground" Value="{DynamicResource Text2}" />
   </Style>
   <Style Selector="TextBlock.small">
-    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontSize" Value="{DynamicResource SmallSize}" />
     <Setter Property="Foreground" Value="{DynamicResource Text3}" />
   </Style>
 
@@ -30,7 +31,7 @@
     <Setter Property="CornerRadius" Value="6" />
     <Setter Property="MinHeight" Value="32" />
     <Setter Property="Padding" Value="12,6" />
-    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="FontWeight" Value="{DynamicResource MediumWeight}" />
     <Setter Property="Background" Value="{DynamicResource Raised}" />
     <Setter Property="Foreground" Value="{DynamicResource Text}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Line}" />

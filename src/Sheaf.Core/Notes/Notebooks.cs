@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using Sheaf.Core.Editing;
@@ -79,14 +80,15 @@ public static class Notebooks
             if (cover is { } argb)
             {
                 var catalog = pdf.Internals.Catalog.Elements;
-                var details = new Dictionary<string, object?>();
+                // Whatever else is stored there stays as it is, without knowing its shape.
+                var details = new JsonObject();
                 if (catalog.GetString("/SheafNotebook") is { Length: > 0 } json)
                 {
-                    try { details = JsonSerializer.Deserialize<Dictionary<string, object?>>(json) ?? details; }
+                    try { details = JsonNode.Parse(json) as JsonObject ?? details; }
                     catch (JsonException) { }
                 }
                 details["Cover"] = argb;
-                catalog.SetString("/SheafNotebook", JsonSerializer.Serialize(details));
+                catalog.SetString("/SheafNotebook", details.ToJsonString());
             }
             PdfFiles.Save(pdf, path);
         }

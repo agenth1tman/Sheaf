@@ -28,7 +28,7 @@ public sealed class PromptSheet : UserControl
         {
             Classes = { "card" },
             Padding = new Thickness(20),
-            Child = new StackPanel { Spacing = 14, Children = { _title, _detail, _answer, buttons } },
+            Child = new ScrollViewer { Content = new StackPanel { Spacing = 14, Children = { _title, _detail, _answer, buttons } } },
         };
         var dim = new Border { Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)) };
         dim.PointerPressed += (_, _) => Finish(null);
@@ -39,6 +39,8 @@ public sealed class PromptSheet : UserControl
         {
             if (e.Key == Key.Enter) Finish(_answer.Text ?? "");
             else if (e.Key == Key.Escape) Finish(null);
+            else return;
+            e.Handled = true;
         };
         Fit(WidthClass.Expanded);
     }
@@ -82,6 +84,9 @@ public sealed class PromptSheet : UserControl
     /// <summary>Asks whether to go ahead; true for yes.</summary>
     public async Task<bool> ConfirmAsync(string title, string detail, string action) =>
         await AskAsync(title, detail, action, answer: null) is not null;
+
+    /// <summary>Answers "no" for the person, as Cancel would (Back on Android).</summary>
+    public void Cancel() => Finish(null);
 
     void Finish(string? answer)
     {

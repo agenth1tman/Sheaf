@@ -35,20 +35,58 @@ public sealed class AndroidPdfRenderer : IPdfRenderer
         }
     }
 
+    /// <remarks>
+    /// Android's renderer allows one open page at a time, isn't thread-safe, and throws if it is closed while a page is
+    /// open, so every call takes the same lock: page sizes asked for on the UI thread, renders on a worker, and closing.
+    /// </remarks>
     sealed class Pages(ParcelFileDescriptor descriptor, AndroidPdf renderer) : IPdfPages
     {
-        public int PageCount => renderer.PageCount;
+        readonly Lock _lock = new();
+        bool _closed;
+
+        public int PageCount { get; } = renderer.PageCount;
 
         public System.Drawing.SizeF PageSize(int index)
         {
-            using AndroidPdf.Page page = renderer.OpenPage(index);
-            return new System.Drawing.SizeF(page.Width, page.Height);
+            lock (_lock)
+            {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                return WithPage(index, page => new System.Drawing.SizeF(page.Width, page.Height));
+            }
+        }
+
+        /// <summary>
+        /// Opens a page, uses it and closes it. Disposing the .NET wrapper only lets go of the reference: the page stays
+        /// open until Java collects it, and the renderer refuses the next page (and closing) until then.
+        /// </summary>
+        T WithPage<T>(int index, Func<AndroidPdf.Page, T> use)
+        {
+            AndroidPdf.Page page = renderer.OpenPage(index);
+            try
+            {
+                return use(page);
+            }
+            finally
+            {
+                page.Close();
+                page.Dispose();
+            }
         }
 
         public Task<SKBitmap> RenderAsync(int index, int widthPixels, CancellationToken cancel)
         {
+            lock (_lock) return Task.FromResult(Render(index, widthPixels, cancel));
+        }
+
+        SKBitmap Render(int index, int widthPixels, CancellationToken cancel)
+        {
             cancel.ThrowIfCancellationRequested();
-            using AndroidPdf.Page page = renderer.OpenPage(index);
+            ObjectDisposedException.ThrowIf(_closed, this);
+            return WithPage(index, page => Render(page, widthPixels));
+        }
+
+        static SKBitmap Render(AndroidPdf.Page page, int widthPixels)
+        {
             int width = Math.Max(1, widthPixels), height = Math.Max(1, (int)Math.Round(width * page.Height / (double)Math.Max(1, page.Width)));
             using Bitmap bitmap = Bitmap.CreateBitmap(width, height, Bitmap.Config.Argb8888!)!;
             // The renderer draws on what is there: pages are white paper unless they paint their own.
@@ -56,13 +94,18 @@ public sealed class AndroidPdfRenderer : IPdfRenderer
             page.Render(bitmap, null, null, global::Android.Graphics.Pdf.PdfRenderMode.ForDisplay);
             var pixels = new int[width * height];
             bitmap.GetPixels(pixels, 0, width, 0, 0, width, height);
-            return Task.FromResult(new Pixels(width, height, pixels).ToSkia());
+            return new Pixels(width, height, pixels).ToSkia();
         }
 
         public void Dispose()
         {
-            renderer.Close();
-            descriptor.Close();
+            lock (_lock)
+            {
+                if (_closed) return;
+                _closed = true;
+                renderer.Close();
+                descriptor.Close();
+            }
         }
     }
 }

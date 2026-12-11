@@ -629,6 +629,8 @@ public partial class EditorView : UserControl
             e.Handled = true;
             return;
         }
+        // Letters typed into a text box or the find box are text, not tools (a keyboard sends them as keys first).
+        if (e.Source is TextBox) return;
         switch (e.Key)
         {
             case Key.V: Choose(EditTool.Select); break;
@@ -859,6 +861,18 @@ public partial class EditorView : UserControl
             _writing = null;
             UpdateState();
         }
+    }
+
+    /// <summary>
+    /// Back (Android's Back button or gesture): puts away what is open over the page first, the text being typed or
+    /// the find bar. False when there's nothing to put away, and Back should leave the document.
+    /// </summary>
+    public bool PutAwayOne()
+    {
+        if (_typing is not null) HideTextEditor();
+        else if (FindBar.IsVisible) CloseFind();
+        else return false;
+        return true;
     }
 
     /// <summary>Saves what isn't saved yet, lets go of the file and goes back to Home.</summary>

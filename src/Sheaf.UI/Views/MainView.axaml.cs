@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Sheaf.UI.Editor;
 using Sheaf.UI.Theme;
 
@@ -35,6 +36,37 @@ public partial class MainView : UserControl
     }
 
     public WidthClass Room { get; private set; } = WidthClass.Expanded;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        if (TopLevel.GetTopLevel(this) is { } top) top.BackRequested += GoBack;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        if (TopLevel.GetTopLevel(this) is { } top) top.BackRequested -= GoBack;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// <summary>
+    /// Android's Back (an Escape nothing else took): closes the top-most thing open (a question, a sheet, the find bar),
+    /// then the document. Only on Home does Back leave the app, as it does in other apps.
+    /// </summary>
+    async void GoBack(object? sender, RoutedEventArgs e)
+    {
+        if (Prompt.IsVisible) Prompt.Cancel();
+        else if (Settings.IsVisible) Settings.Close();
+        else if (NewNotebook.IsVisible) NewNotebook.Close();
+        else if (_editor is { } editor)
+        {
+            e.Handled = true;
+            if (!editor.PutAwayOne()) await editor.CloseAsync();
+            return;
+        }
+        else return;
+        e.Handled = true;
+    }
 
     /// <summary>The class for a width in device-independent pixels: under 600 a phone, under 840 a tablet upright.</summary>
     public static WidthClass ClassOf(double width) => width < 600 ? WidthClass.Compact : width < 840 ? WidthClass.Medium : WidthClass.Expanded;

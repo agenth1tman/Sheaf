@@ -19,6 +19,7 @@ public partial class App : Application
     {
         Settings = SettingsStore.Load();
         Palettes.Use(this, Settings.Theme);
+        TextLook.Apply(this);
         EmbeddedFonts.UseForPdfOutput();
         ActivityLog.Write($"Started the Avalonia app{(AppPaths.IsSandbox ? " in sandbox " + AppPaths.DataFolder : "")}");
         Task.Run(AppPaths.CleanOldWork);

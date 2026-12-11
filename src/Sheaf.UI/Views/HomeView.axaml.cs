@@ -50,8 +50,9 @@ public partial class HomeView : UserControl
         ShelfBack.IsVisible = _shelf is not null;
         NewShelfButton.IsVisible = _shelf is null;
 
+        string root = NotebookLibrary.Root(App.Settings);
         var recent = History.Recent(12)
-            .Select(entry => new RecentItem(entry.Path, Path.GetFileName(entry.Path), Path.GetDirectoryName(entry.Path) ?? "", LibraryShelf.Opened(entry.Made)))
+            .Select(entry => new RecentItem(entry.Path, Path.GetFileName(entry.Path), LibraryShelf.Where(entry.Path, root, OpenedFiles.Folder), LibraryShelf.Opened(entry.Made)))
             .ToList();
         Recent.ItemsSource = recent;
         NoRecent.IsVisible = recent.Count == 0;

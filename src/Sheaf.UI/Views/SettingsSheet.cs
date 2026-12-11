@@ -21,7 +21,7 @@ public sealed class SettingsSheet : UserControl
     {
         IsVisible = false;
         var close = new Button { Content = "Done", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Right };
-        close.Click += (_, _) => IsVisible = false;
+        close.Click += (_, _) => Close();
         var about = new TextBlock
         {
             Classes = { "small" },
@@ -32,10 +32,14 @@ public sealed class SettingsSheet : UserControl
         {
             Classes = { "card" },
             Padding = new Thickness(20),
-            Child = new StackPanel
+            // Scrolls when large text makes it taller than the screen.
+            Child = new ScrollViewer
             {
-                Spacing = 14,
-                Children = { new TextBlock { Text = "Settings", Classes = { "heading" } }, _light, _fingers, _tidy, _notebooks, _files, about, close },
+                Content = new StackPanel
+                {
+                    Spacing = 14,
+                    Children = { new TextBlock { Text = "Settings", Classes = { "heading" } }, _light, _fingers, _tidy, _notebooks, _files, about, close },
+                },
             },
         };
         var dim = new Border { Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)) };
@@ -45,12 +49,13 @@ public sealed class SettingsSheet : UserControl
         Fit(WidthClass.Expanded);
     }
 
-    /// <summary>This build's version, such as "1.3.0-preview.1".</summary>
+    /// <summary>This build's version, such as "2.0.0-preview.1".</summary>
     static string Version =>
         (typeof(SettingsSheet).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
             .FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion.Split('+')[0] ?? "";
 
-    static ToggleSwitch Toggle(string text) => new() { Content = text, OnContent = null, OffContent = null };
+    // The label wraps, so large text doesn't cut it off.
+    static ToggleSwitch Toggle(string text) => new() { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, OnContent = null, OffContent = null };
 
     public void Fit(WidthClass width)
     {
@@ -60,6 +65,8 @@ public sealed class SettingsSheet : UserControl
         _card.VerticalAlignment = phone ? VerticalAlignment.Bottom : VerticalAlignment.Center;
         _card.CornerRadius = phone ? new CornerRadius(12, 12, 0, 0) : new CornerRadius(8);
     }
+
+    public void Close() => IsVisible = false;
 
     public void Open()
     {

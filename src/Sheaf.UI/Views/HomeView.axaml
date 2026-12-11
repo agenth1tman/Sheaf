@@ -71,7 +71,7 @@
                     </Border>
                   </Panel>
                   <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding Title}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Title}" FontWeight="{DynamicResource MediumWeight}" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding Details}" Classes="small" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </StackPanel>
@@ -94,7 +94,7 @@
                     <c:Icon Shape="file" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
                   </Border>
                   <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Spacing="1">
-                    <TextBlock Text="{Binding Name}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding Name}" FontWeight="{DynamicResource MediumWeight}" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{Binding Folder}" Classes="small" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                   <TextBlock Grid.Column="2" Text="{Binding When}" Classes="small" VerticalAlignment="Center" />

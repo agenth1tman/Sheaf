@@ -8,16 +8,20 @@
     <RootNamespace>Sheaf.Android</RootNamespace>
     <ApplicationId>io.github.agenth1tman.sheaf</ApplicationId>
     <ApplicationTitle>Sheaf</ApplicationTitle>
-    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationVersion>2</ApplicationVersion>
     <!-- A preview of the next version, beside the WinForms 1.2 releases. -->
-    <Version>1.3.0-preview.1</Version>
-    <ApplicationDisplayVersion>1.3.0-preview.1</ApplicationDisplayVersion>
+    <Version>2.0.0-preview.2</Version>
+    <ApplicationDisplayVersion>2.0.0-preview.2</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- Marshal methods leave Java callbacks unbound after an incremental build (the app dies at start with
+         UnsatisfiedLinkError), so callbacks are registered at run time instead. -->
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
+    <!-- Trimmed and compiled ahead of time: it starts in half the time of the JIT build (measured 2026-12-11 on an
+         emulator, 5.9 s against 12 s) and is a little smaller. Sheaf's own JSON is source-generated, so nothing it
+         saves depends on reflection. All of it compiled, not only the generic start-up profile, which gained nothing. -->
+    <PublishTrimmed>true</PublishTrimmed>
+    <RunAOTCompilation>true</RunAOTCompilation>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
-    <!-- Nothing is trimmed away while the preview hasn't been run on a device: some libraries find code by reflection. -->
-    <PublishTrimmed>false</PublishTrimmed>
-    <!-- Ahead-of-time compiling needs trimming, so the preview runs on the JIT. -->
-    <RunAOTCompilation>false</RunAOTCompilation>
   </PropertyGroup>
 
   <ItemGroup>

@@ -11,7 +11,7 @@ public sealed record NoteHit(string Path, string Notebook, int Page, string Snip
 /// boxes, and handwriting (which Sheaf saves as hidden text under the ink). Kept in notebook-index.json and read
 /// again only for notebooks that changed since.
 /// </summary>
-public static class NoteIndex
+public static partial class NoteIndex
 {
     sealed class Entry
     {
@@ -19,6 +19,10 @@ public static class NoteIndex
         public long Length { get; set; }
         public List<string> Pages { get; set; } = [];
     }
+
+    // Written by generated code rather than found by reflection, so the Android app can be trimmed.
+    [System.Text.Json.Serialization.JsonSerializable(typeof(Dictionary<string, Entry>))]
+    sealed partial class IndexJson : System.Text.Json.Serialization.JsonSerializerContext;
 
     static readonly SemaphoreSlim Busy = new(1, 1);
     static Dictionary<string, Entry>? _entries;
@@ -106,7 +110,7 @@ public static class NoteIndex
     {
         try
         {
-            if (File.Exists(IndexFile) && JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(IndexFile)) is { } stored)
+            if (File.Exists(IndexFile) && JsonSerializer.Deserialize(File.ReadAllText(IndexFile), IndexJson.Default.DictionaryStringEntry) is { } stored)
                 return new Dictionary<string, Entry>(stored, StringComparer.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { }
@@ -115,7 +119,7 @@ public static class NoteIndex
 
     static void Save(Dictionary<string, Entry> entries)
     {
-        try { File.WriteAllText(IndexFile, JsonSerializer.Serialize(entries)); }
+        try { File.WriteAllText(IndexFile, JsonSerializer.Serialize(entries, IndexJson.Default.DictionaryStringEntry)); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ActivityLog.Error("saving the notebook index", ex); }
     }
 }

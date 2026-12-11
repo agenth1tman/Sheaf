@@ -34,7 +34,10 @@ public partial class NewNotebookSheet : UserControl
         TitleBox.KeyDown += (_, e) =>
         {
             if (e.Key == Key.Enter) Make();
-            if (e.Key == Key.Escape) Close();
+            else if (e.Key == Key.Escape) Close();
+            else return;
+            // Handled, or Android would take the same Escape as Back as well and leave the app.
+            e.Handled = true;
         };
     }
 
@@ -53,7 +56,7 @@ public partial class NewNotebookSheet : UserControl
         Avalonia.Threading.Dispatcher.UIThread.Post(() => TitleBox.Focus(), Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
-    void Close() => IsVisible = false;
+    public void Close() => IsVisible = false;
 
     void Make()
     {

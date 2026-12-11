@@ -53,6 +53,22 @@ public static class LibraryShelf
         return made.ToString("d MMM", culture);
     }
 
+    /// <summary>
+    /// Where a recent file is, in words: "Notebooks" (with the shelf) for the library, "Opened from another app" for
+    /// the copies kept of files other apps handed over (Android), and the folder itself for anything else.
+    /// </summary>
+    public static string Where(string path, string notebookRoot, string openedFolder)
+    {
+        string folder = Path.GetDirectoryName(path) ?? "";
+        if (Same(folder, openedFolder)) return "Opened from another app";
+        if (Same(folder, notebookRoot)) return "Notebooks";
+        if (Same(Path.GetDirectoryName(folder) ?? "", notebookRoot)) return "Notebooks › " + Path.GetFileName(folder);
+        return folder;
+    }
+
+    static bool Same(string a, string b) =>
+        string.Equals(Path.TrimEndingDirectorySeparator(a), Path.TrimEndingDirectorySeparator(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
     /// <summary>The cover colours a new notebook can have, with their names.</summary>
     public static IReadOnlyList<(string Name, int Argb)> Covers => Notebooks.Covers;
 }
