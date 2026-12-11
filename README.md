@@ -243,7 +243,10 @@ first time; choose **More info → Run anyway**.
 **Sheaf Preview for Windows and Android** comes as a pre-release beside these: `SheafPreview-win-x64.zip` and an
 Android APK for phones and tablets (Android 8.0 or later). It has the notebooks and the PDF editor's writing tools,
 on the same notebooks and settings as Sheaf, and its text follows the system's text size (and bold text on Android);
-its release notes say what it does and doesn't do yet. The Android app has been run on emulated phones and tablets,
+its release notes say what it does and doesn't do yet. Its Style panel sits beside the page, or opens as a sheet from
+the bottom on a phone, for what is chosen or the tool in hand: colour (with a full colour picker and recent colours),
+width, fill, opacity, solid, dashed or dotted lines and line ends; a text box's font, size, bold, italic, underline,
+colour and alignment; and a picture's crop, rounded corners, opacity and tint. The Android app has been run on emulated phones and tablets,
 not yet on a real device.
 
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
@@ -369,8 +372,8 @@ Other command-line options: `Sheaf.exe [files…] [--tool <id>]`, for example `-
 | `src/Sheaf.Core/Scanning`, `Ocr` | Page edges, straightening and filters; writing scans; OCR and the invisible text layer |
 | `src/Sheaf.Core/Pdf`, `Rendering`, `Office` | Page operations, taking text out for redaction (`TextRemover`), stamping, compression, encryption, pictures with Skia (`Pictures`), Office conversion (`Office/BuiltIn`: Sheaf's own Word, Excel, PowerPoint and PDF to Word converters), OneNote |
 | `src/Sheaf.Core/Services` | What each platform does its own way: drawing PDF pages, OCR, handwriting, system fonts (`PlatformServices`); the Windows versions are in `Services/Windows` |
-| `src/Sheaf.Shared` | What the apps share apart from their screens: settings, history, the notebook library, undo (`EditHistory`), page operations, saving and autosave, handwriting work, finding, editor geometry, the Skia page painter (`Drawing/PageDrawing`), and the design values (palette, icons, easing, shelf layout) |
-| `src/Sheaf.UI` | Sheaf Preview's screens in Avalonia, for Windows and Android: Home, the editor (`Editor/PageCanvas`), settings |
+| `src/Sheaf.Shared` | What the apps share apart from their screens: settings, history, the notebook library, undo (`EditHistory`), page operations, saving and autosave, handwriting work, finding, editor geometry, what the Style panel offers (`Editing/StyleChoices`), the Skia page painter (`Drawing/PageDrawing`), and the design values (palette, colour maths, icons, easing, shelf layout) |
+| `src/Sheaf.UI` | Sheaf Preview's screens in Avalonia, for Windows and Android: Home, the editor (`Editor/PageCanvas`), the Style panel (`Editor/StylePanel`), settings |
 | `src/Sheaf.Desktop`, `src/Sheaf.Android` | The two Sheaf Preview apps around `Sheaf.UI` (Android's PDF renderer and "Open with" are in `Sheaf.Android`) |
 | `src/Sheaf/Shell` | The window: custom title bar with tabs |
 | `src/Sheaf/Pages` | Home, Settings, batch tool tabs; `Document` (the editor: canvas, tool rail, style bar, pen tray, layers, page strip, panels) and `Scan` |
@@ -407,6 +410,8 @@ The file list, primary button, progress, cancel, result line and Recent files co
 - PDF to OneNote was written against OneNote's documented interface but not tried on a PC with OneNote installed;
   report what happens.
 - Protect PDF uses AES-128: AES-256 PDFs don't open in Windows' built-in PDF engine or in older readers.
+- Dashed and dotted lines are set in Sheaf Preview. Sheaf 1.2 draws them and keeps them, but has no setting for
+  them yet.
 - Paths don't take line ends: turning a line or an arrow into a path (by adding a point, pulling out handles or
   closing it) drops its arrowheads.
 - Page colour and ruling apply to blank pages; pages from a PDF keep their own paper.

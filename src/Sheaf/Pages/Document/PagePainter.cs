@@ -248,7 +248,7 @@ internal static class PagePainter
                     if (item.StrokeWidth <= 0) break;
                     // A plain outline has sharp corners where the shape has; any other pen draws it in its own passes.
                     if (item.Pen == PenKind.Pen)
-                        using (Pen pen = Pen(item)) { pen.LineJoin = LineJoin.Miter; g.DrawPath(pen, outline); }
+                        using (Pen pen = Pen(item)) { pen.LineJoin = LineJoin.Miter; Dash(pen, item); g.DrawPath(pen, outline); }
                     else DrawPieces(g, item, ShapeGeometry.InkPieces(item, ShapeGeometry.PenStrokes(item), []));
                 }
                 break;
@@ -506,7 +506,13 @@ internal static class PagePainter
     {
         using Pen pen = Pen(item);
         if (item.Pen == PenKind.Pen)
-            using (GraphicsPath line = ShapeGeometry.Stroke(item).ToGdi()) g.DrawPath(pen, line);
+            using (GraphicsPath line = ShapeGeometry.Stroke(item).ToGdi())
+            using (Pen body = Pen(item))
+            {
+                // Only the body is dashed; an open arrow head stays whole.
+                Dash(body, item);
+                g.DrawPath(body, line);
+            }
         else DrawPieces(g, item, ShapeGeometry.InkPieces(item, ShapeGeometry.PenStrokes(item), []));
         using var solid = new SolidBrush(WithAlpha(item.StrokeColor, item.Opacity));
         foreach (EndMark end in ShapeGeometry.EndMarks(item))
@@ -743,6 +749,17 @@ internal static class PagePainter
         EndCap = LineCap.Round,
         LineJoin = LineJoin.Round,
     };
+
+    /// <summary>
+    /// Dashes or dots as the Avalonia app and the PDF draw them. GDI+ measures a pattern in pen widths and can't
+    /// take a dash of nothing, so a dot is a dash of a hundredth.
+    /// </summary>
+    static void Dash(Pen pen, PageObject item)
+    {
+        if (ShapeGeometry.DashIntervals(item) is not { } intervals) return;
+        pen.DashCap = DashCap.Round;
+        pen.DashPattern = [.. intervals.Select(length => Math.Max(0.01f, length / pen.Width))];
+    }
 
     static Brush? Fill(PageObject item) => item.FillColor >> 24 == 0 ? null : new SolidBrush(WithAlpha(item.FillColor, item.Opacity));
 

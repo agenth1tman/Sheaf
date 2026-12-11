@@ -77,6 +77,30 @@
     <Style Selector="e|EditorView.compact StackPanel#Zooming">
       <Setter Property="IsVisible" Value="False" />
     </Style>
+    <!-- The Style panel: docked beside the page where there is room, a sheet from the bottom on a phone. -->
+    <Style Selector="Border#StyleDock">
+      <Setter Property="Grid.Column" Value="2" />
+      <Setter Property="Background" Value="{DynamicResource Panel}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+      <Setter Property="BorderThickness" Value="1,0,0,0" />
+    </Style>
+    <Style Selector="e|EditorView.compact Border#StyleDock">
+      <Setter Property="Grid.Column" Value="1" />
+      <Setter Property="VerticalAlignment" Value="Bottom" />
+      <Setter Property="BorderThickness" Value="0,1,0,0" />
+      <Setter Property="CornerRadius" Value="12,12,0,0" />
+      <Setter Property="BoxShadow" Value="0 -4 16 0 #30000000" />
+    </Style>
+    <Style Selector="Button.swatch.more">
+      <Setter Property="Background" Value="{DynamicResource Raised}" />
+    </Style>
+    <Style Selector="e|EditorView.compact Button.swatch">
+      <Setter Property="MinWidth" Value="36" />
+      <Setter Property="MinHeight" Value="36" />
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="36" />
+      <Setter Property="CornerRadius" Value="18" />
+    </Style>
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,Auto,*,Auto">
@@ -127,6 +151,9 @@
           </Button>
           <Button x:Name="PictureButton" Classes="tool" ToolTip.Tip="Put a picture on this page" AutomationProperties.Name="Insert Picture">
             <c:Icon Shape="image" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="StyleButton" Classes="tool" ToolTip.Tip="Style: colour, width, fill, text and pictures" AutomationProperties.Name="Style">
+            <c:Icon Shape="paint" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
           </Button>
           <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
           <StackPanel x:Name="Pens" Orientation="Horizontal" Spacing="2" />
@@ -180,7 +207,7 @@
       </ScrollViewer>
     </Border>
 
-    <Grid Grid.Row="2" ColumnDefinitions="Auto,*">
+    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto">
       <Border x:Name="StripPanel" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
         <e:PageStrip x:Name="Strip" />
       </Border>
@@ -232,8 +259,12 @@
       <TextBlock x:Name="Message" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="secondary"
                  TextWrapping="Wrap" MaxWidth="420" TextAlignment="Center" />
       </Panel>
+      <Border x:Name="StyleDock" IsVisible="False">
+        <e:StylePanel x:Name="StyleBox" />
+      </Border>
     </Grid>
 
     <Border x:Name="StatusBar" Grid.Row="3" IsVisible="False" />
+    <e:CropSheet x:Name="Crop" Grid.RowSpan="4" />
   </Grid>
 </UserControl>

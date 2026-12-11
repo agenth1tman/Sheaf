@@ -231,7 +231,12 @@ public static class PageDrawing
                     if (item.StrokeWidth <= 0) break;
                     // A plain outline has sharp corners where the shape has; any other pen draws it in its own passes.
                     if (item.Pen == PenKind.Pen)
-                        using (SKPaint pen = Pen(item, SKStrokeJoin.Miter)) canvas.DrawPath(outline, pen);
+                        using (SKPaint pen = Pen(item, SKStrokeJoin.Miter))
+                        using (SKPathEffect? dash = DashOf(item))
+                        {
+                            pen.PathEffect = dash;
+                            canvas.DrawPath(outline, pen);
+                        }
                     else DrawPieces(canvas, item, ShapeGeometry.InkPieces(item, ShapeGeometry.PenStrokes(item), []));
                 }
                 break;
@@ -258,7 +263,14 @@ public static class PageDrawing
     {
         using SKPaint pen = Pen(item);
         if (item.Pen == PenKind.Pen)
-            using (SKPath line = ShapeGeometry.Stroke(item)) canvas.DrawPath(line, pen);
+            using (SKPath line = ShapeGeometry.Stroke(item))
+            using (SKPaint body = Pen(item))
+            using (SKPathEffect? dash = DashOf(item))
+            {
+                // Only the body is dashed; an open arrow head stays whole.
+                body.PathEffect = dash;
+                canvas.DrawPath(line, body);
+            }
         else DrawPieces(canvas, item, ShapeGeometry.InkPieces(item, ShapeGeometry.PenStrokes(item), []));
         using var solid = new SKPaint { IsAntialias = true, Color = WithAlpha(item.StrokeColor, item.Opacity) };
         foreach (EndMark end in ShapeGeometry.EndMarks(item))
@@ -539,6 +551,8 @@ public static class PageDrawing
     }
 
     // Colours and pens ------------------------------------------------------------------------------
+
+    static SKPathEffect? DashOf(PageObject item) => ShapeGeometry.DashIntervals(item) is { } intervals ? SKPathEffect.CreateDash(intervals, 0) : null;
 
     static SKPaint Pen(PageObject item, SKStrokeJoin join = SKStrokeJoin.Round) => new()
     {

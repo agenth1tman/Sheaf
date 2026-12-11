@@ -70,7 +70,7 @@ static class OverlayWriter
                     if (Fill(item) is { } fill) g.DrawPath(fill, ToPdf(outline));
                     if (item.StrokeWidth <= 0) break;
                     // A plain outline has sharp corners where the shape has; any other pen draws it in its own passes.
-                    if (item.Pen == PenKind.Pen) g.DrawPath(new XPen(Color(item.StrokeColor, item.Opacity), item.StrokeWidth) { LineJoin = XLineJoin.Miter }, ToPdf(outline));
+                    if (item.Pen == PenKind.Pen) g.DrawPath(Dashed(new XPen(Color(item.StrokeColor, item.Opacity), item.StrokeWidth) { LineJoin = XLineJoin.Miter }, item), ToPdf(outline));
                     else DrawPieces(g, item, ShapeGeometry.InkPieces(item, ShapeGeometry.PenStrokes(item), []));
                 }
                 break;
@@ -194,7 +194,7 @@ static class OverlayWriter
     {
         if (Pen(item) is not { } pen) return;
         if (item.Pen == PenKind.Pen)
-            using (SKPath line = ShapeGeometry.Stroke(item)) g.DrawPath(pen, ToPdf(line));
+            using (SKPath line = ShapeGeometry.Stroke(item)) g.DrawPath(Dashed(Pen(item)!, item), ToPdf(line));
         else DrawPieces(g, item, ShapeGeometry.InkPieces(item, ShapeGeometry.PenStrokes(item), []));
         var solid = new XSolidBrush(Color(item.StrokeColor, item.Opacity));
         foreach (EndMark end in ShapeGeometry.EndMarks(item))
@@ -299,6 +299,20 @@ static class OverlayWriter
         LineCap = XLineCap.Round,
         LineJoin = XLineJoin.Round,
     };
+
+    /// <summary>
+    /// The pen with the object's dashes, if it has any. PDFsharp measures a dash pattern in pen widths, so the
+    /// lengths in points are divided by the width; the ends are round, as on screen, so dots show. PDFsharp takes no
+    /// dash of nothing, so a dot is a dash of a hundredth.
+    /// </summary>
+    static XPen Dashed(XPen pen, PageObject item)
+    {
+        if (ShapeGeometry.DashIntervals(item) is not { } intervals) return pen;
+        pen.LineCap = XLineCap.Round;
+        pen.DashStyle = XDashStyle.Custom;
+        pen.DashPattern = [.. intervals.Select(length => Math.Max(0.01, length / pen.Width))];
+        return pen;
+    }
 
     static XBrush? Fill(PageObject item) => item.FillColor >> 24 == 0 ? null : new XSolidBrush(Color(item.FillColor, item.Opacity));
 

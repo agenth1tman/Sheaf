@@ -23,6 +23,9 @@ public enum MarkKind
 /// <summary>What an open line or curve ends in, at either end.</summary>
 public enum LineEnd { None, Arrow, Triangle, Dot, Bar }
 
+/// <summary>How the outline of a shape or the body of a line is drawn: whole, in dashes or in dots.</summary>
+public enum LineDash { Solid, Dashed, Dotted }
+
 /// <summary>How a pen stroke is laid down.</summary>
 public enum PenKind { Pen, Pencil, Marker, Brush, Highlighter, Crayon, PaintBrush, Watercolor, Calligraphy }
 
@@ -72,6 +75,9 @@ public sealed class PageObject
     /// <summary>The ends of lines and curves. An <see cref="MarkKind.Arrow"/> without one set ends in an arrow.</summary>
     public LineEnd StartEnd { get; set; }
     public LineEnd EndEnd { get; set; }
+
+    /// <summary>Dashes or dots along a shape's outline or a line, drawn in the plain pen; other pens stay whole.</summary>
+    public LineDash Dash { get; set; }
 
     /// <summary>How much of the circle a pie keeps, in degrees.</summary>
     public float Sweep { get; set; } = 270;

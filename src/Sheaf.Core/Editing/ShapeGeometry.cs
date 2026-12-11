@@ -311,6 +311,24 @@ public static class ShapeGeometry
     public static (LineEnd Start, LineEnd End) Ends(PageObject item) =>
         item.Kind == MarkKind.Arrow && item.StartEnd == LineEnd.None && item.EndEnd == LineEnd.None ? (LineEnd.None, LineEnd.Arrow) : (item.StartEnd, item.EndEnd);
 
+    /// <summary>
+    /// The dashes of a shape's outline or a line's body, as lengths on and off in points, or null when it is drawn
+    /// whole. Ends are round, so each dash shows a width longer than its length and a dot is a dash of nothing. Only
+    /// the plain pen dashes: the other pens draw in passes of their own. Thin lines dash as if a point wide, so the
+    /// gaps don't shrink to nothing.
+    /// </summary>
+    public static float[]? DashIntervals(PageObject item)
+    {
+        if (item.Pen != PenKind.Pen || item.StrokeWidth <= 0) return null;
+        float unit = Math.Max(1, item.StrokeWidth);
+        return item.Dash switch
+        {
+            LineDash.Dashed => [3 * unit, 3 * unit],
+            LineDash.Dotted => [0, 2 * unit],
+            _ => null,
+        };
+    }
+
     static float HeadLength(PageObject item) => 3.2f * Math.Max(2, item.StrokeWidth) + 4;
 
     /// <summary>The figures at the two ends of a line or curve.</summary>
