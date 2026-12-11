@@ -15,7 +15,7 @@ namespace Sheaf.UI.Editor;
 /// One finger or the mouse wheel scrolls, two fingers pinch to zoom; a pen always writes, and fingers write too
 /// until a pen has been used (then they only scroll, so a resting palm draws nothing).
 /// </summary>
-public sealed class PageCanvas : Control
+public sealed partial class PageCanvas : Control
 {
     const double Gap = 16;
     public const double MinimumZoom = 0.25, MaximumZoom = 6;
@@ -39,7 +39,21 @@ public sealed class PageCanvas : Control
 
     // Settings -----------------------------------------------------------------------------------------
 
-    public EditTool Tool { get; set; } = EditTool.Draw;
+    /// <summary>What a press on the page does. Leaving the Path Pen ends the path it was placing; leaving Vertex Select lets its points go.</summary>
+    public EditTool Tool
+    {
+        get => _tool;
+        set
+        {
+            if (value == _tool) return;
+            if (_tool == EditTool.PenPath && _penPath.IsActive) FinishPenPath(closed: false);
+            if (_tool == EditTool.VertexSelect) _anchors.Clear();
+            _tool = value;
+            InvalidateVisual();
+        }
+    }
+
+    EditTool _tool = EditTool.Draw;
 
     /// <summary>The styles new objects are made in; the pen's colour, width and kind are in <see cref="Shared.Editing.ToolStyles.Ink"/>.</summary>
     public ToolStyles ToolStyles { get; set; } = new(PageDrawing.TextWidth);
@@ -105,6 +119,9 @@ public sealed class PageCanvas : Control
         _images.Ready += OnImageReady;
         _pictures.Clear();
         _selection.Clear();
+        _anchors.Clear();
+        _penPath.Cancel();
+        _penPreview = null;
         _fitWidth = true;
         Lay();
         InvalidateVisual();
@@ -116,6 +133,7 @@ public sealed class PageCanvas : Control
         _document = document;
         _pictures.Clear();
         _selection.Clear();
+        _anchors.Clear();
         SelectionChanged?.Invoke(this, EventArgs.Empty);
         Lay();
         InvalidateVisual();
@@ -299,19 +317,23 @@ public sealed class PageCanvas : Control
                 placed.Add(new PlacedPicture(kept.Picture, PageToCanvas(i), new SKRect((float)shown.Left, (float)shown.Top, (float)shown.Right, (float)shown.Bottom)));
             }
         PlacedPicture? live = null;
-        if (_live is not null || _moving.Count > 0)
+        // What is being drawn, the path the Path Pen is placing, or what is being moved, drawn over the pages.
+        PageObject? drawn = _live ?? _penPreview;
+        if (drawn is not null || _moving.Count > 0)
         {
-            int page = _live is not null ? _livePage : _selectionPage;
+            int page = _live is not null ? _livePage : _penPreview is not null ? _penPath.Page : _selectionPage;
             if (page >= 0 && page < _pages.Count)
             {
                 PageEntry entry = _document!.Pages[page];
-                IEnumerable<PageObject> items = _live is not null ? [_live] : _moving;
+                IEnumerable<PageObject> items = drawn is not null ? [drawn] : _moving;
                 live = new PlacedPicture(PageDrawing.RecordLive(items, new SKRect(-entry.Width, -entry.Height, entry.Width * 2, entry.Height * 2)), PageToCanvas(page), SKRect.Empty);
             }
         }
         context.Custom(new PagesDrawing(new Rect(Bounds.Size), background, placed, live));
         DrawFound(context);
-        DrawSelection(context);
+        if (Tool == EditTool.VertexSelect) DrawPoints(context);
+        else DrawSelection(context);
+        DrawPenPath(context);
         DrawLoop(context);
     }
 
@@ -322,8 +344,13 @@ public sealed class PageCanvas : Control
     {
         if (SelectionBox() is not { } rect) return;
         context.DrawRectangle(SelectionFill, SelectionPen, rect, 4, 4);
-        // Corner handles to resize with; bigger for fingers.
+        // Corner handles to resize with; bigger for fingers. A line or curve has handles on its points instead.
         if (_selection.All(item => item.Locked)) return;
+        if (LineHandles() is { } points)
+        {
+            DrawLineHandles(context, points);
+            return;
+        }
         foreach (Point corner in Corners(rect))
             context.DrawEllipse(Brushes.White, SelectionPen, corner, HandleRadius, HandleRadius);
     }
@@ -435,7 +462,12 @@ public sealed class PageCanvas : Control
 
     // Input ------------------------------------------------------------------------------------------------
 
-    enum Gesture { None, Writing, Erasing, Moving, Resizing, Creating, Choosing, Panning, Pinching, PlacingText }
+    enum Gesture
+    {
+        None, Writing, Erasing, Moving, Resizing, Creating, Choosing, Panning, Pinching, PlacingText,
+        // The vector tools: pulling the Path Pen's handles, Vertex Select's points, handles and box, a line's own handles.
+        PenHandle, Points, PointHandle, PickingPoints, LineHandle,
+    }
 
     Gesture _gesture;
     (int Page, Gdi.PointF At) _textAt;
@@ -496,11 +528,14 @@ public sealed class PageCanvas : Control
         }
         e.Pointer.Capture(this);
         bool eraserEnd = point.Properties.IsEraser;
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         if (eraserEnd || Tool is EditTool.EraseArea or EditTool.EraseStroke) StartErasing(page, at, whole: Tool == EditTool.EraseStroke && !eraserEnd);
         else if (Tool is EditTool.Select or EditTool.Lasso)
         {
-            if (!StartResizing(point.Position)) StartSelecting(page, at, e.ClickCount);
+            if (!StartLineHandle(point.Position, e.ClickCount) && !StartResizing(point.Position)) StartSelecting(page, at, e.ClickCount);
         }
+        else if (Tool == EditTool.PenPath) PenPress(page, at, point.Position, e.ClickCount, shift);
+        else if (Tool == EditTool.VertexSelect) VertexPress(page, at, point.Position, e.ClickCount, shift, e.KeyModifiers.HasFlag(KeyModifiers.Alt));
         else if (Tool == EditTool.Text)
         {
             // Placed when the pen or finger lifts: Avalonia gives a tapped control focus then, which would take it
@@ -508,7 +543,10 @@ public sealed class PageCanvas : Control
             _gesture = Gesture.PlacingText;
             _textAt = (page, at);
         }
-        else if (IsShapeTool(Tool)) StartCreating(page, at);
+        else if (IsShapeTool(Tool))
+        {
+            if (!StartLineHandle(point.Position, e.ClickCount)) StartCreating(page, at);
+        }
         else StartWriting(page, at, point.Properties.Pressure);
     }
 
@@ -532,8 +570,36 @@ public sealed class PageCanvas : Control
                 _panFrom = point.Position;
                 break;
             case Gesture.Writing:
+                if (_snapped)
+                {
+                    // Snapped to a line or curve: its far end follows the pen until it lifts.
+                    if (_live is not null) CurveEditing.FollowEnd(_live, ToPagePoint(_livePage, point.Position));
+                    InvalidateVisual();
+                    break;
+                }
                 // Every point the device reported since the last move, so fast writing stays smooth.
                 foreach (PointerPoint step in e.GetIntermediatePoints(this)) AddPoint(step.Position, step.Properties.Pressure);
+                HoldMoved(point.Position);
+                InvalidateVisual();
+                break;
+            case Gesture.PenHandle:
+                PullPenHandle(point.Position, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                break;
+            case Gesture.Points:
+                DragPoints(point.Position, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                break;
+            case Gesture.PointHandle:
+                DragPointHandle(point.Position, e.KeyModifiers.HasFlag(KeyModifiers.Shift), e.KeyModifiers.HasFlag(KeyModifiers.Alt));
+                break;
+            case Gesture.LineHandle:
+                DragLineHandle(point.Position, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+                break;
+            case Gesture.PickingPoints:
+                ExtendChoosing(ToPagePoint(_livePage, point.Position));
+                break;
+            case Gesture.None when Tool == EditTool.PenPath && _penPath.IsActive:
+                // The next piece follows the pointer, dashed, until the next press puts it down.
+                _penPointer = point.Position;
                 InvalidateVisual();
                 break;
             case Gesture.Erasing:
@@ -569,6 +635,10 @@ public sealed class PageCanvas : Control
             case Gesture.Creating: FinishCreating(); break;
             case Gesture.Choosing: FinishChoosing(); break;
             case Gesture.PlacingText: PlaceText(_textAt.Page, _textAt.At); break;
+            case Gesture.PenHandle: InvalidateVisual(); break;
+            case Gesture.Points or Gesture.PointHandle: FinishPointDrag(); break;
+            case Gesture.LineHandle: FinishLineHandle(); break;
+            case Gesture.PickingPoints: FinishPickingPoints(); break;
         }
         if (_gesture == Gesture.Pinching && _touches.Count == 1)
         {
@@ -590,6 +660,9 @@ public sealed class PageCanvas : Control
         else if (_gesture == Gesture.Resizing) FinishResizing();
         else if (_gesture == Gesture.Creating) FinishCreating();
         else if (_gesture == Gesture.Choosing) FinishChoosing();
+        else if (_gesture is Gesture.Points or Gesture.PointHandle) FinishPointDrag();
+        else if (_gesture == Gesture.LineHandle) FinishLineHandle();
+        else if (_gesture == Gesture.PickingPoints) FinishPickingPoints();
         _gesture = Gesture.None;
     }
 
@@ -607,6 +680,8 @@ public sealed class PageCanvas : Control
         if (_gesture == Gesture.Writing)
         {
             _live = null;
+            _snapped = false;
+            _holdTimer.Stop();
             InvalidateVisual();
         }
         else if (_gesture == Gesture.Erasing) FinishErasing();
@@ -652,6 +727,7 @@ public sealed class PageCanvas : Control
         _livePage = page;
         _last = at;
         _gesture = Gesture.Writing;
+        StartHold();
         InvalidateVisual();
     }
 
@@ -672,9 +748,20 @@ public sealed class PageCanvas : Control
     void FinishWriting()
     {
         PageObject? item = _live;
+        bool snapped = _snapped;
         _live = null;
+        _snapped = false;
+        _holdTimer.Stop();
         _gesture = Gesture.None;
         if (item is null || _document is null || _livePage < 0 || _livePage >= _document.Pages.Count) return;
+        if (snapped)
+        {
+            // The shape the stroke snapped to goes on the page instead of the stroke.
+            BeforeChange?.Invoke(this, EventArgs.Empty);
+            _document.Pages[_livePage].Objects.Add(item);
+            Done(_livePage);
+            return;
+        }
         // A tap leaves a dot: a stroke of one point is given a second one beside it.
         if (item.Strokes[0].Count == 1)
         {
@@ -815,6 +902,8 @@ public sealed class PageCanvas : Control
         _gesture = Gesture.Moving;
         _moveFrom = at;
         _changeStarted = false;
+        // A tap on a curve that was chosen already puts a point on it there (a drag moves it, as anything).
+        _tapAddsCurvePoint = onSelection && _selection is [{ Kind: MarkKind.Spline or MarkKind.Curve, Locked: false } curve] && hit == curve;
     }
 
     // Choosing with a box or a loop --------------------------------------------------------------------------
@@ -863,7 +952,7 @@ public sealed class PageCanvas : Control
 
     void DrawLoop(DrawingContext context)
     {
-        if (_gesture != Gesture.Choosing || _loop.Count < 2 || _livePage < 0 || _livePage >= _pages.Count) return;
+        if (_gesture is not (Gesture.Choosing or Gesture.PickingPoints) || _loop.Count < 2 || _livePage < 0 || _livePage >= _pages.Count) return;
         SKMatrix place = PageToCanvas(_livePage);
         var geometry = new StreamGeometry();
         using (StreamGeometryContext g = geometry.Open())
@@ -900,7 +989,13 @@ public sealed class PageCanvas : Control
     void FinishMoving()
     {
         _gesture = Gesture.None;
-        if (!_changeStarted) return;
+        if (!_changeStarted)
+        {
+            if (_tapAddsCurvePoint && _selection is [var curve]) AddCurvePoint(curve, _moveFrom);
+            _tapAddsCurvePoint = false;
+            return;
+        }
+        _tapAddsCurvePoint = false;
         _moving.Clear();
         Done(_selectionPage);
     }
@@ -979,7 +1074,7 @@ public sealed class PageCanvas : Control
     // Shapes, lines and text ---------------------------------------------------------------------------------
 
     public static bool IsShapeTool(EditTool tool) => tool is EditTool.Rectangle or EditTool.Ellipse or EditTool.Triangle or EditTool.SemiCircle
-        or EditTool.Pie or EditTool.Heart or EditTool.Star or EditTool.Parallelogram or EditTool.Line or EditTool.Arrow;
+        or EditTool.Pie or EditTool.Heart or EditTool.Star or EditTool.Parallelogram or EditTool.Line or EditTool.Arrow or EditTool.Curve;
 
     Gdi.PointF _createFrom;
 
@@ -989,6 +1084,7 @@ public sealed class PageCanvas : Control
         _live = ToolStyles.Create(Tool);
         _live.Bounds = new Gdi.RectangleF(at, Gdi.SizeF.Empty);
         if (Tool is EditTool.Line or EditTool.Arrow) _live.Strokes = [[at, at]];
+        if (Tool == EditTool.Curve) _live.Strokes = [CurveEditing.Straight(at, at)];
         _livePage = page;
         _createFrom = at;
         _gesture = Gesture.Creating;
@@ -1001,6 +1097,12 @@ public sealed class PageCanvas : Control
         {
             _live.Strokes[0][1] = square ? EditorGeometry.Snap45(_createFrom, point) : point;
             _live.FitToStrokes();
+        }
+        else if (Tool == EditTool.Curve)
+        {
+            // Drawn straight; dragging its middle point bends it afterwards.
+            _live.Strokes = [CurveEditing.Straight(_createFrom, square ? EditorGeometry.Snap45(_createFrom, point) : point)];
+            ShapeGeometry.Fit(_live);
         }
         else
         {
@@ -1063,6 +1165,7 @@ public sealed class PageCanvas : Control
 
     public void ClearSelection()
     {
+        _anchors.Clear();
         if (_selection.Count == 0) return;
         _selection.Clear();
         _selectionPage = -1;
@@ -1164,6 +1267,12 @@ public sealed class PageCanvas : Control
     public void DeleteSelection()
     {
         if (_document is null || _selection.Count == 0 || _selectionPage < 0) return;
+        // With Vertex Select, the points picked go rather than the whole object.
+        if (Tool == EditTool.VertexSelect && _anchors.Count > 0)
+        {
+            DeletePoints();
+            return;
+        }
         BeforeChange?.Invoke(this, EventArgs.Empty);
         foreach (PageObject item in _selection) _document.Pages[_selectionPage].Objects.Remove(item);
         int page = _selectionPage;
@@ -1177,9 +1286,21 @@ public sealed class PageCanvas : Control
     {
         base.OnKeyDown(e);
         if (e.Handled) return;
-        if (e.Key is Key.Delete or Key.Back && _selection.Count > 0)
+        if (e.Key is Key.Enter or Key.Escape && _penPath.IsActive)
+        {
+            // Enter or Escape ends the path the Path Pen is placing, open.
+            FinishPenPath(closed: false);
+            e.Handled = true;
+        }
+        else if (e.Key is Key.Delete or Key.Back && _selection.Count > 0)
         {
             DeleteSelection();
+            e.Handled = true;
+        }
+        else if (e.Key == Key.Escape && _anchors.Count > 0)
+        {
+            _anchors.Clear();
+            InvalidateVisual();
             e.Handled = true;
         }
         else if (e.Key == Key.Escape && _selection.Count > 0)

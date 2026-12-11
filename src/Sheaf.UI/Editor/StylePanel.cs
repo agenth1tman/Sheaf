@@ -46,6 +46,9 @@ public sealed class StylePanel : UserControl
     readonly ComboBox _startEnd = Ends(), _endEnd = Ends();
     readonly Grid _ends;
     readonly Button _crop = new() { HorizontalAlignment = HorizontalAlignment.Left };
+    readonly ComboBox _pen = new() { HorizontalAlignment = HorizontalAlignment.Stretch, ItemsSource = PenKinds.All.Select(kind => kind.Name).ToList() };
+    readonly StackPanel _pens;
+    readonly StyleSlider _sweep = new("Sweep", 10, 350, 5, degrees => $"{degrees:0}°", (now, step) => Math.Clamp(Math.Round(now / 15) * 15 + step * 15, 10, 350));
     StyleFamily _family = (StyleFamily)(-1);
     PageObject? _source;
     bool _syncing;
@@ -98,6 +101,15 @@ public sealed class StylePanel : UserControl
         _ends.Children.Add(Place(_startEnd, 2, 0));
         _ends.Children.Add(Place(_endEnd, 2, 2));
 
+        // A shape, line or drawing in any of the pens: a circle drawn in pencil stays pencil.
+        AutomationProperties.SetName(_pen, "Pen Kind");
+        _pen.SelectionChanged += (_, _) =>
+        {
+            if (_pen.SelectedIndex >= 0) Edit(item => item.Pen = PenKinds.All[_pen.SelectedIndex].Pen);
+        };
+        _pens = new StackPanel { Spacing = 8, Children = { Caption("Pen"), _pen } };
+        _sweep.Moved += (_, move) => Edit(item => { if (item.Kind == MarkKind.Pie) item.Sweep = (float)move.Value; }, move.Session);
+
         _crop.Content = new StackPanel
         {
             Orientation = Orientation.Horizontal,
@@ -120,13 +132,13 @@ public sealed class StylePanel : UserControl
         {
             Spacing = 18,
             Margin = new Thickness(14, 4, 14, 18),
-            Children = { _nothing, _text, _colour, _fill, _width, _dashes, _ends, _corners, _opacity, _tint, _crop },
+            Children = { _nothing, _text, _colour, _fill, _pens, _width, _dashes, _ends, _sweep, _corners, _opacity, _tint, _crop },
         };
         // Escape (and Android's Back, which comes as Escape) leaves the panel even from a slider, which would
         // otherwise keep it; an open list closes first, as usual.
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key != Avalonia.Input.Key.Escape || _font.IsDropDownOpen || _startEnd.IsDropDownOpen || _endEnd.IsDropDownOpen) return;
+            if (e.Key != Avalonia.Input.Key.Escape || _font.IsDropDownOpen || _startEnd.IsDropDownOpen || _endEnd.IsDropDownOpen || _pen.IsDropDownOpen) return;
             e.Handled = true;
             Escaped?.Invoke(this, EventArgs.Empty);
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
@@ -179,8 +191,12 @@ public sealed class StylePanel : UserControl
         _opacity.IsVisible = sections.Opacity;
         _tint.IsVisible = sections.Tint;
         _crop.IsVisible = sections.Crop;
+        _pens.IsVisible = sections.PenKind;
+        _sweep.IsVisible = sections.Sweep;
         if (source is not null)
         {
+            _pen.SelectedIndex = PenKinds.All.Select(kind => kind.Pen).ToList().IndexOf(source.Pen);
+            _sweep.Show(source.Sweep);
             _colour.Show(source.StrokeColor);
             _fill.Show(source.FillColor);
             _tint.Show(source.Tint);

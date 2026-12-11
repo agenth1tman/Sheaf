@@ -28,8 +28,14 @@ public sealed record StyleSections(StyleFamily Family, string Title)
     public bool Tint { get; init; }
     public bool Crop { get; init; }
 
+    /// <summary>The kind of pen a shape, a line or a drawing is drawn in: a circle in pencil stays pencil.</summary>
+    public bool PenKind { get; init; }
+
+    /// <summary>How much of the circle a pie keeps.</summary>
+    public bool Sweep { get; init; }
+
     /// <summary>True when nothing in the panel applies.</summary>
-    public bool Nothing => !(Colour || Fill || Width || Opacity || Corners || Dash || Ends || Text || Tint || Crop);
+    public bool Nothing => !(Colour || Fill || Width || Opacity || Corners || Dash || Ends || Text || Tint || Crop || PenKind || Sweep);
 }
 
 public static class StyleChoices
@@ -63,7 +69,11 @@ public static class StyleChoices
     public static bool AppliesToSelection(IReadOnlyList<PageObject> selection, StyleFamily family) =>
         selection.Count > 0 && family != StyleFamily.None && selection.All(item => ToolStyles.FamilyOf(item.Kind) == family);
 
-    public static StyleSections Sections(IReadOnlyList<PageObject> selection, EditTool tool, PageObject? typing)
+    /// <summary>
+    /// The parts of the panel that apply; <paramref name="toolPen"/> is the pen the tool's style draws in, for when
+    /// nothing is chosen.
+    /// </summary>
+    public static StyleSections Sections(IReadOnlyList<PageObject> selection, EditTool tool, PageObject? typing, PenKind toolPen = Core.Editing.PenKind.Pen)
     {
         StyleFamily family = FamilyOf(selection, tool, typing);
         bool chosen = selection.Count > 0 && typing is null;
@@ -72,7 +82,7 @@ public static class StyleChoices
             : family == StyleFamily.None ? "" : ToolName(tool);
         bool text = family == StyleFamily.Text, shape = family == StyleFamily.Shape, line = family == StyleFamily.Line, image = family == StyleFamily.Image;
         IEnumerable<PageObject> shown = chosen ? selection : [];
-        bool plainPen = chosen ? selection.All(item => item.Pen == PenKind.Pen) : true;
+        bool plainPen = chosen ? selection.All(item => item.Pen == Core.Editing.PenKind.Pen) : toolPen == Core.Editing.PenKind.Pen;
         bool rounded = text || image || (shape && (chosen
             ? selection.All(item => item.Kind is MarkKind.Rectangle or MarkKind.Polygon or MarkKind.Star or MarkKind.Parallelogram)
             : tool is EditTool.Rectangle or EditTool.Triangle or EditTool.Star or EditTool.Parallelogram));
@@ -93,6 +103,9 @@ public static class StyleChoices
             Text = text,
             Tint = image && chosen,
             Crop = image && selection.Count == 1 && typing is null && selection[0].ImageData is { Length: > 0 },
+            // The pen's kind is in the tool row too; here it also goes to shapes, lines and drawings chosen on the page.
+            PenKind = shape || line || family == StyleFamily.Ink,
+            Sweep = shape && (chosen ? selection.All(item => item.Kind == MarkKind.Pie) : tool == EditTool.Pie),
         };
     }
 

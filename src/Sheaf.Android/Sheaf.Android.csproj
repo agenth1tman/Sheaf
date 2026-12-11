@@ -8,10 +8,10 @@
     <RootNamespace>Sheaf.Android</RootNamespace>
     <ApplicationId>io.github.agenth1tman.sheaf</ApplicationId>
     <ApplicationTitle>Sheaf</ApplicationTitle>
-    <ApplicationVersion>2</ApplicationVersion>
+    <ApplicationVersion>3</ApplicationVersion>
     <!-- A preview of the next version, beside the WinForms 1.2 releases. -->
-    <Version>2.0.0-preview.2</Version>
-    <ApplicationDisplayVersion>2.0.0-preview.2</ApplicationDisplayVersion>
+    <Version>2.0.0-preview.3</Version>
+    <ApplicationDisplayVersion>2.0.0-preview.3</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <!-- Marshal methods leave Java callbacks unbound after an incremental build (the app dies at start with
          UnsatisfiedLinkError), so callbacks are registered at run time instead. -->
@@ -22,6 +22,9 @@
     <PublishTrimmed>true</PublishTrimmed>
     <RunAOTCompilation>true</RunAOTCompilation>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <!-- The Android runtimes come from the Android SDK. Since .NET SDK 10.0.4xx a trimmed app also gets the build
+         machine's own runtime (win-x64) added for publishing, which has no Android packs to restore. -->
+    <UseDefaultPublishRuntimeIdentifier>false</UseDefaultPublishRuntimeIdentifier>
   </PropertyGroup>
 
   <ItemGroup>

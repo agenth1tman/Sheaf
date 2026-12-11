@@ -246,8 +246,11 @@ on the same notebooks and settings as Sheaf, and its text follows the system's t
 its release notes say what it does and doesn't do yet. Its Style panel sits beside the page, or opens as a sheet from
 the bottom on a phone, for what is chosen or the tool in hand: colour (with a full colour picker and recent colours),
 width, fill, opacity, solid, dashed or dotted lines and line ends; a text box's font, size, bold, italic, underline,
-colour and alignment; and a picture's crop, rounded corners, opacity and tint. The Android app has been run on emulated phones and tablets,
-not yet on a real device.
+colour and alignment; and a picture's crop, rounded corners, opacity and tint. Shapes, lines and drawings can be in
+any of the nine pens, and a pie's sweep is set there too. Its shapes and vector tools match Sheaf's: every shape,
+lines with chosen ends, curves through points (drag a point to bend one, tap a chosen curve to add a point), the
+Path Pen, Vertex Select (press Select again, twice, or D) and hold to snap. The Android app has been run on emulated
+phones and tablets, not yet on a real device.
 
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
 choose otherwise. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an
@@ -372,7 +375,7 @@ Other command-line options: `Sheaf.exe [files…] [--tool <id>]`, for example `-
 | `src/Sheaf.Core/Scanning`, `Ocr` | Page edges, straightening and filters; writing scans; OCR and the invisible text layer |
 | `src/Sheaf.Core/Pdf`, `Rendering`, `Office` | Page operations, taking text out for redaction (`TextRemover`), stamping, compression, encryption, pictures with Skia (`Pictures`), Office conversion (`Office/BuiltIn`: Sheaf's own Word, Excel, PowerPoint and PDF to Word converters), OneNote |
 | `src/Sheaf.Core/Services` | What each platform does its own way: drawing PDF pages, OCR, handwriting, system fonts (`PlatformServices`); the Windows versions are in `Services/Windows` |
-| `src/Sheaf.Shared` | What the apps share apart from their screens: settings, history, the notebook library, undo (`EditHistory`), page operations, saving and autosave, handwriting work, finding, editor geometry, what the Style panel offers (`Editing/StyleChoices`), the Skia page painter (`Drawing/PageDrawing`), and the design values (palette, colour maths, icons, easing, shelf layout) |
+| `src/Sheaf.Shared` | What the apps share apart from their screens: settings, history, the notebook library, undo (`EditHistory`), page operations, saving and autosave, handwriting work, finding, editor geometry, what the Style panel offers (`Editing/StyleChoices`), the Path Pen, Vertex Select, curve points and hold to snap (`Editing/VectorEditing`), the Skia page painter (`Drawing/PageDrawing`), and the design values (palette, colour maths, icons, easing, shelf layout) |
 | `src/Sheaf.UI` | Sheaf Preview's screens in Avalonia, for Windows and Android: Home, the editor (`Editor/PageCanvas`), the Style panel (`Editor/StylePanel`), settings |
 | `src/Sheaf.Desktop`, `src/Sheaf.Android` | The two Sheaf Preview apps around `Sheaf.UI` (Android's PDF renderer and "Open with" are in `Sheaf.Android`) |
 | `src/Sheaf/Shell` | The window: custom title bar with tabs |
@@ -424,6 +427,8 @@ The file list, primary button, progress, cancel, result line and Recent files co
 - Sheaf Preview for Android has run on Android 14 emulators (a phone and a tablet), not on a real device: pen
   pressure, palm rejection with a real hand, a mouse on an Android tablet, and the speed of real hardware are
   untested.
+- In Sheaf Preview, opening or closing a path that is already drawn, and adding points from a menu, wait for its
+  right-click and long-press menu; a double tap on a point turns it smooth or back into a corner.
 - While you type in a text box, a fraction shows as a raised top and a lowered bottom; it stacks on the page once you
   finish typing.
 

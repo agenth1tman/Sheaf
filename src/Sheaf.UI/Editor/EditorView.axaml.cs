@@ -65,7 +65,13 @@ public partial class EditorView : UserControl
         UndoButton.Click += (_, _) => Undo();
         RedoButton.Click += (_, _) => Redo();
         SaveButton.Click += async (_, _) => await SaveAsync(quiet: false);
-        SelectTool.Click += (_, _) => Choose(Canvas.Tool == EditTool.Select ? EditTool.Lasso : EditTool.Select);
+        // Pressed again, Select becomes the lasso, then Vertex Select, then Select again.
+        SelectTool.Click += (_, _) => Choose(Canvas.Tool switch
+        {
+            EditTool.Select => EditTool.Lasso,
+            EditTool.Lasso => EditTool.VertexSelect,
+            _ => EditTool.Select,
+        });
         HandTool.Click += (_, _) => Choose(EditTool.Hand);
         PenTool.Click += (_, _) => Choose(EditTool.Draw);
         EraserTool.Click += (_, _) => Choose(Canvas.Tool == EditTool.EraseArea ? EditTool.EraseStroke : EditTool.EraseArea);
@@ -228,13 +234,19 @@ public partial class EditorView : UserControl
     {
         if (TextEditor.IsVisible) HideTextEditor();
         Canvas.Tool = tool;
-        if (PageCanvas.IsShapeTool(tool)) _shape = tool;
+        if (InShapes(tool)) _shape = tool;
         TextTool.Classes.Set("chosen", tool == EditTool.Text);
-        ShapeTool.Classes.Set("chosen", PageCanvas.IsShapeTool(tool));
+        ShapeTool.Classes.Set("chosen", InShapes(tool));
         ShapeIcon.Shape = ShapeIconOf(_shape);
-        if (tool is not (EditTool.Select or EditTool.Lasso)) Canvas.ClearSelection();
-        SelectTool.Classes.Set("chosen", tool is EditTool.Select or EditTool.Lasso);
-        SelectIcon.Shape = tool == EditTool.Lasso ? "lasso" : "select";
+        if (tool is not (EditTool.Select or EditTool.Lasso or EditTool.VertexSelect)) Canvas.ClearSelection();
+        SelectTool.Classes.Set("chosen", tool is EditTool.Select or EditTool.Lasso or EditTool.VertexSelect);
+        SelectIcon.Shape = tool switch { EditTool.Lasso => "lasso", EditTool.VertexSelect => "vertex-select", _ => "select" };
+        ToolTip.SetTip(SelectTool, tool switch
+        {
+            EditTool.Lasso => "Lasso (Q): press again for Vertex Select",
+            EditTool.VertexSelect => "Vertex Select (D): moves the points of a shape or line; press again for Select",
+            _ => "Select (V): press again for the lasso",
+        });
         HandTool.Classes.Set("chosen", tool == EditTool.Hand);
         PenTool.Classes.Set("chosen", tool == EditTool.Draw);
         EraserTool.Classes.Set("chosen", tool is EditTool.EraseArea or EditTool.EraseStroke);
@@ -246,18 +258,28 @@ public partial class EditorView : UserControl
 
     static readonly (EditTool Tool, string Name)[] Shapes =
     [
-        (EditTool.Rectangle, "Rectangle"), (EditTool.Ellipse, "Ellipse"), (EditTool.Triangle, "Triangle"), (EditTool.Star, "Star"),
-        (EditTool.Heart, "Heart"), (EditTool.Line, "Line"), (EditTool.Arrow, "Arrow"),
+        (EditTool.Rectangle, "Rectangle (R)"), (EditTool.Ellipse, "Ellipse (O)"), (EditTool.Triangle, "Triangle (Y)"),
+        (EditTool.SemiCircle, "Semicircle"), (EditTool.Pie, "Pie"), (EditTool.Parallelogram, "Parallelogram"),
+        (EditTool.Star, "Star"), (EditTool.Heart, "Heart"),
+        (EditTool.Line, "Line (L)"), (EditTool.Arrow, "Arrow (A)"), (EditTool.Curve, "Curve (C)"), (EditTool.PenPath, "Path Pen (B)"),
     ];
+
+    /// <summary>The tools the Shapes button holds: the shapes, lines and curves, and the Path Pen.</summary>
+    static bool InShapes(EditTool tool) => PageCanvas.IsShapeTool(tool) || tool == EditTool.PenPath;
 
     static string ShapeIconOf(EditTool tool) => tool switch
     {
         EditTool.Ellipse => "ellipse",
         EditTool.Triangle => "triangle",
+        EditTool.SemiCircle => "semicircle",
+        EditTool.Pie => "pie",
+        EditTool.Parallelogram => "parallelogram",
         EditTool.Star => "star",
         EditTool.Heart => "heart",
         EditTool.Line => "line",
         EditTool.Arrow => "arrow",
+        EditTool.Curve => "curve",
+        EditTool.PenPath => "pen-path",
         _ => "rect",
     };
 
@@ -283,7 +305,7 @@ public partial class EditorView : UserControl
     void ShowShapes()
     {
         // The shape used last is chosen at once; the menu offers the others.
-        if (!PageCanvas.IsShapeTool(Canvas.Tool))
+        if (!InShapes(Canvas.Tool))
         {
             Choose(_shape);
             return;
@@ -550,7 +572,8 @@ public partial class EditorView : UserControl
     {
         if (!StyleDock.IsVisible) return;
         IReadOnlyList<PageObject> selection = Canvas.Selection;
-        _sections = StyleChoices.Sections(selection, Canvas.Tool, _typing);
+        PenKind toolPen = _styles.TemplateOf(ToolStyles.FamilyOf(Canvas.Tool))?.Pen ?? PenKind.Pen;
+        _sections = StyleChoices.Sections(selection, Canvas.Tool, _typing, toolPen);
         StyleBox.Show(_sections, StyleChoices.SourceOf(selection, Canvas.Tool, _typing, _styles));
     }
 
@@ -578,7 +601,7 @@ public partial class EditorView : UserControl
         else if (sections.Family == StyleFamily.Ink && Canvas.Tool == EditTool.Draw)
         {
             PageObject ink = _styles.Ink;
-            _presets[_preset] = _presets[_preset] with { Color = ink.StrokeColor, Width = ink.StrokeWidth, Opacity = ink.Opacity };
+            _presets[_preset] = _presets[_preset] with { Color = ink.StrokeColor, Width = ink.StrokeWidth, Opacity = ink.Opacity, Kind = ink.Pen };
             PenPresets.Save(_presets);
             BuildPens();
             UsePreset(_preset);
@@ -792,7 +815,14 @@ public partial class EditorView : UserControl
             case Key.P: Choose(EditTool.Draw); break;
             case Key.E: Choose(Canvas.Tool == EditTool.EraseArea ? EditTool.EraseStroke : EditTool.EraseArea); break;
             case Key.T: Choose(EditTool.Text); break;
-            case Key.R: Choose(_shape); break;
+            case Key.R: Choose(EditTool.Rectangle); break;
+            case Key.O: Choose(EditTool.Ellipse); break;
+            case Key.Y: Choose(EditTool.Triangle); break;
+            case Key.L: Choose(EditTool.Line); break;
+            case Key.A: Choose(EditTool.Arrow); break;
+            case Key.C: Choose(EditTool.Curve); break;
+            case Key.B: Choose(EditTool.PenPath); break;
+            case Key.D: Choose(EditTool.VertexSelect); break;
             case >= Key.D1 and <= Key.D5:
                 UsePreset(e.Key - Key.D1);
                 Choose(EditTool.Draw);
