@@ -147,6 +147,103 @@ public class ShapeTests
         Assert.Equal(MarkKind.Star, ShapeRecognizer.Recognize(Ink(points))?.Kind);
     }
 
+    /// <summary>
+    /// A circle or ellipse drawn the way hands draw them: begun anywhere, lumpy (the radius swells and dips a little
+    /// round the loop), a little egg-shaped, slanted, faster in some places than others, and ending a bit short of
+    /// the start or running on past it.
+    /// </summary>
+    static List<PointF> HandLoop(int seed, float aspect = 1)
+    {
+        var random = new Random(seed);
+        float R() => (float)random.NextDouble();
+        float r = 40 + 60 * R(), start = R() * MathF.Tau, tilt = (R() - 0.5f) * 0.6f;
+        float lump2 = (R() - 0.5f) * 0.12f, lump3 = (R() - 0.5f) * 0.1f, egg = (R() - 0.5f) * 0.12f, p2 = R() * MathF.Tau, p3 = R() * MathF.Tau;
+        float end = MathF.Tau + (R() - 0.3f) * 0.9f;
+        var points = new List<PointF>();
+        for (float a = 0; a < end; a += 0.04f + 0.08f * R())
+        {
+            float t = start + a;
+            float reach = r * (1 + lump2 * MathF.Sin(2 * t + p2) + lump3 * MathF.Sin(3 * t + p3) + egg * MathF.Sin(t));
+            float x = reach * MathF.Cos(t), y = reach * aspect * MathF.Sin(t);
+            points.Add(new PointF(200 + x * MathF.Cos(tilt) - y * MathF.Sin(tilt) + R() - 0.5f, 200 + x * MathF.Sin(tilt) + y * MathF.Cos(tilt) + R() - 0.5f));
+        }
+        return points;
+    }
+
+    [Fact]
+    public void HandDrawnCirclesAreCirclesNotHearts()
+    {
+        // Each loop is drawn by a made-up hand; every one of them should come out round, never as a heart or star.
+        var wrong = new List<string>();
+        for (int seed = 1; seed <= 60; seed++)
+        {
+            MarkKind? kind = ShapeRecognizer.Recognize(Ink(HandLoop(seed)))?.Kind;
+            if (kind != MarkKind.Ellipse) wrong.Add($"{seed}: {kind?.ToString() ?? "nothing"}");
+        }
+        Assert.True(wrong.Count == 0, "Not circles: " + string.Join(", ", wrong));
+    }
+
+    [Fact]
+    public void HandDrawnEllipsesKeepTheirSlant()
+    {
+        var wrong = new List<string>();
+        for (int seed = 100; seed < 130; seed++)
+        {
+            PageObject? shape = ShapeRecognizer.Recognize(Ink(HandLoop(seed, aspect: 0.55f)));
+            if (shape?.Kind != MarkKind.Ellipse) wrong.Add($"{seed}: {shape?.Kind.ToString() ?? "nothing"}");
+            else if (Math.Max(shape.Width, shape.Height) < 1.4f * Math.Min(shape.Width, shape.Height)) wrong.Add($"{seed}: made round");
+        }
+        Assert.True(wrong.Count == 0, "Not ellipses: " + string.Join(", ", wrong));
+    }
+
+    [Fact]
+    public void CircleDrawnOneAndABitTimesRoundIsOneCircle()
+    {
+        var points = Enumerable.Range(0, 90).Select(i => new PointF(150 + 60 * MathF.Cos(i * 0.08f), 150 + 60 * MathF.Sin(i * 0.08f))).ToList();
+        PageObject shape = Assert.IsType<PageObject>(ShapeRecognizer.Recognize(Ink(points)));
+        Assert.Equal(MarkKind.Ellipse, shape.Kind);
+        Assert.Equal(120, shape.Width, 6f);
+    }
+
+    [Fact]
+    public void HandDrawnHeartsAndBoxesStayWhatTheyAre()
+    {
+        // Wobblier than the traced ones above, at several sizes: a looser fit for circles mustn't swallow these.
+        var wrong = new List<string>();
+        for (int seed = 1; seed <= 12; seed++)
+        {
+            var box = new RectangleF(40, 40, 90 + seed * 9, 80 + seed * 7);
+            var heart = Traced(MarkKind.Heart, box, seed).Select((p, i) => new PointF(p.X + 2 * MathF.Sin(i * 0.3f + seed), p.Y)).ToList();
+            if (ShapeRecognizer.Recognize(Ink(heart))?.Kind is var h && h != MarkKind.Heart) wrong.Add($"heart {seed}: {h}");
+            if (ShapeRecognizer.Recognize(Ink(Traced(MarkKind.Star, box, seed)))?.Kind is var s && s != MarkKind.Star) wrong.Add($"star {seed}: {s}");
+            if (ShapeRecognizer.Recognize(Ink(Traced(MarkKind.Rectangle, box, seed)))?.Kind is var r && r != MarkKind.Rectangle) wrong.Add($"box {seed}: {r}");
+        }
+        Assert.True(wrong.Count == 0, string.Join(", ", wrong));
+    }
+
+    [Fact]
+    public void BoxesWithRoundedCornersAndUnevenFourSidedShapesKeepTheirCorners()
+    {
+        var wrong = new List<string>();
+        for (int seed = 1; seed <= 20; seed++)
+        {
+            // A box drawn quickly: its corners rounded off, a little slanted, and the pen running on past the start.
+            var random = new Random(seed);
+            float w = 80 + 100 * (float)random.NextDouble(), h = 60 + 80 * (float)random.NextDouble(), round = 6 + 8 * (float)random.NextDouble();
+            var outline = new PageObject { Kind = MarkKind.Rectangle, Bounds = new RectangleF(50, 50, w, h), CornerRadius = round, Rotation = (float)(random.NextDouble() - 0.5) * 6 };
+            using var path = ShapeGeometry.Outline(outline);
+            path.Transform(ShapeGeometry.Transform(outline) ?? SkiaSharp.SKMatrix.Identity);
+            var points = ShapeGeometry.Flatten(path).Select(p => new PointF(p.X + (float)(random.NextDouble() - 0.5) * 2, p.Y + (float)(random.NextDouble() - 0.5) * 2)).ToList();
+            points.AddRange(points.Take(points.Count / 12));
+            if (ShapeRecognizer.Recognize(Ink(points))?.Kind is var kind && kind != MarkKind.Rectangle) wrong.Add($"box {seed}: {kind}");
+        }
+        PageObject? kite = ShapeRecognizer.Recognize(Ink(Around(new(100, 10), new(150, 60), new(100, 170), new(50, 60))));
+        if (kite?.Kind != MarkKind.Polygon) wrong.Add($"kite: {kite?.Kind}");
+        PageObject? leaning = ShapeRecognizer.Recognize(Ink(Around(new(60, 20), new(220, 20), new(170, 110), new(10, 110))));
+        if (leaning?.Kind != MarkKind.Polygon) wrong.Add($"parallelogram: {leaning?.Kind}");
+        Assert.True(wrong.Count == 0, string.Join(", ", wrong));
+    }
+
     [Fact]
     public void ShapeDrawnInPencilStaysPencil()
     {
@@ -212,6 +309,31 @@ public class ShapeTests
     [Fact]
     public void ScribbleStaysADrawing() =>
         Assert.Null(ShapeRecognizer.Recognize(Ink(Enumerable.Range(0, 80).Select(i => new PointF(10 + i * 3, 50 + 30 * MathF.Sin(i * 0.9f) + i % 7 * 4)))));
+
+    /// <summary>Joined-up writing: loops along a line, as the inspector's handwriting draws it.</summary>
+    static IEnumerable<PointF> Handwriting(float width, float height, int letters)
+    {
+        int count = letters * 24;
+        for (int i = 0; i <= count; i++)
+        {
+            float f = i / (float)count, a = f * letters * MathF.Tau;
+            yield return new PointF(20 + f * width + MathF.Sin(a) * height * 0.18f, 100 + MathF.Cos(a) * height * 0.5f * (0.6f + 0.4f * MathF.Sin(a * 0.37f)));
+        }
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(9)]
+    public void HandwritingHeldMidWordStaysWriting(int letters)
+    {
+        // A pen held still in the middle of a word (thinking) must not turn the word so far into a shape.
+        PageObject? shape = ShapeRecognizer.Recognize(Ink(Handwriting(letters * 40, 32, letters)));
+        Assert.True(shape is null, $"{letters} letters became {shape?.Kind}");
+    }
 
     [Fact]
     public void CurveBoundsFollowTheCurveNotItsHandle()

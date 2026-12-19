@@ -72,6 +72,10 @@ public sealed class PageObject
 
     public PenKind Pen { get; set; }
 
+    /// <summary>The look of a drawing made with one of Sheaf 2's brushes; null for the nine older pens (see <see cref="BrushLook"/>).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BrushLook? Brush { get; set; }
+
     /// <summary>The ends of lines and curves. An <see cref="MarkKind.Arrow"/> without one set ends in an arrow.</summary>
     public LineEnd StartEnd { get; set; }
     public LineEnd EndEnd { get; set; }
@@ -187,6 +191,7 @@ public sealed class PageObject
         copy.Spans = [.. Spans.Select(span => span with { })];
         copy.Erased = [.. Erased.Select(path => path.ToList())];
         copy.ErasedWidths = [.. ErasedWidths];
+        copy.Brush = Brush?.Clone();
         return copy;
     }
 
@@ -349,11 +354,16 @@ public sealed class EditDocument
     /// <summary>Set for a notebook: its cover, where it was left open, and its sections.</summary>
     public NotebookMeta? Notebook { get; set; }
 
-    public EditDocument Clone() => new()
+    public EditDocument Clone() => Clone(page => page.Clone());
+
+    /// <summary>A copy that shares its pages with this document, but for page <paramref name="index"/>, which is <paramref name="copy"/>.</summary>
+    public EditDocument CloneSharing(int index, PageEntry copy) => Clone(page => ReferenceEquals(page, Pages[index]) ? copy : page);
+
+    EditDocument Clone(Func<PageEntry, PageEntry> page) => new()
     {
         Notebook = Notebook?.Clone(),
         Sources = [.. Sources],
-        Pages = [.. Pages.Select(page => page.Clone())],
+        Pages = [.. Pages.Select(page)],
         Password = Password,
         Title = Title,
         Fields = Fields,

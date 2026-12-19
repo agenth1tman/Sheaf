@@ -22,6 +22,9 @@ public static class AppPaths
 
     public static string PensFile => Path.Combine(DataFolder, "pens.json");
 
+    /// <summary>Brushes changed in Brush Studio: each one's own copy of a built-in brush (phase 9l).</summary>
+    public static string BrushesFile => Path.Combine(DataFolder, "brushes.json");
+
     /// <summary>
     /// Where notebooks live unless another folder is chosen: Sheaf Notebooks in the user's own folder (in the sandbox,
     /// its own). Not in Documents: Windows' ransomware protection guards Documents against apps it doesn't know, and

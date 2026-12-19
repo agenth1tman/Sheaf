@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:c="using:Sheaf.UI.Controls"
              xmlns:e="using:Sheaf.UI.Editor"
+             xmlns:chrome="using:Avalonia.Controls.Chrome"
              x:Class="Sheaf.UI.Editor.EditorView">
   <UserControl.Styles>
     <Style Selector="Button.tool">
@@ -21,8 +22,39 @@
     <Style Selector="Button.tool:disabled /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="Background" Value="Transparent" />
     </Style>
+    <!-- Faded, not recoloured: each icon sets its own colour, which a style can't change. -->
     <Style Selector="Button.tool:disabled c|Icon">
-      <Setter Property="Foreground" Value="{DynamicResource Disabled}" />
+      <Setter Property="Opacity" Value="0.32" />
+    </Style>
+    <!-- Typing on the page: the field's text shows each stretch of the box in its own style (Editor/RichTextPresenter);
+         otherwise it is the usual text box, with the part names the text box and the styles below look for. -->
+    <Style Selector="TextBox#TextEditor">
+      <Setter Property="Template">
+        <ControlTemplate>
+          <Border Name="PART_BorderElement" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+            <ScrollViewer Name="PART_ScrollViewer" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled"
+                          Padding="{TemplateBinding Padding}">
+              <e:RichTextPresenter Name="PART_TextPresenter"
+                                   Text="{TemplateBinding Text, Mode=TwoWay}"
+                                   CaretIndex="{TemplateBinding CaretIndex}"
+                                   SelectionStart="{TemplateBinding SelectionStart}"
+                                   SelectionEnd="{TemplateBinding SelectionEnd}"
+                                   TextAlignment="{TemplateBinding TextAlignment}"
+                                   TextWrapping="{TemplateBinding TextWrapping}"
+                                   LineHeight="{TemplateBinding LineHeight}"
+                                   PasswordChar="{TemplateBinding PasswordChar}"
+                                   RevealPassword="{TemplateBinding RevealPassword}"
+                                   SelectionBrush="{TemplateBinding SelectionBrush}"
+                                   SelectionForegroundBrush="{TemplateBinding SelectionForegroundBrush}"
+                                   CaretBrush="{TemplateBinding CaretBrush}"
+                                   CaretBlinkInterval="{TemplateBinding CaretBlinkInterval}"
+                                   HorizontalAlignment="Stretch"
+                                   VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+            </ScrollViewer>
+          </Border>
+        </ControlTemplate>
+      </Setter>
     </Style>
     <!-- Typing on the page: the field stays see-through, so the text shows on the page's own paper. -->
     <Style Selector="TextBox#TextEditor /template/ Border#PART_BorderElement">
@@ -56,40 +88,62 @@
       <Setter Property="MinWidth" Value="44" />
       <Setter Property="MinHeight" Value="44" />
     </Style>
-    <Style Selector="Border#Tools">
-      <Setter Property="Grid.Row" Value="1" />
+    <!-- The floating cards: the page strip down the left, the Style panel at the top right, only as tall as it needs. -->
+    <!-- The top bar's pills: 16 in from the window's top and sides, the window's own buttons in a pill of their own at
+         the right on Windows (MainView). -->
+    <Style Selector="Border#DocBar">
+      <Setter Property="Padding" Value="16,16,16,0" />
     </Style>
-    <Style Selector="e|EditorView.compact Border#Tools">
-      <Setter Property="Grid.Row" Value="3" />
-      <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <!-- In a window the gaps between the pills are the title bar, so they catch the pointer to drag it; on Android they
+         are left empty and a touch there reaches the page. -->
+    <Style Selector=".windowed Border#DocBar">
+      <Setter Property="Padding" Value="16,16,166,0" />
+      <Setter Property="Background" Value="Transparent" />
     </Style>
-    <!-- A window not quite wide enough for every tool's name: the page tools keep just their icons. -->
-    <Style Selector="e|EditorView.tight TextBlock.label">
-      <Setter Property="IsVisible" Value="False" />
+    <Style Selector="Border.pill">
+      <Setter Property="Height" Value="46" />
+      <Setter Property="CornerRadius" Value="23" />
+      <Setter Property="Padding" Value="5,0" />
+      <Setter Property="Margin" Value="0,0,12,0" />
     </Style>
-    <!-- The page strip only where there is room for it beside the page. -->
+    <Style Selector="Border#ToolsPill">
+      <Setter Property="Margin" Value="0" />
+    </Style>
+    <Style Selector="e|EditorView.compact Border.pill">
+      <Setter Property="Height" Value="54" />
+      <Setter Property="CornerRadius" Value="27" />
+      <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+    <!-- A narrow window (or a phone): tighter margins, so the pills fit beside the window's buttons down to 360 wide. -->
+    <Style Selector="e|EditorView.compact Border#DocBar">
+      <Setter Property="Padding" Value="10,10,10,0" />
+    </Style>
+    <Style Selector=".windowed e|EditorView.compact Border#DocBar">
+      <Setter Property="Padding" Value="10,10,140,0" />
+    </Style>
+    <!-- Below the pills, 16 apart as everything is: the floating cards and bars over the page. -->
+    <Style Selector="Border.floating">
+      <Setter Property="Margin" Value="16,78,16,16" />
+      <Setter Property="ClipToBounds" Value="True" />
+    </Style>
     <Style Selector="Border#StripPanel">
-      <Setter Property="IsVisible" Value="False" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+      <Setter Property="CornerRadius" Value="20" />
     </Style>
-    <Style Selector="e|EditorView.expanded Border#StripPanel">
-      <Setter Property="IsVisible" Value="True" />
-    </Style>
-    <Style Selector="e|EditorView.compact StackPanel#Zooming">
-      <Setter Property="IsVisible" Value="False" />
-    </Style>
-    <!-- The Style panel: docked beside the page where there is room, a sheet from the bottom on a phone. -->
     <Style Selector="Border#StyleDock">
-      <Setter Property="Grid.Column" Value="2" />
-      <Setter Property="Background" Value="{DynamicResource Panel}" />
-      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
-      <Setter Property="BorderThickness" Value="1,0,0,0" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="CornerRadius" Value="22" />
+    </Style>
+    <!-- A sheet on a phone isn't resized from its side. -->
+    <Style Selector="e|EditorView.compact c|PanelGrip#StyleGrip">
+      <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector="e|EditorView.compact Border#StyleDock">
-      <Setter Property="Grid.Column" Value="1" />
+      <Setter Property="Margin" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
       <Setter Property="VerticalAlignment" Value="Bottom" />
-      <Setter Property="BorderThickness" Value="0,1,0,0" />
-      <Setter Property="CornerRadius" Value="12,12,0,0" />
-      <Setter Property="BoxShadow" Value="0 -4 16 0 #30000000" />
+      <Setter Property="CornerRadius" Value="20,20,0,0" />
     </Style>
     <Style Selector="Button.swatch.more">
       <Setter Property="Background" Value="{DynamicResource Raised}" />
@@ -101,125 +155,152 @@
       <Setter Property="Height" Value="36" />
       <Setter Property="CornerRadius" Value="18" />
     </Style>
+    <!-- The floating bars over the page (the dock, its strip, the selection and find bars) are frosted glass: the
+         FrostLayer behind them draws the page blurred and lifted inside their shape, with their shadow outside it;
+         the bar lays the see-through Glass tint and a hairline on top. -->
+    <Style Selector="Border.glass">
+      <Setter Property="Background" Value="{DynamicResource Glass}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="20" />
+    </Style>
+    <Style Selector="Border.capsule">
+      <Setter Property="CornerRadius" Value="999" />
+      <Setter Property="MinHeight" Value="42" />
+    </Style>
+    <!-- A phone's Style sheet comes up over the dock and its strip, so it lays the denser glass popovers use and the
+         tools don't show through. (After Border.glass, whose tint it replaces.) -->
+    <Style Selector="e|EditorView.compact Border#StyleDock">
+      <Setter Property="Background" Value="{DynamicResource GlassDense}" />
+    </Style>
+    <Style Selector="Button.dot">
+      <Setter Property="Width" Value="30" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="MinWidth" Value="30" />
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="CornerRadius" Value="15" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.dot.chosen">
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+      <Setter Property="BorderThickness" Value="1.5" />
+    </Style>
+    <Style Selector="Button.segment">
+      <Setter Property="MinHeight" Value="30" />
+      <Setter Property="Padding" Value="12,4" />
+      <Setter Property="CornerRadius" Value="15" />
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.segment.chosen">
+      <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    </Style>
+    <!-- A phone: the top bar keeps back, the title, undo, redo, find, more and saving (the rest are in More), and the
+         dock shows the chosen pen with a button for the whole case. -->
+    <Style Selector="e|EditorView.compact Button#PagesButton, e|EditorView.compact Button#AddPageButton, e|EditorView.compact Button#ZoomButton, e|EditorView.compact Button#StyleButton, e|EditorView.compact Button#LayersButton">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="e|EditorView.compact Border#PagePill">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Button#PensButton">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="e|EditorView.compact Button#PensButton">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <!-- What doesn't fit in the top bar beside the title (a narrow window, large text) is in More instead (FitDocBar). -->
+    <Style Selector="Border#DocBar Button.spare, Border#DocBar Border.spare">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <!-- Finding: the box takes the room there is, all of it on a phone. -->
+    <Style Selector="TextBox#FindBox">
+      <Setter Property="Width" Value="220" />
+    </Style>
+    <Style Selector="e|EditorView.compact Border#FindBar">
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="e|EditorView.compact TextBox#FindBox">
+      <Setter Property="Width" Value="NaN" />
+    </Style>
+    <!-- In the strip the chosen option is shown by the pill behind it, which slides and can be dragged, not its own fill. -->
+    <Style Selector="Border#QuickStrip Button.segment.chosen">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <!-- While the pill is dragged, the option under it lights up as the one it will land on, and the chosen one waits. -->
+    <Style Selector="Border#QuickStrip.dragging Button.segment.chosen">
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    </Style>
+    <Style Selector="Border#QuickStrip.dragging Button.segment.passing">
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    </Style>
+    <!-- The strip's options never shade themselves (hover or press): the pill is the only thing that marks a choice, so
+         there is never a second grey pill under the pointer. Their labels fade from one colour to the next as the pill
+         goes, rather than jumping ahead of it. -->
+    <Style Selector="Border#QuickStrip Button.segment:pointerover /template/ c|SmoothBorder#PART_Surface, Border#QuickStrip Button.segment:pressed /template/ c|SmoothBorder#PART_Surface">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="Border#QuickStrip Button.segment">
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Foreground" Duration="0:0:0.24" />
+          <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector=".reduced Border#QuickStrip Button.segment">
+      <Setter Property="Transitions" Value="{x:Null}" />
+    </Style>
+    <!-- The dock and its strip on a phone: a little lower, the strip just above it. -->
+    <Style Selector="e|EditorView.compact Border#Dock">
+      <Setter Property="Margin" Value="0,0,0,10" />
+    </Style>
+    <Style Selector="e|EditorView.compact Border#QuickStrip">
+      <Setter Property="Margin" Value="0,0,0,94" />
+    </Style>
   </UserControl.Styles>
 
-  <Grid RowDefinitions="Auto,Auto,*,Auto">
-    <!-- The document's bar: back to Home, its name, undo and redo, and where saving is up to. -->
-    <Border Background="{DynamicResource Chrome}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-      <Grid ColumnDefinitions="Auto,*,Auto" Margin="6,4">
-        <Button x:Name="BackButton" Classes="tool" ToolTip.Tip="Home" AutomationProperties.Name="Home">
-          <c:Icon Shape="chevron-left" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
-        </Button>
-        <TextBlock x:Name="TitleText" Grid.Column="1" Classes="title" VerticalAlignment="Center" Margin="6,0"
-                   TextTrimming="CharacterEllipsis" />
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
-          <Button x:Name="FindButton" Classes="tool" ToolTip.Tip="Find (Ctrl+F)" AutomationProperties.Name="Find">
-            <c:Icon Shape="search" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="UndoButton" Classes="tool" ToolTip.Tip="Undo (Ctrl+Z)" AutomationProperties.Name="Undo">
-            <c:Icon Shape="undo" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)" AutomationProperties.Name="Redo">
-            <c:Icon Shape="redo" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="SaveButton" Classes="primary" Margin="6,0,0,0" Content="Save" MinWidth="72" />
-        </StackPanel>
-      </Grid>
-    </Border>
+  <Grid RowDefinitions="Auto,*,Auto">
+    <!-- The top bar holds what is about the document (Umer's pick, phase 9l): back, its name and page, undo, the page
+         strip, pages, finding, zoom, style, more, and saving. The hand's tools are in the dock at the bottom. -->
 
-    <!-- Tools: what the pen does, its five pens, colours and the page. -->
-    <Border x:Name="Tools" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-      <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-        <StackPanel Orientation="Horizontal" Spacing="2" Margin="6,4">
-          <Button x:Name="SelectTool" Classes="tool" ToolTip.Tip="Select (V): press again for the lasso" AutomationProperties.Name="Select">
-            <c:Icon x:Name="SelectIcon" Shape="select" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="HandTool" Classes="tool" ToolTip.Tip="Hand (H)" AutomationProperties.Name="Hand">
-            <c:Icon Shape="hand" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="PenTool" Classes="tool" ToolTip.Tip="Pen (P)" AutomationProperties.Name="Pen">
-            <c:Icon Shape="draw" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="EraserTool" Classes="tool" ToolTip.Tip="Eraser (E): press again for the stroke eraser" AutomationProperties.Name="Eraser">
-            <c:Icon x:Name="EraserIcon" Shape="eraser" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="TextTool" Classes="tool" ToolTip.Tip="Text (T)" AutomationProperties.Name="Text">
-            <c:Icon Shape="text" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="ShapeTool" Classes="tool" ToolTip.Tip="Shapes and lines (R)" AutomationProperties.Name="Shapes">
-            <c:Icon x:Name="ShapeIcon" Shape="rect" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="PictureButton" Classes="tool" ToolTip.Tip="Put a picture on this page" AutomationProperties.Name="Insert Picture">
-            <c:Icon Shape="image" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="StyleButton" Classes="tool" ToolTip.Tip="Style: colour, width, fill, text and pictures" AutomationProperties.Name="Style">
-            <c:Icon Shape="paint" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
-          <StackPanel x:Name="Pens" Orientation="Horizontal" Spacing="2" />
-          <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
-          <StackPanel x:Name="Swatches" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Margin="4,0" />
-          <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
-          <Button x:Name="PenKindButton" Classes="tool" ToolTip.Tip="The kind of pen" AutomationProperties.Name="Pen Kind">
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <TextBlock x:Name="PenKindText" VerticalAlignment="Center" />
-              <c:Icon Shape="chevron-down" Width="14" Height="14" Foreground="{DynamicResource Text3}" />
-            </StackPanel>
-          </Button>
-          <Button x:Name="ThinnerButton" Classes="tool" ToolTip.Tip="Thinner" AutomationProperties.Name="Thinner">
-            <c:Icon Shape="minus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <TextBlock x:Name="WidthText" VerticalAlignment="Center" MinWidth="40" TextAlignment="Center" Classes="secondary" />
-          <Button x:Name="ThickerButton" Classes="tool" ToolTip.Tip="Thicker" AutomationProperties.Name="Thicker">
-            <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
-          <Button x:Name="PaperButton" Classes="tool" ToolTip.Tip="The ruling of this page" AutomationProperties.Name="Paper">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <c:Icon Shape="pages" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-              <TextBlock Text="Paper" VerticalAlignment="Center" Classes="label" />
-            </StackPanel>
-          </Button>
-          <Button x:Name="AddPageButton" Classes="tool" ToolTip.Tip="Add a page at the end" AutomationProperties.Name="Add Page">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <c:Icon Shape="file-plus" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-              <TextBlock Text="Add Page" VerticalAlignment="Center" Classes="label" />
-            </StackPanel>
-          </Button>
-          <Button x:Name="PageButton" Classes="tool" ToolTip.Tip="This page: add, copy, move or delete" AutomationProperties.Name="Page">
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <TextBlock x:Name="PageText" VerticalAlignment="Center" />
-              <c:Icon Shape="chevron-down" Width="14" Height="14" Foreground="{DynamicResource Text3}" />
-            </StackPanel>
-          </Button>
-          <StackPanel x:Name="Zooming" Orientation="Horizontal" Spacing="2">
-            <Border Width="1" Margin="6,6" Background="{DynamicResource Line}" />
-            <Button x:Name="ZoomOutButton" Classes="tool" ToolTip.Tip="Zoom out (Ctrl+−)" AutomationProperties.Name="Zoom Out">
-              <c:Icon Shape="minus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-            </Button>
-            <TextBlock x:Name="ZoomText" VerticalAlignment="Center" MinWidth="44" TextAlignment="Center" Classes="secondary" />
-            <Button x:Name="ZoomInButton" Classes="tool" ToolTip.Tip="Zoom in (Ctrl++)" AutomationProperties.Name="Zoom In">
-              <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-            </Button>
-            <Button x:Name="FitButton" Classes="tool" Content="Fit Width" ToolTip.Tip="Fit the page width (Ctrl+0)" />
-          </StackPanel>
-        </StackPanel>
-      </ScrollViewer>
-    </Border>
-
-    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto">
-      <Border x:Name="StripPanel" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
-        <e:PageStrip x:Name="Strip" />
-      </Border>
-      <Panel Grid.Column="1">
+    <!-- The page runs full-bleed under everything; the strip, the Style panel and the bars float over it as frosted
+         cards, 16 in from the edges, as in the Atelier mock-up. -->
+    <Panel Grid.Row="1">
+      <Panel>
       <e:PageCanvas x:Name="Canvas" />
+      <!-- The canvas draws and scrolls the pages itself; these show where the view is and can be dragged. -->
+      <ScrollBar x:Name="PageScrollY" Orientation="Vertical" HorizontalAlignment="Right" AllowAutoHide="False" IsVisible="False" />
+      <ScrollBar x:Name="PageScrollX" Orientation="Horizontal" VerticalAlignment="Bottom" AllowAutoHide="False" IsVisible="False" Margin="0,0,10,0" />
       <Canvas x:Name="Overlay">
-        <TextBox x:Name="TextEditor" IsVisible="False" AcceptsReturn="True" TextWrapping="Wrap"
+        <TextBox x:Name="TextEditor" IsVisible="False" AcceptsReturn="True" ClearSelectionOnLostFocus="False" TextWrapping="Wrap" VerticalContentAlignment="Top"
                  Background="#14FFFFFF" BorderThickness="1" Padding="2" MinHeight="0"
                  FontFamily="avares://Sheaf.UI/Assets/Fonts#Sheaf Geist" />
       </Canvas>
+      <!-- The frosted glass behind the floating bars below (Editor/FrostLayer). -->
+      <e:FrostLayer x:Name="Frost" />
+      <!-- The pages, as a card on the left. -->
+      <Border x:Name="StripPanel" Classes="glass floating">
+        <Panel>
+          <e:PageStrip x:Name="Strip" />
+          <!-- Dragged to make the strip wider or narrower (its pages grow with it). -->
+          <c:PanelGrip x:Name="StripGrip" HorizontalAlignment="Right" />
+        </Panel>
+      </Border>
+      <!-- The Style panel: a card on the right where there is room, a sheet from the bottom on a phone. -->
+      <Border x:Name="StyleDock" Classes="glass floating" IsVisible="False">
+        <Panel>
+          <e:StylePanel x:Name="StyleBox" />
+          <c:PanelGrip x:Name="StyleGrip" HorizontalAlignment="Left" />
+        </Panel>
+      </Border>
       <!-- What can be done with what is chosen, for fingers as much as for the keyboard's shortcuts. -->
-      <Border x:Name="SelectionBar" IsVisible="False" Classes="card" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12" Padding="4">
+      <Border x:Name="SelectionBar" IsVisible="False" Classes="glass" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16,78,16,16" Padding="4">
         <StackPanel Orientation="Horizontal" Spacing="2">
           <Button x:Name="DuplicateButton" Classes="tool" ToolTip.Tip="Duplicate (Ctrl+D)" AutomationProperties.Name="Duplicate">
             <c:Icon Shape="duplicate" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
@@ -236,35 +317,125 @@
           <Button x:Name="TurnRightButton" Classes="tool" ToolTip.Tip="Turn 90° clockwise" AutomationProperties.Name="Turn Right">
             <c:Icon Shape="rotate" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
           </Button>
+          <Button x:Name="ArrangeButton" Classes="tool" ToolTip.Tip="Arrange: order, align, group, lock" AutomationProperties.Name="Arrange">
+            <c:Icon Shape="bring-front" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
           <Button x:Name="DeleteButton" Classes="tool" ToolTip.Tip="Delete" AutomationProperties.Name="Delete">
             <c:Icon Shape="trash" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
           </Button>
         </StackPanel>
       </Border>
-      <Border x:Name="FindBar" IsVisible="False" Classes="card" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="12" Padding="6">
-        <StackPanel Orientation="Horizontal" Spacing="4">
-          <TextBox x:Name="FindBox" Width="220" PlaceholderText="Find text and handwriting" MaxLength="100" />
-          <TextBlock x:Name="FindCount" VerticalAlignment="Center" MinWidth="64" TextAlignment="Center" Classes="small" />
-          <Button x:Name="FindPrevious" Classes="tool" ToolTip.Tip="Previous" AutomationProperties.Name="Previous Match">
+      <Border x:Name="FindBar" IsVisible="False" Classes="glass" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="16,78,16,16" Padding="6">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="4">
+          <TextBox x:Name="FindBox" PlaceholderText="Find text and handwriting" MaxLength="100" />
+          <TextBlock x:Name="FindCount" Grid.Column="1" VerticalAlignment="Center" MinWidth="64" TextAlignment="Center" Classes="small" />
+          <Button x:Name="FindPrevious" Grid.Column="2" Classes="tool" ToolTip.Tip="Previous" AutomationProperties.Name="Previous Match">
             <c:Icon Shape="chevron-up" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
           </Button>
-          <Button x:Name="FindNext" Classes="tool" ToolTip.Tip="Next" AutomationProperties.Name="Next Match">
+          <Button x:Name="FindNext" Grid.Column="3" Classes="tool" ToolTip.Tip="Next" AutomationProperties.Name="Next Match">
             <c:Icon Shape="chevron-down" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
           </Button>
-          <Button x:Name="FindClose" Classes="tool" ToolTip.Tip="Close" AutomationProperties.Name="Close Find">
+          <Button x:Name="FindClose" Grid.Column="4" Classes="tool" ToolTip.Tip="Close" AutomationProperties.Name="Close Find">
             <c:Icon Shape="close" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
           </Button>
-        </StackPanel>
+        </Grid>
       </Border>
       <TextBlock x:Name="Message" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="secondary"
                  TextWrapping="Wrap" MaxWidth="420" TextAlignment="Center" />
-      </Panel>
-      <Border x:Name="StyleDock" IsVisible="False">
-        <e:StylePanel x:Name="StyleBox" />
-      </Border>
-    </Grid>
 
-    <Border x:Name="StatusBar" Grid.Row="3" IsVisible="False" />
-    <e:CropSheet x:Name="Crop" Grid.RowSpan="4" />
+      <!-- The tool's quick options, just above the dock: what changes all the time (widths and colours for a pen). -->
+      <Border x:Name="QuickStrip" Classes="glass capsule" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,104" Padding="8,4">
+        <Panel>
+          <!-- The chosen option's pill, sliding from one to the next (Controls/ChoicePill). -->
+          <c:ChoicePill x:Name="StripPill" Fill="{DynamicResource AccentSoft}" Radius="15" />
+          <StackPanel x:Name="QuickItems" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" />
+        </Panel>
+      </Border>
+      <!-- The dock: only the hand's tools, never more (new tools go inside Shapes, Image or the brush library). -->
+      <Border x:Name="Dock" Classes="glass" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"
+              Height="74" CornerRadius="28" Padding="12,0" ClipToBounds="False">
+        <StackPanel Orientation="Horizontal" Spacing="4">
+          <Button x:Name="SelectTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Select (V) · Lasso (Q)" AutomationProperties.Name="Select">
+            <c:Icon x:Name="SelectIcon" Shape="lasso" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <e:PenCase x:Name="Case" Height="74" Margin="2,0" />
+          <!-- On a phone the case shows the chosen pen; this opens the whole case. -->
+          <Button x:Name="PensButton" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="All Pens" AutomationProperties.Name="All Pens">
+            <c:Icon Shape="chevron-up" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="EraserTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Eraser (E)" AutomationProperties.Name="Eraser">
+            <c:Icon x:Name="EraserIcon" Shape="eraser" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="ShapeTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Shapes (R)" AutomationProperties.Name="Shapes">
+            <c:Icon x:Name="ShapeIcon" Shape="rect" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="TextTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Text (T)" AutomationProperties.Name="Text">
+            <c:Icon Shape="text" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="PictureButton" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Image" AutomationProperties.Name="Image">
+            <c:Icon Shape="image" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+        </StackPanel>
+      </Border>
+      </Panel>
+    </Panel>
+
+    <!-- The top bar, as three floating frosted pills over the page (the Atelier mock-up): back and the document's name;
+         the page; and what is about the document (undo, pages, finding, zoom, style, more, saving). The gaps between
+         them are the window's title bar on Windows. The hand's tools are in the dock at the bottom. -->
+    <Border x:Name="DocBar" Grid.Row="1" VerticalAlignment="Top" ZIndex="5" chrome:WindowDecorationProperties.ElementRole="TitleBar">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Border x:Name="TitlePill" Classes="glass pill">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="BackButton" Classes="tool" ToolTip.Tip="Home" AutomationProperties.Name="Home">
+              <c:Icon Shape="chevron-left" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <TextBlock x:Name="TitleText" Classes="title" VerticalAlignment="Center" Margin="2,0,12,0" TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+        </Border>
+        <Border x:Name="PagePill" Grid.Column="1" Classes="glass pill" HorizontalAlignment="Center">
+          <TextBlock x:Name="PageText" Classes="small secondary" VerticalAlignment="Center" Margin="10,0" />
+        </Border>
+        <Border x:Name="ToolsPill" Grid.Column="2" Classes="glass pill">
+          <StackPanel x:Name="DocTools" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+            <Button x:Name="UndoButton" Classes="tool" ToolTip.Tip="Undo (Ctrl+Z)" AutomationProperties.Name="Undo">
+              <c:Icon Shape="undo" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button x:Name="RedoButton" Classes="tool" ToolTip.Tip="Redo (Ctrl+Y)" AutomationProperties.Name="Redo">
+              <c:Icon Shape="redo" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Border x:Name="DocDivider" Width="1" Margin="6,8" Background="{DynamicResource Line}" />
+            <Button x:Name="PagesButton" Classes="tool" ToolTip.Tip="Pages" AutomationProperties.Name="Pages">
+              <c:Icon Shape="pages" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button x:Name="AddPageButton" Classes="tool" ToolTip.Tip="Add Page" AutomationProperties.Name="Add Page">
+              <c:Icon Shape="file-plus" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button x:Name="FindButton" Classes="tool" ToolTip.Tip="Find (Ctrl+F)" AutomationProperties.Name="Find">
+              <c:Icon Shape="search" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button x:Name="ZoomButton" Classes="tool" ToolTip.Tip="Zoom" AutomationProperties.Name="Zoom">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <TextBlock x:Name="ZoomText" VerticalAlignment="Center" MinWidth="40" TextAlignment="Right" />
+                <c:Icon Shape="chevron-down" Width="14" Height="14" Foreground="{DynamicResource Text3}" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="LayersButton" Classes="tool" ToolTip.Tip="Layers and History" AutomationProperties.Name="Layers">
+              <c:Icon Shape="layers" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button x:Name="StyleButton" Classes="tool" ToolTip.Tip="Style: colour, width, fill, text and pictures" AutomationProperties.Name="Style">
+              <c:Icon Shape="paint" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button x:Name="MoreButton" Classes="tool" ToolTip.Tip="More" AutomationProperties.Name="More">
+              <c:Icon Shape="more" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+            </Button>
+            <Button x:Name="SaveButton" Classes="primary" Margin="6,0,0,0" Content="Save" MinWidth="72" />
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Border>
+
+    <Border x:Name="StatusBar" Grid.Row="2" IsVisible="False" />
+    <e:CropSheet x:Name="Crop" Grid.RowSpan="3" />
   </Grid>
 </UserControl>

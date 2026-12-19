@@ -36,6 +36,9 @@ public static partial class DocumentStore
     [System.Text.Json.Serialization.JsonSerializable(typeof(List<PageObject>))]
     sealed partial class StoreJson : System.Text.Json.Serialization.JsonSerializerContext;
 
+    /// <summary>How a page's objects are written and read, for tests of what older and newer copies of Sheaf read.</summary>
+    internal static System.Text.Json.Serialization.Metadata.JsonTypeInfo<List<PageObject>> ObjectsJson => Json.ListPageObject;
+
     /// <summary>A blank A4 document.</summary>
     public static EditDocument CreateBlank(string workFolder) => CreateBlank(workFolder, 595.28f, 841.89f);
 

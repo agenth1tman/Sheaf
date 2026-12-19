@@ -14,9 +14,8 @@ namespace Sheaf.UI.Editor;
 /// </summary>
 public sealed partial class PageCanvas
 {
-    static readonly IBrush Accent = new SolidColorBrush(Color.FromRgb(0x25, 0x63, 0xEB));
-    static readonly IPen AccentPen = new Pen(Accent, 1);
-    static readonly IPen GuidePen = new Pen(Accent, 1, new DashStyle([4, 3], 0));
+    static IPen AccentPen => new Pen(Accent, 1);
+    static IPen GuidePen => new Pen(Accent, 1, new DashStyle([4, 3], 0));
 
     /// <summary>A drag only starts once the pointer has gone this far, so a tap stays a tap.</summary>
     const double DragThreshold = 4;
@@ -41,7 +40,7 @@ public sealed partial class PageCanvas
     void ChangeChosen(Action change)
     {
         if (_selectionPage < 0) return;
-        BeforeChange?.Invoke(this, EventArgs.Empty);
+        BeforeChange?.Invoke(this, _selectionPage);
         change();
         Done(_selectionPage);
         InvalidateVisual();
@@ -62,6 +61,9 @@ public sealed partial class PageCanvas
     readonly StrokeHold _hold = new();
     DispatcherTimer? _holdTimerField;
     bool _snapped;
+    // The stroke as it was before it snapped, and where the pen was held: moving on from there takes the snap back.
+    PageObject? _beforeSnap;
+    Point _heldAt;
 
     DispatcherTimer _holdTimer
     {
@@ -76,11 +78,13 @@ public sealed partial class PageCanvas
         }
     }
 
-    void StartHold()
+    void StartHold(Point at)
     {
         _snapped = false;
+        _beforeSnap = null;
         if (Tool != EditTool.Draw) return;
-        _hold.Start(_last.X * _zoom, _last.Y * _zoom);
+        _heldAt = at;
+        _hold.Start(at.X, at.Y);
         _holdTimer.Stop();
         _holdTimer.Start();
     }
@@ -89,6 +93,7 @@ public sealed partial class PageCanvas
     void HoldMoved(Point at)
     {
         if (Tool != EditTool.Draw || !_hold.Moved(at.X, at.Y)) return;
+        _heldAt = at;
         _holdTimer.Stop();
         _holdTimer.Start();
     }
@@ -98,9 +103,26 @@ public sealed partial class PageCanvas
     {
         _holdTimer.Stop();
         if (_gesture != Gesture.Writing || _snapped || _live is null || StrokeHold.Snap(_live) is not { } shape) return;
+        _beforeSnap = _live;
         _live = shape;
         _snapped = true;
         InvalidateVisual();
+    }
+
+    /// <summary>
+    /// After a snap the pen moved: a line or curve stays snapped, its far end following the pen. A closed shape stays
+    /// while the pen only trembles; moved on, it was a pause in writing, so the stroke goes back to ink and carries on
+    /// (false).
+    /// </summary>
+    bool StillSnapped(Point at)
+    {
+        if (_live is null || _beforeSnap is null || ShapeGeometry.IsLine(_live.Kind)) return true;
+        double dx = at.X - _heldAt.X, dy = at.Y - _heldAt.Y;
+        if (dx * dx + dy * dy < StrokeHold.MoveOn * StrokeHold.MoveOn) return true;
+        _live = _beforeSnap;
+        _beforeSnap = null;
+        _snapped = false;
+        return false;
     }
 
     // The Path Pen -----------------------------------------------------------------------------------------
@@ -133,7 +155,7 @@ public sealed partial class PageCanvas
         _pressScreen = screen;
         _penPointer = screen;
         _gesture = Gesture.PenHandle;
-        _penPreview = _penPath.Preview(ToolStyles.Create(EditTool.PenPath));
+        _penPreview = _penPath.Preview(Styled(EditTool.PenPath, _penPath.Page));
         InvalidateVisual();
     }
 
@@ -144,7 +166,7 @@ public sealed partial class PageCanvas
         if (last.Out == last.At && !PastThreshold(at)) return;
         _penPath.Pull(ToPagePoint(_penPath.Page, at), shift);
         _penPointer = at;
-        _penPreview = _penPath.Preview(ToolStyles.Create(EditTool.PenPath));
+        _penPreview = _penPath.Preview(Styled(EditTool.PenPath, _penPath.Page));
         InvalidateVisual();
     }
 
@@ -152,12 +174,12 @@ public sealed partial class PageCanvas
     void FinishPenPath(bool closed)
     {
         int page = _penPath.Page;
-        PageObject? item = _penPath.Finish(ToolStyles.Create(EditTool.PenPath), closed);
+        PageObject? item = _penPath.Finish(Styled(EditTool.PenPath, page), closed);
         _penPreview = null;
         _penPointer = null;
         InvalidateVisual();
         if (item is null || _document is null || page < 0 || page >= _document.Pages.Count) return;
-        BeforeChange?.Invoke(this, EventArgs.Empty);
+        BeforeChange?.Invoke(this, page);
         _document.Pages[page].Objects.Add(item);
         Done(page);
     }
@@ -346,7 +368,7 @@ public sealed partial class PageCanvas
     /// <summary>The first move of a point drag: one undo step, the shape made a path if it has to be, and drawn live.</summary>
     bool StartPointChange(PageObject item, bool asPath)
     {
-        BeforeChange?.Invoke(this, EventArgs.Empty);
+        BeforeChange?.Invoke(this, _selectionPage);
         _changeStarted = true;
         if (asPath) PathEditing.MakePath(item);
         else EditorGeometry.MakeEditable(item);
@@ -535,7 +557,7 @@ public sealed partial class PageCanvas
         if (!_changeStarted)
         {
             if (!PastThreshold(at)) return;
-            BeforeChange?.Invoke(this, EventArgs.Empty);
+            BeforeChange?.Invoke(this, _selectionPage);
             _changeStarted = true;
             _moving.Add(item);
             PageChanged(_selectionPage);

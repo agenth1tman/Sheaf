@@ -12,6 +12,42 @@ public class SharedDrawingTests
     static PageEntry Page() => new() { SourcePage = -1, Width = 595, Height = 842, Paper = PaperStyle.Lined };
 
     /// <summary>A page with one of every kind of object, drawn to a picture of its own.</summary>
+    /// <summary>
+    /// A page that only gained a stroke is drawn as its earlier picture with the stroke over it (the editor does this
+    /// rather than draw a dense page again): it must come out as the page drawn afresh does.
+    /// </summary>
+    [Fact]
+    public void APictureWithAnAdditionDrawsAsThePageAfresh()
+    {
+        PageEntry page = Page();
+        PageObject first = new() { Kind = MarkKind.Rectangle, Bounds = new RectangleF(60, 60, 200, 120), StrokeColor = unchecked((int)0xFF000000), StrokeWidth = 3, FillColor = unchecked((int)0x6000A0FF) };
+        var stroke = new PageObject { Kind = MarkKind.Ink, StrokeColor = unchecked((int)0xFFE5484D), StrokeWidth = 4, Strokes = [[new(40, 100), new(160, 140), new(300, 90)]] };
+        stroke.FitToStrokes();
+        page.Objects.Add(first);
+        using SKPicture before = PageDrawing.Record(page, null);
+        page.Objects.Add(stroke);
+        using SKPicture afresh = PageDrawing.Record(page, null);
+        using SKPicture added = PageDrawing.RecordObjects(page, [stroke]);
+        using SKPicture over = PageDrawing.Over(before, added);
+        Assert.Equal(afresh.CullRect, over.CullRect);
+        using SKBitmap a = Draw(afresh), b = Draw(over);
+        int differ = 0;
+        for (int y = 0; y < a.Height; y += 2)
+            for (int x = 0; x < a.Width; x += 2)
+                if (a.GetPixel(x, y) != b.GetPixel(x, y)) differ++;
+        Assert.Equal(0, differ);
+        // And the stroke is there, over the box.
+        Assert.True(b.GetPixel(160, 140).Red > 180);
+
+        static SKBitmap Draw(SKPicture picture)
+        {
+            var bitmap = new SKBitmap(595, 842);
+            using var canvas = new SKCanvas(bitmap);
+            canvas.DrawPicture(picture);
+            return bitmap;
+        }
+    }
+
     [Fact]
     public void EveryKindOfObjectDraws()
     {

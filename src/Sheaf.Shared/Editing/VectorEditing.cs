@@ -451,6 +451,9 @@ public sealed class StrokeHold
     /// <summary>How far the pen may wander, in screen pixels, and still be held still.</summary>
     public const double Slack = 3;
 
+    /// <summary>How far the pen moves on from where it was held, in screen pixels, to take back a snap to a closed shape.</summary>
+    public const double MoveOn = 10;
+
     double _x, _y;
 
     public void Start(double x, double y) => (_x, _y) = (x, y);

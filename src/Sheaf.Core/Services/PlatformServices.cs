@@ -52,9 +52,50 @@ public interface ISystemFonts
     Dictionary<string, string> Installed();
 }
 
+/// <summary>Whether the person has asked the system for less motion (Windows' "Animation effects" off, Android's "Remove animations").</summary>
+public interface IMotionPreference
+{
+    /// <summary>Read each time, so a change in the system's settings is followed without a restart.</summary>
+    bool ReduceMotion { get; }
+}
+
+/// <summary>A system with no such setting: motion stays on.</summary>
+public sealed class NoMotionPreference : IMotionPreference
+{
+    public bool ReduceMotion => false;
+}
+
+/// <summary>A small tick felt in the hand, as a long press that opens a menu gives on a phone.</summary>
+public interface IHaptics
+{
+    /// <summary>One short tick, as the system gives for a long press; nothing where the system has none.</summary>
+    void Tick();
+}
+
+/// <summary>A device that can't be felt (a PC): nothing happens.</summary>
+public sealed class NoHaptics : IHaptics
+{
+    public void Tick()
+    {
+    }
+}
+
+#if WINDOWS
+/// <summary>Windows' "Animation effects" (Settings, Accessibility, Visual effects).</summary>
+public sealed class WindowsMotionPreference : IMotionPreference
+{
+    const uint SPI_GETCLIENTAREAANIMATION = 0x1042;
+
+    public bool ReduceMotion => SystemParametersInfo(SPI_GETCLIENTAREAANIMATION, 0, out bool on, 0) && !on;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool SystemParametersInfo(uint action, uint param, out bool value, uint winIni);
+}
+#endif
+
 /// <summary>
-/// What each platform does its own way: drawing PDF pages, reading text and handwriting, and finding fonts. Windows
-/// gets its own from the start; another platform's app sets its own before it opens anything.
+/// What each platform does its own way: drawing PDF pages, reading text and handwriting, finding fonts, its
+/// motion setting and haptics. Windows gets its own from the start; another platform's app sets its own before it opens anything.
 /// </summary>
 public static class PlatformServices
 {
@@ -63,7 +104,11 @@ public static class PlatformServices
     public static ITextRecognizer Text { get; set; } = new WindowsTextRecognizer();
     public static IHandwritingRecognizer Handwriting { get; set; } = new WindowsHandwritingRecognizer();
     public static ISystemFonts Fonts { get; set; } = new WindowsSystemFonts();
+    public static IMotionPreference Motion { get; set; } = new WindowsMotionPreference();
+    public static IHaptics Haptics { get; set; } = new NoHaptics();
 #else
+    public static IHaptics Haptics { get; set; } = new NoHaptics();
+    public static IMotionPreference Motion { get; set; } = new NoMotionPreference();
     public static IPdfRenderer Pdf { get; set; } = new NoPdfRenderer();
     public static ITextRecognizer Text { get; set; } = new NoTextRecognizer();
     public static IHandwritingRecognizer Handwriting { get; set; } = new NoHandwritingRecognizer();

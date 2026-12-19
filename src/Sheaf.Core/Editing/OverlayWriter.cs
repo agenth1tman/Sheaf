@@ -77,6 +77,12 @@ static class OverlayWriter
             case var _ when ShapeGeometry.IsLine(item.Kind):
                 DrawLine(g, item);
                 break;
+            // A textured brush goes into the PDF as a picture of the stroke, painted as the screen paints it.
+            case MarkKind.Ink when BrushPainter.Paints(item) && BrushPainter.Picture(item) is { } picture:
+                XImage stroke = PdfImages.Open(picture.Png);
+                images.Add(stroke);
+                g.DrawImage(stroke, picture.Bounds.X, picture.Bounds.Y, picture.Bounds.Width, picture.Bounds.Height);
+                break;
             case MarkKind.Ink:
                 DrawInk(g, item);
                 break;

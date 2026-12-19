@@ -16,8 +16,34 @@ public static class ShapeRecognizer
         float diagonal = MathF.Sqrt(box.Width * box.Width + box.Height * box.Height);
         if (length < 10 || diagonal < 6) return null;
         PointF first = points[0], last = points[^1];
-        bool closed = Distance(first, last) < Math.Max(diagonal * 0.22f, 6) && length > diagonal * 1.6f;
-        return closed ? Closed(ink, points, box, diagonal) : Open(ink, points, first, last);
+        if (Closing(points, length, diagonal) is { } loop) return Closed(ink, loop, Bounds(loop), diagonal);
+        return Open(ink, points, first, last);
+    }
+
+    /// <summary>
+    /// The stroke as a closed loop, or null when it is open. A hand rarely ends exactly where it began: it stops a
+    /// little short, or carries on past the start. Whatever runs on past the start is cut off, so a circle drawn one
+    /// and a bit times round is fitted as one circle.
+    /// </summary>
+    static List<PointF>? Closing(List<PointF> points, float length, float diagonal)
+    {
+        PointF first = points[0];
+        bool near = Distance(first, points[^1]) < Math.Max(diagonal * 0.22f, 6) && length > diagonal * 1.6f;
+        // Where, in the stroke's last third, it comes back closest to its start.
+        int from = points.Count * 2 / 3, back = points.Count - 1;
+        float nearest = float.MaxValue;
+        float walked = Length(points[..(from + 1)]);
+        for (int i = from; i < points.Count; i++)
+        {
+            float d = Distance(first, points[i]);
+            if (d < nearest) { nearest = d; back = i; }
+        }
+        // Coming back to the start counts only when little runs on past it: a word whose loop passes near where it
+        // began and then goes on is writing, not a shape drawn one and a bit times round.
+        float round = Length(points[..(back + 1)]);
+        bool passes = nearest < Math.Max(diagonal * 0.12f, 6) && walked > diagonal * 1.2f && length - round < round * 0.35f;
+        if (!near && !passes) return null;
+        return passes && back > 2 ? points[..(back + 1)] : points;
     }
 
     static PageObject Shape(PageObject ink, MarkKind kind)
@@ -45,15 +71,21 @@ public static class ShapeRecognizer
     {
         float chord = Distance(first, last);
         if (chord < 6) return null;
+        // A line or a curve is about as long as the shape it is: writing, which loops along a line, runs three or
+        // more times its span, and staying close to a line on average says nothing about it.
+        float length = Length(points);
+        if (length > chord * 2.2f) return null;
         float worst = points.Max(point => DistanceToSegment(point, first, last));
-        if (worst < Math.Max(2.5f, chord * 0.07f)) return WithCorners(ink, MarkKind.Line, [first, last]);
+        if (worst < Math.Max(2.5f, chord * 0.07f) && length < chord * 1.15f) return WithCorners(ink, MarkKind.Line, Levelled([first, last], open: true));
         if (Arc(ink, points, first, last) is { } semicircle) return semicircle;
 
         // One bend: a curve through the stroke's ends and its middle, with points that can be moved, added or taken out.
-        PointF middle = PointAlong(points, Length(points) / 2);
+        PointF middle = PointAlong(points, length / 2);
         var bend = new PointF(2 * middle.X - (first.X + last.X) / 2, 2 * middle.Y - (first.Y + last.Y) / 2);
         float error = points.Average(point => DistanceToCurve(point, first, bend, last));
-        return error < Math.Max(2.5f, chord * 0.06f) ? WithCorners(ink, MarkKind.Spline, [first, middle, last]) : null;
+        float curve = 0;
+        for (int i = 1; i <= 32; i++) curve += Distance(OnCurve(first, bend, last, (i - 1) / 32f), OnCurve(first, bend, last, i / 32f));
+        return error < Math.Max(2.5f, chord * 0.06f) && length < curve * 1.25f ? WithCorners(ink, MarkKind.Spline, [first, middle, last]) : null;
     }
 
     /// <summary>
@@ -109,74 +141,160 @@ public static class ShapeRecognizer
         return (float)(Math.Abs(degrees - nearest) < 6 ? nearest : degrees);
     }
 
+    /// <summary>
+    /// A closed stroke: every shape it might be is fitted to it, and the one whose outline lies closest to the stroke
+    /// all the way round wins. Checking one shape after another and taking the first that passed made a lumpy circle
+    /// a heart; fitting all of them and comparing lets the circle win when it is the better fit. Shapes with more
+    /// to them (a heart, a star) have to fit clearly better than a plain one before they are chosen.
+    /// </summary>
     static PageObject? Closed(PageObject ink, List<PointF> points, RectangleF box, float diagonal)
     {
-        if (Outlined(ink, points, box, diagonal) is { } outlined) return outlined;
-        // A circle or ellipse: every point about as far from the middle as the box allows.
-        float cx = box.X + box.Width / 2, cy = box.Y + box.Height / 2, rx = Math.Max(1, box.Width / 2), ry = Math.Max(1, box.Height / 2);
-        float roundness = points.Average(p => Math.Abs(MathF.Sqrt(Square((p.X - cx) / rx) + Square((p.Y - cy) / ry)) - 1));
+        List<PointF> loop = Resample(points, 96);
         List<PointF> corners = Corners(points, diagonal * 0.08f);
-        if (roundness < 0.085f && corners.Count >= 4)
+        PageObject? best = null;
+        float bestScore = 0.085f;
+        void Try(PageObject? shape, float bias, float extra = 0)
         {
-            PageObject ellipse = Shape(ink, MarkKind.Ellipse);
-            // Nearly round is meant to be round.
-            if (Math.Abs(rx - ry) / Math.Max(rx, ry) < 0.14f) rx = ry = (rx + ry) / 2;
-            ellipse.Bounds = new RectangleF(cx - rx, cy - ry, 2 * rx, 2 * ry);
-            return ellipse;
-        }
-        if (SemiCircle(ink, points, corners, diagonal) is { } semicircle) return semicircle;
-        if (Pie(ink, points, corners, diagonal) is { } pie) return pie;
-        if (corners.Count == 3) return WithCorners(ink, MarkKind.Polygon, corners);
-        if (corners.Count == 4)
-        {
-            bool upright = Enumerable.Range(0, 4).All(i => IsUpright(corners[i], corners[(i + 1) % 4]));
-            if (upright)
+            if (shape is null) return;
+            float score = Mismatch(loop, OutlineOnPage(shape), diagonal) * bias + extra;
+            if (score < bestScore)
             {
-                PageObject rectangle = Shape(ink, MarkKind.Rectangle);
-                rectangle.Bounds = Bounds(corners);
-                return rectangle;
+                bestScore = score;
+                best = shape;
             }
-            return Turned(ink, corners) ?? WithCorners(ink, MarkKind.Polygon, corners);
         }
-        return corners.Count is 5 or 6 ? WithCorners(ink, MarkKind.Polygon, corners) : null;
+
+        Try(EllipseIn(ink, box), 1);
+        Try(EllipseAround(ink, loop), 1);
+        PageObject upright = Shape(ink, MarkKind.Rectangle);
+        upright.Bounds = corners.Count == 4 ? Bounds(corners) : box;
+        Try(upright, 1);
+        if (corners.Count == 4) Try(Turned(ink, corners), 1);
+        if (corners.Count == 3) Try(WithCorners(ink, MarkKind.Polygon, Levelled(corners, open: false)), 1);
+        Try(SemiCircle(ink, points, corners, diagonal), 1.05f);
+        Try(Pie(ink, points, corners, diagonal), 1.1f);
+        if (box.Width >= 12 && box.Height >= 12 && box.Width / box.Height is >= 0.55f and <= 1.8f)
+        {
+            Try(Outlined(ink, MarkKind.Heart, box), 1.35f);
+            Try(Outlined(ink, MarkKind.Star, box), 1.2f);
+            // A star drawn in one go, point to every other point, is still a star.
+            float pentagram = Mismatch(loop, Pentagram(box), diagonal) * 1.2f;
+            if (pentagram < bestScore)
+            {
+                bestScore = pentagram;
+                best = Outlined(ink, MarkKind.Star, box);
+            }
+        }
+        // A polygon made from the stroke's own corners always fits it closely (even a lumpy circle has five or so),
+        // so an uneven four-, five- or six-sided shape has to fit clearly better than the rest to be chosen, and a
+        // plain shape that fits about as well wins. One whose sides cross is a star drawn in one go, never a polygon.
+        if (corners.Count is >= 4 and <= 6 && !Crosses(corners)) Try(WithCorners(ink, MarkKind.Polygon, Levelled(corners, open: false)), 1.5f, 0.02f);
+        return best;
     }
 
     /// <summary>
-    /// Shapes known by their whole outline rather than their corners: a heart, and a star drawn round its points
-    /// or as a pentagram in one go. The stroke has to follow the shape drawn in the same box closely, and the
-    /// shape has to be covered by the stroke all the way round.
+    /// A line within 4° of level or upright made exactly so, turned about where it began; a closed outline whose
+    /// nearest such side is within 4° turned as a whole about its middle, so that side is. Hands draw a level line or
+    /// a triangle's base a few degrees off; GoodNotes squares them up the same way.
     /// </summary>
-    static PageObject? Outlined(PageObject ink, List<PointF> points, RectangleF box, float diagonal)
+    static List<PointF> Levelled(List<PointF> corners, bool open)
     {
-        if (box.Width < 12 || box.Height < 12 || box.Width / box.Height is < 0.55f or > 1.8f) return null;
-        (MarkKind Kind, List<PointF> Outline)[] candidates =
-        [
-            (MarkKind.Heart, OutlineOf(MarkKind.Heart, box)),
-            (MarkKind.Star, OutlineOf(MarkKind.Star, box)),
-            (MarkKind.Star, Pentagram(box)),
-        ];
-        MarkKind? best = null;
-        float bestScore = 0.06f;
-        foreach (var (kind, outline) in candidates)
+        const double Within = 4 * Math.PI / 180;
+        double turn = double.MaxValue;
+        int sides = open ? corners.Count - 1 : corners.Count;
+        for (int i = 0; i < sides; i++)
         {
-            // Both ways: the stroke near the outline, and the outline near the stroke (so half a heart isn't one).
-            float along = points.Average(p => DistanceToPolyline(p, outline)) / diagonal;
-            float covered = Resample(outline, 60).Average(p => DistanceToPolyline(p, points)) / diagonal;
-            float score = Math.Max(along, covered);
-            if (score < bestScore) { bestScore = score; best = kind; }
+            PointF p = corners[i], q = corners[(i + 1) % corners.Count];
+            double angle = Math.Atan2(q.Y - p.Y, q.X - p.X), off = Math.Round(angle / (Math.PI / 2)) * (Math.PI / 2) - angle;
+            if (Math.Abs(off) < Math.Abs(turn)) turn = off;
         }
-        if (best is not { } found) return null;
-        PageObject shape = Shape(ink, found);
+        if (Math.Abs(turn) > Within || Math.Abs(turn) < 1e-6) return corners;
+        PointF centre = open ? corners[0] : new PointF(corners.Average(p => p.X), corners.Average(p => p.Y));
+        float cos = (float)Math.Cos(turn), sin = (float)Math.Sin(turn);
+        return [.. corners.Select(p => new PointF(centre.X + (p.X - centre.X) * cos - (p.Y - centre.Y) * sin, centre.Y + (p.X - centre.X) * sin + (p.Y - centre.Y) * cos))];
+    }
+
+    /// <summary>Whether any two sides of a closed outline cross each other.</summary>
+    static bool Crosses(List<PointF> corners)
+    {
+        int n = corners.Count;
+        for (int i = 0; i < n; i++)
+            for (int j = i + 2; j < n; j++)
+            {
+                if (i == 0 && j == n - 1) continue;
+                PointF a = corners[i], b = corners[(i + 1) % n], c = corners[j], d = corners[(j + 1) % n];
+                if (Math.Sign(Cross(a, b, c)) != Math.Sign(Cross(a, b, d)) && Math.Sign(Cross(c, d, a)) != Math.Sign(Cross(c, d, b))) return true;
+            }
+        return false;
+    }
+
+    /// <summary>An ellipse filling the stroke's box; nearly round is made round.</summary>
+    static PageObject EllipseIn(PageObject ink, RectangleF box)
+    {
+        float cx = box.X + box.Width / 2, cy = box.Y + box.Height / 2, rx = Math.Max(1, box.Width / 2), ry = Math.Max(1, box.Height / 2);
+        if (Math.Abs(rx - ry) / Math.Max(rx, ry) < 0.14f) rx = ry = (rx + ry) / 2;
+        PageObject ellipse = Shape(ink, MarkKind.Ellipse);
+        ellipse.Bounds = new RectangleF(cx - rx, cy - ry, 2 * rx, 2 * ry);
+        return ellipse;
+    }
+
+    /// <summary>
+    /// The ellipse that best matches how the stroke spreads around its middle, at any slant: points spaced evenly
+    /// round an ellipse spread half its radius squared along each axis. A pen that overshoots or starts with a
+    /// little hook barely moves it, where the stroke's box would grow.
+    /// </summary>
+    static PageObject? EllipseAround(PageObject ink, List<PointF> loop)
+    {
+        float mx = loop.Average(p => p.X), my = loop.Average(p => p.Y);
+        double xx = loop.Average(p => Square(p.X - mx)), yy = loop.Average(p => Square(p.Y - my)), xy = loop.Average(p => (p.X - mx) * (p.Y - my));
+        double half = (xx + yy) / 2, spread = Math.Sqrt((xx - yy) * (xx - yy) / 4 + xy * xy);
+        double major = Math.Sqrt(2 * (half + spread)), minor = Math.Sqrt(2 * Math.Max(0, half - spread));
+        if (minor < 3) return null;
+        double angle = 0.5 * Math.Atan2(2 * xy, xx - yy);
+        float rx = (float)major, ry = (float)minor;
+        float rotation = 0;
+        if ((rx - ry) / rx < 0.14f) rx = ry = (rx + ry) / 2;
+        else rotation = Degrees(angle);
+        PageObject ellipse = Shape(ink, MarkKind.Ellipse);
+        ellipse.Bounds = new RectangleF(mx - rx, my - ry, 2 * rx, 2 * ry);
+        // Turned a quarter is the same as the axes swapped, which needs no turn.
+        if (Math.Abs(rotation) == 90) ellipse.Bounds = new RectangleF(mx - ry, my - rx, 2 * ry, 2 * rx);
+        else ellipse.Rotation = rotation;
+        return ellipse;
+    }
+
+    /// <summary>A shape known by its whole outline (a heart, a star), filling the stroke's box.</summary>
+    static PageObject Outlined(PageObject ink, MarkKind kind, RectangleF box)
+    {
+        PageObject shape = Shape(ink, kind);
         shape.Bounds = box;
         return shape;
     }
 
-    static List<PointF> OutlineOf(MarkKind kind, RectangleF box)
+    /// <summary>A shape's outline where it lies on the page, turned as it is drawn.</summary>
+    static List<PointF> OutlineOnPage(PageObject shape)
     {
-        using SkiaSharp.SKPath path = ShapeGeometry.Outline(new PageObject { Kind = kind, Bounds = box });
+        using SkiaSharp.SKPath path = ShapeGeometry.Outline(shape);
+        if (ShapeGeometry.Transform(shape) is { } turn) path.Transform(turn);
         var outline = ShapeGeometry.Flatten(path).ToList();
-        outline.Add(outline[0]);
+        if (outline.Count > 0) outline.Add(outline[0]);
         return outline;
+    }
+
+    /// <summary>
+    /// How far apart a stroke and an outline lie, as a share of the stroke's size, measured both ways (the stroke from
+    /// the outline, and the outline from the stroke, so half a heart is no heart). Each way counts the usual gap and
+    /// the gap at the worst tenth of places: a circle is close to a heart on average, but far from its dip and point.
+    /// </summary>
+    static float Mismatch(List<PointF> loop, List<PointF> outline, float diagonal)
+    {
+        if (outline.Count < 2) return float.MaxValue;
+        static float Gap(List<PointF> from, List<PointF> to)
+        {
+            float[] gaps = [.. from.Select(p => DistanceToPolyline(p, to)).Order()];
+            return 0.5f * gaps.Average() + 0.5f * gaps[(int)(gaps.Length * 0.9f)];
+        }
+        return Math.Max(Gap(loop, outline), Gap(Resample(outline, 96), loop)) / diagonal;
     }
 
     /// <summary>A five-pointed star drawn in one line, point to every other point.</summary>
@@ -217,9 +335,34 @@ public static class ShapeRecognizer
         float width = (Distance(corners[0], corners[1]) + Distance(corners[2], corners[3])) / 2;
         float height = (Distance(corners[1], corners[2]) + Distance(corners[3], corners[0])) / 2;
         var middle = new PointF(corners.Average(p => p.X), corners.Average(p => p.Y));
+        // The slant of all four sides together (a quarter turn apart, so their angles are compared four times over),
+        // weighted by length: one side alone, bowed by the hand, could be several degrees off the rest.
+        double c4 = 0, s4 = 0;
+        for (int i = 0; i < 4; i++)
+        {
+            PointF p = corners[i], q = corners[(i + 1) % 4];
+            double angle = Math.Atan2(q.Y - p.Y, q.X - p.X), length = Distance(p, q);
+            c4 += Math.Cos(4 * angle) * length;
+            s4 += Math.Sin(4 * angle) * length;
+        }
+        double slant = Math.Atan2(s4, c4) / 4;
+        // Measured from the first side, so the width is along it; then whole quarter turns are taken out by swapping
+        // the sides, so a box drawn upright is upright whichever corner it began at, never turned by 90 or 180.
+        double first = Math.Atan2(corners[1].Y - corners[0].Y, corners[1].X - corners[0].X);
+        float rotation = Degrees(slant + Math.Round((first - slant) / (Math.PI / 2)) * (Math.PI / 2));
+        while (rotation > 45)
+        {
+            rotation -= 90;
+            (width, height) = (height, width);
+        }
+        while (rotation <= -45)
+        {
+            rotation += 90;
+            (width, height) = (height, width);
+        }
         PageObject rectangle = Shape(ink, MarkKind.Rectangle);
         rectangle.Bounds = new RectangleF(middle.X - width / 2, middle.Y - height / 2, width, height);
-        rectangle.Rotation = Degrees(Math.Atan2(corners[1].Y - corners[0].Y, corners[1].X - corners[0].X));
+        rectangle.Rotation = rotation;
         return rectangle;
     }
 
@@ -256,10 +399,24 @@ public static class ShapeRecognizer
         var across = new PointF(-along.Y, along.X);
         float Along(PointF p) => (p.X - middle.X) * along.X + (p.Y - middle.Y) * along.Y;
         float Across(PointF p) => (p.X - middle.X) * across.X + (p.Y - middle.Y) * across.Y;
+        // The corners found by simplifying sit a little way up the arc, not where the flat side truly ends: its ends
+        // are where the points lying along it reach to, and the side runs between them.
+        var flat = points.Where(p => Math.Abs(Across(p)) < half * 0.12f).ToList();
+        if (flat.Count >= 2 && flat.Max(Along) - flat.Min(Along) > chord * 0.8f)
+        {
+            float from = flat.Min(Along), to = flat.Max(Along), offset = flat.Average(Across);
+            a = new PointF(middle.X + along.X * from + across.X * offset, middle.Y + along.Y * from + across.Y * offset);
+            b = new PointF(middle.X + along.X * to + across.X * offset, middle.Y + along.Y * to + across.Y * offset);
+            (chord, half) = (to - from, (to - from) / 2);
+            middle = new PointF((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+        }
         var arc = points.Where(p => DistanceToSegment(p, a, b) > half * 0.12f).ToList();
         if (arc.Count < 6) return null;
         float side = Math.Sign(arc.Average(Across));
-        if (side == 0 || arc.Count(p => Across(p) * side < 0) > arc.Count / 8) return null;
+        // All the arc on one side: a hand's flat side wanders a little either way, and bows (its middle can lie just
+        // outside the band taken as flat, behind it), but nothing stands clearly behind it, as half an ellipse would.
+        if (side == 0 || arc.Count(p => Across(p) * side < -half * 0.25f) > arc.Count / 8) return null;
+        arc = [.. arc.Where(p => Across(p) * side > 0)];
         float height = arc.Max(p => Across(p) * side);
         if (height < half * 0.5f || height > half * 1.6f) return null;
         // How far each arc point is from a half-ellipse over the flat side; a semicircle is the round case of it.
@@ -380,12 +537,14 @@ public static class ShapeRecognizer
     static float DistanceToCurve(PointF p, PointF start, PointF bend, PointF end)
     {
         float best = float.MaxValue;
-        for (int i = 0; i <= 24; i++)
-        {
-            float t = i / 24f, u = 1 - t;
-            var on = new PointF(u * u * start.X + 2 * u * t * bend.X + t * t * end.X, u * u * start.Y + 2 * u * t * bend.Y + t * t * end.Y);
-            best = Math.Min(best, Distance(p, on));
-        }
+        for (int i = 0; i <= 24; i++) best = Math.Min(best, Distance(p, OnCurve(start, bend, end, i / 24f)));
         return best;
+    }
+
+    /// <summary>The point at <paramref name="t"/> (0 to 1) on the quadratic curve from start to end, pulled by bend.</summary>
+    static PointF OnCurve(PointF start, PointF bend, PointF end, float t)
+    {
+        float u = 1 - t;
+        return new PointF(u * u * start.X + 2 * u * t * bend.X + t * t * end.X, u * u * start.Y + 2 * u * t * bend.Y + t * t * end.Y);
     }
 }

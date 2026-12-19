@@ -3,108 +3,338 @@
              xmlns:c="using:Sheaf.UI.Controls"
              xmlns:v="using:Sheaf.UI.Views"
              xmlns:shared="using:Sheaf.Shared"
+             xmlns:chrome="using:Avalonia.Controls.Chrome"
              x:Class="Sheaf.UI.Views.HomeView">
+  <!-- Home in Atelier (context/design/atelier.html): on a wide screen a frosted sidebar and a bar with search and the
+       two actions; notebooks as matte boards standing on a frosted ledge, shelves as spines; Recent as glass cards
+       with each file's first page. On a phone: the large serif title, round glass buttons, three covers across, Recent
+       as rows, and the two actions in a floating glass pill. -->
   <UserControl.Styles>
-    <Style Selector="StackPanel#Page">
-      <Setter Property="Margin" Value="32,24,32,32" />
+    <Style Selector="ScrollViewer#Scroll > StackPanel#Page">
+      <Setter Property="Margin" Value="36,12,36,32" />
+    </Style>
+    <Style Selector="v|HomeView.medium StackPanel#Page">
+      <Setter Property="Margin" Value="24,8,24,32" />
     </Style>
     <Style Selector="v|HomeView.compact StackPanel#Page">
-      <Setter Property="Margin" Value="16,16,16,24" />
+      <Setter Property="Margin" Value="20,4,20,120" />
     </Style>
-    <!-- Bigger touch targets on phones. -->
-    <Style Selector="v|HomeView.compact Button">
+
+    <!-- The sidebar's rows: quiet until chosen, when they take the surface. -->
+    <Style Selector="Button.nav">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="10,9" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    </Style>
+    <Style Selector="Button.nav:pointerover">
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    </Style>
+    <Style Selector="Button.nav.on">
+      <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    </Style>
+    <Style Selector="Button.nav.on /template/ c|SmoothBorder#PART_Surface">
+      <Setter Property="Background" Value="{DynamicResource Panel}" />
+      <Setter Property="Elevation" Value="1" />
+    </Style>
+    <Style Selector="Button.nav c|Icon">
+      <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}" />
+    </Style>
+
+    <!-- Glass capsules: the search field and the bar's plain button. -->
+    <Style Selector="TextBox.search">
+      <Setter Property="CornerRadius" Value="999" />
+      <Setter Property="MinHeight" Value="38" />
+      <Setter Property="Padding" Value="38,0,14,0" />
+      <Setter Property="Background" Value="{DynamicResource Glass}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    </Style>
+    <Style Selector="Button.glass">
+      <Setter Property="Background" Value="{DynamicResource Glass}" />
+      <Setter Property="MinHeight" Value="38" />
+    </Style>
+    <Style Selector="Button.round">
+      <Setter Property="Width" Value="38" />
+      <Setter Property="Height" Value="38" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+    <Style Selector="v|HomeView.compact Button.round">
+      <Setter Property="Width" Value="44" />
+      <Setter Property="Height" Value="44" />
+    </Style>
+    <!-- On Android (fingers) every target is at least 44, tablets included. -->
+    <Style Selector=".android Button.round">
+      <Setter Property="Width" Value="44" />
+      <Setter Property="Height" Value="44" />
+    </Style>
+    <Style Selector=".android Button.glass, .android Button.primary, .android TextBox.search, .android Button.link">
       <Setter Property="MinHeight" Value="44" />
+    </Style>
+    <Style Selector=".android Button.nav">
+      <Setter Property="MinHeight" Value="44" />
+    </Style>
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+      <Setter Property="Padding" Value="8,4" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+    <Style Selector="v|HomeView.compact Button.link">
+      <Setter Property="MinHeight" Value="44" />
+    </Style>
+
+    <!-- Covers stand on the ledge: under the pointer one lifts a little, pressed it sinks. -->
+    <Style Selector="Button.tile">
+      <Setter Property="VerticalAlignment" Value="Top" />
+      <Setter Property="RenderTransformOrigin" Value="50%,100%" />
+    </Style>
+    <Style Selector="Button.tile:pointerover">
+      <Setter Property="RenderTransform" Value="translateY(-4px)" />
+    </Style>
+    <Style Selector="Button.tile:pressed">
+      <Setter Property="RenderTransform" Value="scale(0.97)" />
+    </Style>
+    <Style Selector=".reduced Button.tile:pointerover">
+      <Setter Property="RenderTransform" Value="none" />
+    </Style>
+
+    <!-- Recent: glass cards on a wide screen, rows on a phone. -->
+    <Style Selector="Button.card">
+      <Setter Property="Background" Value="{DynamicResource Glass}" />
+      <Setter Property="CornerRadius" Value="18" />
+      <Setter Property="Padding" Value="10" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="VerticalContentAlignment" Value="Top" />
+    </Style>
+    <Style Selector="Button.card:pressed">
+      <Setter Property="RenderTransform" Value="scale(0.98)" />
+    </Style>
+    <Style Selector="Button.card Grid.row">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="v|HomeView.compact Button.card Grid.row">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="v|HomeView.compact Button.card StackPanel.tall">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+
+    <Style Selector="TextBlock.nbtitle">
+      <Setter Property="FontWeight" Value="{DynamicResource MediumWeight}" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
   </UserControl.Styles>
 
-  <ScrollViewer HorizontalScrollBarVisibility="Disabled">
-    <StackPanel x:Name="Page" Spacing="28">
-      <WrapPanel ItemSpacing="8" LineSpacing="8">
-        <Button x:Name="OpenButton" Classes="primary">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <c:Icon Shape="folder" Width="16" Height="16" Foreground="White" />
-            <TextBlock Text="Open PDF…" />
+  <Panel>
+    <Border x:Name="Wash" IsHitTestVisible="False" />
+    <Grid ColumnDefinitions="Auto,*">
+      <!-- The sidebar: a frosted card down the left on wide screens. -->
+      <c:SmoothBorder x:Name="Sidebar" Width="232" Margin="12" Padding="10,18" CornerRadius="28" Elevation="3"
+                      Background="{DynamicResource Glass}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top" Spacing="2">
+            <StackPanel Orientation="Horizontal" Spacing="10" Margin="10,0,10,18">
+              <c:AppMark Width="28" Height="28" />
+              <TextBlock Text="Sheaf" FontFamily="{DynamicResource SerifFont}" FontSize="25" VerticalAlignment="Center" />
+            </StackPanel>
+            <Button x:Name="NavHome" Classes="nav on" AutomationProperties.Name="Home">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <c:Icon Shape="home" Width="16" Height="16" />
+                <TextBlock Text="Home" />
+              </StackPanel>
+            </Button>
+            <Button x:Name="NavNotebooks" Classes="nav" AutomationProperties.Name="All Notebooks">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <c:Icon Shape="book" Width="16" Height="16" />
+                <TextBlock Grid.Column="1" Text="Notebooks" Margin="10,0,0,0" />
+                <TextBlock Grid.Column="2" x:Name="NotebookCount" Classes="small" FontFamily="{DynamicResource MonoFont}" />
+              </Grid>
+            </Button>
+            <Button x:Name="NavRecent" Classes="nav" AutomationProperties.Name="Recent">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <c:Icon Shape="clock" Width="16" Height="16" />
+                <TextBlock Text="Recent" />
+              </StackPanel>
+            </Button>
+            <TextBlock x:Name="ShelvesCaption" Text="SHELVES" Classes="caps" Margin="10,18,10,6" />
+            <ItemsControl x:Name="ShelfList">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="shared:LibraryItem">
+                  <Button Classes="nav" Tag="{Binding}" Click="OnShelfClick" ContextRequested="OnTileMenu" AutomationProperties.Name="{Binding Title}">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <c:Icon Shape="folder" Width="16" Height="16" />
+                      <TextBlock Grid.Column="1" Text="{Binding Title}" Margin="10,0,8,0" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Grid.Column="2" Text="{Binding Count}" Classes="small" FontFamily="{DynamicResource MonoFont}" />
+                    </Grid>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
           </StackPanel>
-        </Button>
-        <Button x:Name="NewButton">
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-            <TextBlock Text="New Notebook" />
-          </StackPanel>
-        </Button>
-      </WrapPanel>
+          <Button x:Name="SideSettings" DockPanel.Dock="Bottom" Classes="nav" AutomationProperties.Name="Settings">
+            <StackPanel Orientation="Horizontal" Spacing="10">
+              <c:Icon Shape="settings" Width="16" Height="16" />
+              <TextBlock Text="Settings" />
+            </StackPanel>
+          </Button>
+          <Panel />
+        </DockPanel>
+      </c:SmoothBorder>
 
-      <StackPanel Spacing="12">
-        <Grid ColumnDefinitions="*,Auto">
-          <TextBlock x:Name="ShelfTitle" Text="Notebooks" Classes="title" VerticalAlignment="Center" />
-          <Button x:Name="NewShelfButton" Grid.Column="1" Classes="quiet">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <c:Icon Shape="folder" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-              <TextBlock Text="New Shelf" />
+      <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
+        <!-- The bar: search and the actions; in a window it is the title bar too. -->
+        <Border x:Name="Bar" Height="64" Background="Transparent" chrome:WindowDecorationProperties.ElementRole="TitleBar">
+          <Grid x:Name="BarGrid" ColumnDefinitions="Auto,Auto,*,Auto" Margin="20,0,20,0">
+            <StackPanel x:Name="Brand" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" Margin="0,0,16,0">
+              <c:AppMark x:Name="BrandMark" Width="28" Height="28" VerticalAlignment="Center" />
+              <TextBlock x:Name="BrandName" Text="Sheaf" FontFamily="{DynamicResource SerifFont}" FontSize="25" VerticalAlignment="Center" />
             </StackPanel>
-          </Button>
-          <Button x:Name="ShelfBack" Grid.Column="1" Classes="quiet" IsVisible="False">
-            <StackPanel Orientation="Horizontal" Spacing="6">
-              <c:Icon Shape="chevron-left" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-              <TextBlock Text="All Notebooks" />
-            </StackPanel>
-          </Button>
-        </Grid>
-        <ItemsControl x:Name="Notebooks">
-          <ItemsControl.ItemsPanel>
-            <ItemsPanelTemplate>
-              <WrapPanel ItemSpacing="20" LineSpacing="20" />
-            </ItemsPanelTemplate>
-          </ItemsControl.ItemsPanel>
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="shared:LibraryItem">
-              <Button Classes="tile" Width="120" Tag="{Binding}" Click="OnTileClick" ContextRequested="OnTileMenu"
-                      AutomationProperties.Name="{Binding Title}">
-                <StackPanel Spacing="8">
-                  <Panel Height="156">
-                    <c:NotebookCover Cover="{Binding Cover}" Title="{Binding Title}"
-                                     IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotebook}}" />
-                    <Border CornerRadius="8" Background="{DynamicResource Raised}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
-                            IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotNotebook}}">
-                      <c:Icon Shape="{Binding Kind, Converter={x:Static v:HomeView.FolderIcon}}" Width="32" Height="32"
-                              Foreground="{DynamicResource Text2}" />
-                    </Border>
-                  </Panel>
-                  <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding Title}" FontWeight="{DynamicResource MediumWeight}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Details}" Classes="small" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
+            <Panel x:Name="SearchBox" Grid.Column="1" Width="300" VerticalAlignment="Center">
+              <TextBox x:Name="Search" Classes="search" PlaceholderText="Search notebooks and files" AutomationProperties.Name="Search" />
+              <c:Icon Shape="search" Width="16" Height="16" Margin="14,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Center"
+                      Foreground="{DynamicResource Text2}" IsHitTestVisible="False" />
+            </Panel>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+              <Button x:Name="OpenButton" Classes="glass" AutomationProperties.Name="Open PDF">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                  <c:Icon Shape="file" Width="16" Height="16" Foreground="{DynamicResource Text}" />
+                  <TextBlock Text="Open PDF" />
                 </StackPanel>
               </Button>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <TextBlock x:Name="NoNotebooks" Classes="secondary" IsVisible="False" TextWrapping="Wrap"
-                   Text="No notebooks yet. Make one with New Notebook: it saves itself as you write." />
-      </StackPanel>
-
-      <StackPanel Spacing="8">
-        <TextBlock Text="Recent" Classes="title" />
-        <ItemsControl x:Name="Recent">
-          <ItemsControl.ItemTemplate>
-            <DataTemplate x:DataType="v:RecentItem">
-              <Button Classes="row" Tag="{Binding}" Click="OnRecentClick" ContextRequested="OnRecentMenu" AutomationProperties.Name="{Binding Name}">
-                <Grid ColumnDefinitions="Auto,*,Auto">
-                  <Border Width="32" Height="32" CornerRadius="6" Background="{DynamicResource Raised}">
-                    <c:Icon Shape="file" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-                  </Border>
-                  <StackPanel Grid.Column="1" Margin="12,0" VerticalAlignment="Center" Spacing="1">
-                    <TextBlock Text="{Binding Name}" FontWeight="{DynamicResource MediumWeight}" TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{Binding Folder}" Classes="small" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
-                  <TextBlock Grid.Column="2" Text="{Binding When}" Classes="small" VerticalAlignment="Center" />
-                </Grid>
+              <Button x:Name="NewButton" Classes="primary" AutomationProperties.Name="New Notebook">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                  <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource OnAccent}" />
+                  <TextBlock Text="New Notebook" />
+                </StackPanel>
               </Button>
-            </DataTemplate>
-          </ItemsControl.ItemTemplate>
-        </ItemsControl>
-        <TextBlock x:Name="NoRecent" Classes="secondary" IsVisible="False" Text="Files you open or make show here." />
+              <Button x:Name="SearchButton" Classes="glass round" ToolTip.Tip="Search" AutomationProperties.Name="Search Notebooks">
+                <c:Icon Shape="search" Width="18" Height="18" Foreground="{DynamicResource Text}" />
+              </Button>
+              <Button x:Name="ThemeButton" Classes="glass round" ToolTip.Tip="Light or Dark" AutomationProperties.Name="Light or Dark">
+                <c:Icon x:Name="ThemeIcon" Shape="moon" Width="18" Height="18" Foreground="{DynamicResource Text}" />
+              </Button>
+              <Button x:Name="SettingsButton" Classes="glass round" ToolTip.Tip="Settings" AutomationProperties.Name="Settings">
+                <c:Icon Shape="settings" Width="18" Height="18" Foreground="{DynamicResource Text}" />
+              </Button>
+            </StackPanel>
+          </Grid>
+        </Border>
+        <!-- A phone's search field, under the title once the search button is pressed. -->
+        <Panel x:Name="PhoneSearch" Grid.Row="1" Margin="20,0,20,12" IsVisible="False" />
+
+        <ScrollViewer x:Name="Scroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="Page" Spacing="0">
+            <Grid ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,20">
+              <TextBlock x:Name="ShelfTitle" Text="Notebooks" Classes="display" VerticalAlignment="Bottom" />
+              <TextBlock x:Name="ShelfMeta" Grid.Column="1" Classes="caps" Margin="14,0,0,7" VerticalAlignment="Bottom" TextTrimming="CharacterEllipsis" />
+              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
+                <Button x:Name="ShelfBack" Classes="link" IsVisible="False" AutomationProperties.Name="Back to All Notebooks">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:Icon Shape="chevron-left" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Text="All Notebooks" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="NewShelfButton" Classes="link" AutomationProperties.Name="New Shelf">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:Icon Shape="folder" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Text="New Shelf" />
+                  </StackPanel>
+                </Button>
+              </StackPanel>
+            </Grid>
+
+            <Panel x:Name="Shelf" Margin="14,0,0,44">
+            <c:ShelfLedges x:Name="Ledges" />
+            <ItemsControl x:Name="Notebooks">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <c:ShelfPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="shared:LibraryItem">
+                  <Button Classes="tile" Tag="{Binding}" Click="OnTileClick" ContextRequested="OnTileMenu"
+                          AutomationProperties.Name="{Binding Title}">
+                    <StackPanel>
+                      <c:AspectBox>
+                        <Panel>
+                          <c:NotebookCover Cover="{Binding Cover}" Title="{Binding Title}"
+                                           IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotebook}}" />
+                          <c:ShelfSpines Title="{Binding Title}"
+                                         IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotNotebook}}" />
+                        </Panel>
+                      </c:AspectBox>
+                      <TextBlock Text="{Binding Title}" Classes="nbtitle" Margin="0,22,0,2" />
+                      <TextBlock Text="{Binding Details, Converter={x:Static v:HomeView.Capitals}}" Classes="caps" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            </Panel>
+
+            <!-- No notebooks yet: an empty ledge with the outline of one, and the way to make it. -->
+            <StackPanel x:Name="NoNotebooks" IsVisible="False" Spacing="14" Margin="14,0,0,44" HorizontalAlignment="Left">
+              <c:EmptyLedge Width="300" Height="200" HorizontalAlignment="Left" />
+              <TextBlock x:Name="NoNotebooksText" Classes="secondary" TextWrapping="Wrap" MaxWidth="420"
+                         Text="No notebooks yet. Make one, write in it with a pen or a finger, and it saves itself as you go." />
+              <Button x:Name="FirstNotebook" Classes="primary" HorizontalAlignment="Left" Content="Make a Notebook" />
+            </StackPanel>
+
+            <Grid x:Name="RecentHead" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,16">
+              <TextBlock Text="Recent" Classes="heading" FontSize="30" VerticalAlignment="Bottom" />
+              <Button x:Name="ShowAllRecent" Grid.Column="2" Classes="link" Content="Show All" VerticalAlignment="Bottom" />
+            </Grid>
+            <ItemsControl x:Name="Recent">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <c:CardGrid />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="v:RecentItem">
+                  <Button Classes="card" Tag="{Binding}" Click="OnRecentClick" ContextRequested="OnRecentMenu" AutomationProperties.Name="{Binding Name}">
+                    <Panel>
+                      <StackPanel Classes="tall" Spacing="10">
+                        <c:PageThumb Path="{Binding Path}" Height="120" />
+                        <StackPanel Spacing="2">
+                          <TextBlock Text="{Binding Name}" Classes="nbtitle" />
+                          <TextBlock Text="{Binding Where}" Classes="caps" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </StackPanel>
+                      <Grid Classes="row" ColumnDefinitions="Auto,*">
+                        <c:PageThumb Path="{Binding Path}" Width="38" Height="50" />
+                        <StackPanel Grid.Column="1" Margin="12,0,0,0" Spacing="3" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Name}" Classes="nbtitle" />
+                          <TextBlock Text="{Binding Where}" Classes="caps" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                      </Grid>
+                    </Panel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock x:Name="NoRecent" Classes="secondary" IsVisible="False" TextWrapping="Wrap" Text="Files you open or make show here." />
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Grid>
+
+    <!-- A phone's two actions, floating in a glass pill over the bottom of the list. -->
+    <c:SmoothBorder x:Name="ActionPill" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="16,0,16,28" Padding="6"
+                    CornerRadius="30" Elevation="3" Background="{DynamicResource GlassDense}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                    IsVisible="False">
+      <StackPanel Orientation="Horizontal" Spacing="8">
+        <Button x:Name="PillOpen" MinHeight="46" Padding="20,0" Classes="glass" Content="Open PDF" />
+        <Button x:Name="PillNew" MinHeight="46" Padding="20,0" Classes="primary" Content="New Notebook" />
       </StackPanel>
-    </StackPanel>
-  </ScrollViewer>
+    </c:SmoothBorder>
+  </Panel>
 </UserControl>

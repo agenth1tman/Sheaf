@@ -2,51 +2,65 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Sheaf.UI.Controls;
 using Sheaf.UI.Theme;
 
 namespace Sheaf.UI.Views;
 
-/// <summary>The few settings this app has: the theme, whether fingers write, and which files save themselves.</summary>
-public sealed class SettingsSheet : UserControl
+/// <summary>
+/// The few settings this app has, in groups as the platforms' own settings pages lay them out: how it looks, how
+/// writing works, what saves itself, and about this build. Each is a switch in the platform's own style.
+/// </summary>
+public sealed class SettingsSheet : Sheet
 {
-    readonly Border _card;
-    readonly ToggleSwitch _light = Toggle("Light theme");
-    readonly ToggleSwitch _fingers = Toggle("Fingers scroll once a pen has written (palm rejection)");
-    readonly ToggleSwitch _notebooks = Toggle("Notebooks save themselves");
-    readonly ToggleSwitch _files = Toggle("Other PDFs save themselves");
-    readonly ToggleSwitch _tidy = Toggle("Tidy handwriting as you write");
+    readonly Controls.Switch _dark = Toggle("Dark theme");
+    readonly Controls.Switch _fingers = Toggle("Fingers scroll once a pen has written");
+    readonly Controls.Switch _notebooks = Toggle("Notebooks save themselves");
+    readonly Controls.Switch _files = Toggle("Other PDFs save themselves");
+    readonly Controls.Switch _tidy = Toggle("Tidy handwriting as you write");
     bool _loading;
 
     public SettingsSheet()
     {
-        IsVisible = false;
-        var close = new Button { Content = "Done", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Right };
-        close.Click += (_, _) => Close();
+        var done = new Button { Content = "Done", Classes = { "primary" }, HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 96 };
+        done.Click += (_, _) => Close();
         var about = new TextBlock
         {
             Classes = { "small" },
             TextWrapping = TextWrapping.Wrap,
-            Text = $"Sheaf {Version} for {(OperatingSystem.IsAndroid() ? "Android" : "Windows")}, a pre-release. Files are kept in {AppPaths.DataFolder}.",
+            Text = $"Sheaf {Version} for {(OperatingSystem.IsAndroid() ? "Android" : "Windows")}, a pre-release. Nothing you make leaves this device; files are kept in {AppPaths.DataFolder}.",
         };
-        _card = new Border
+        var palm = new TextBlock
         {
-            Classes = { "card" },
-            Padding = new Thickness(20),
-            // Scrolls when large text makes it taller than the screen.
-            Child = new ScrollViewer
+            Classes = { "small" },
+            TextWrapping = TextWrapping.Wrap,
+            Text = "So a resting hand doesn’t draw: once a pen has written, fingers only scroll and zoom.",
+        };
+        Body = new ScrollViewer
+        {
+            Content = new StackPanel
             {
-                Content = new StackPanel
+                Spacing = 8,
+                Children =
                 {
-                    Spacing = 14,
-                    Children = { new TextBlock { Text = "Settings", Classes = { "heading" } }, _light, _fingers, _tidy, _notebooks, _files, about, close },
+                    new TextBlock { Text = "Settings", Classes = { "heading" }, FontSize = 30, Margin = new Thickness(0, 0, 0, 6) },
+                    Caption("APPEARANCE"), Group(_dark),
+                    Caption("WRITING"), Group(new StackPanel { Children = { _fingers, palm } }, _tidy),
+                    Caption("SAVING"), Group(_notebooks, _files),
+                    Caption("ABOUT"), Group(about),
+                    new Panel { Height = 6 },
+                    done,
                 },
             },
         };
-        var dim = new Border { Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)) };
-        dim.PointerPressed += (_, _) => IsVisible = false;
-        Content = new Panel { Children = { dim, _card } };
-        foreach (ToggleSwitch toggle in new[] { _light, _fingers, _tidy, _notebooks, _files }) toggle.IsCheckedChanged += (_, _) => Apply();
-        Fit(WidthClass.Expanded);
+        CardWidth = 460;
+        foreach (Controls.Switch toggle in new[] { _dark, _fingers, _tidy, _notebooks, _files }) toggle.IsCheckedChanged += (_, _) => Apply();
+        KeyDown += (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Escape || e.Handled) return;
+            Close();
+            e.Handled = true;
+        };
     }
 
     /// <summary>This build's version, such as "2.0.0-preview.1".</summary>
@@ -55,37 +69,53 @@ public sealed class SettingsSheet : UserControl
             .FirstOrDefault() as System.Reflection.AssemblyInformationalVersionAttribute)?.InformationalVersion.Split('+')[0] ?? "";
 
     // The label wraps, so large text doesn't cut it off.
-    static ToggleSwitch Toggle(string text) => new() { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, OnContent = null, OffContent = null };
-
-    public void Fit(WidthClass width)
+    static Controls.Switch Toggle(string text) => new()
     {
-        bool phone = width == WidthClass.Compact;
-        _card.Width = phone ? double.NaN : 440;
-        _card.HorizontalAlignment = phone ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
-        _card.VerticalAlignment = phone ? VerticalAlignment.Bottom : VerticalAlignment.Center;
-        _card.CornerRadius = phone ? new CornerRadius(12, 12, 0, 0) : new CornerRadius(8);
-    }
+        Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+        [Avalonia.Automation.AutomationProperties.NameProperty] = text,
+    };
 
-    public void Close() => IsVisible = false;
+    static TextBlock Caption(string text) => new() { Text = text, Classes = { "caps" }, Margin = new Thickness(4, 10, 0, 2) };
+
+    /// <summary>Settings that belong together, on a card of their own with a hairline between them.</summary>
+    static Control Group(params Control[] rows)
+    {
+        var stack = new StackPanel();
+        for (int i = 0; i < rows.Length; i++)
+        {
+            if (i > 0)
+            {
+                var line = new Border { Height = 1, Margin = new Thickness(0, 2) };
+                line.Bind(Border.BackgroundProperty, line.GetResourceObservable("Line"));
+                stack.Children.Add(line);
+            }
+            rows[i].Margin = new Thickness(0, 4);
+            stack.Children.Add(rows[i]);
+        }
+        var card = new SmoothBorder { CornerRadius = new CornerRadius(16), Padding = new Thickness(14, 4), Child = stack, BorderThickness = new Thickness(1) };
+        card.Bind(SmoothBorder.BackgroundProperty, card.GetResourceObservable("Glass"));
+        card.Bind(SmoothBorder.BorderBrushProperty, card.GetResourceObservable("Line"));
+        return card;
+    }
 
     public void Open()
     {
         _loading = true;
         AppSettings settings = App.Settings;
-        _light.IsChecked = settings.Theme == ThemeMode.Light;
+        _dark.IsChecked = settings.Theme == ThemeMode.Dark;
         _fingers.IsChecked = settings.PenOnly;
         _notebooks.IsChecked = settings.AutosaveNotebooks;
         _files.IsChecked = settings.AutosaveFiles;
         _tidy.IsChecked = settings.TidyAsYouWrite;
         _loading = false;
-        IsVisible = true;
+        Present();
     }
 
     void Apply()
     {
         if (_loading) return;
         AppSettings settings = App.Settings;
-        ThemeMode theme = _light.IsChecked == true ? ThemeMode.Light : ThemeMode.Dark;
+        ThemeMode theme = _dark.IsChecked == true ? ThemeMode.Dark : ThemeMode.Light;
         settings.PenOnly = _fingers.IsChecked == true;
         settings.AutosaveNotebooks = _notebooks.IsChecked == true;
         settings.AutosaveFiles = _files.IsChecked == true;

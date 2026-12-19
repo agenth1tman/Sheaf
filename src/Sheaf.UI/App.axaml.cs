@@ -22,6 +22,7 @@ public partial class App : Application
         TextLook.Apply(this);
         EmbeddedFonts.UseForPdfOutput();
         ActivityLog.Write($"Started the Avalonia app{(AppPaths.IsSandbox ? " in sandbox " + AppPaths.DataFolder : "")}");
+        UseTestSwitches();
         Task.Run(AppPaths.CleanOldWork);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
@@ -29,6 +30,8 @@ public partial class App : Application
             var window = new MainWindow();
             desktop.MainWindow = window;
             Ready((MainView)window.Content!);
+            // The system's motion setting may have changed while Sheaf was behind other windows.
+            window.Activated += (_, _) => ((MainView)window.Content!).FollowMotionSetting();
             // A PDF given when starting (double-clicked, or "Open with") opens straight away.
             if (desktop.Args?.FirstOrDefault(arg => arg.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && File.Exists(arg)) is { } file) Open(file);
         }
@@ -39,15 +42,45 @@ public partial class App : Application
             Ready(main);
             // A phone may end an app in the background without warning: what isn't saved is saved as it goes there.
             if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)
+            {
                 activatable.Deactivated += async (_, e) =>
                 {
                     if (e.Kind == ActivationKind.Background) await main.SaveNowAsync();
                 };
+                // "Remove animations" may have been turned on while Sheaf was in the background.
+                activatable.Activated += (_, _) => main.FollowMotionSetting();
+            }
         }
         base.OnFrameworkInitializationCompleted();
     }
 
     public static void SaveSettings() => SettingsStore.Save(Settings);
+
+    /// <summary>
+    /// Sandbox runs only: "--inspect [port]" starts the inspector (Inspect/Inspector), "--reduce-motion" turns motion
+    /// off without changing the system's setting, "--slide-menus" shows the touch menus whose submenus slide in place
+    /// (as on Android), and "--frame-log" writes frame timing to the activity log every few seconds while anything
+    /// moves.
+    /// </summary>
+    static void UseTestSwitches()
+    {
+        if (!AppPaths.IsSandbox) return;
+        string[] args = Environment.GetCommandLineArgs();
+        int inspect = Array.IndexOf(args, "--inspect");
+        if (inspect >= 0)
+            Inspect.Inspector.Start(inspect + 1 < args.Length && int.TryParse(args[inspect + 1], out int port) ? port : Inspect.Inspector.DefaultPort);
+        if (args.Contains("--reduce-motion")) Motion.Force(true);
+        if (args.Contains("--slide-menus")) Editor.SlideMenu.Force();
+        if (!args.Contains("--frame-log")) return;
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
+        timer.Tick += (_, _) =>
+        {
+            if (Motion.Frames.Count < 30) return;
+            ActivityLog.Write(Motion.Frames.Summary());
+            Motion.Frames.Clear();
+        };
+        timer.Start();
+    }
 
     static MainView? _main;
     static string? _pending;

@@ -533,7 +533,32 @@ internal static class PagePainter
     }
 
     /// <summary>Pen strokes as the saved PDF draws them, in the passes their pen makes.</summary>
-    static void DrawInk(Graphics g, PageObject item) => DrawPieces(g, item, InkPiecesOf(item));
+    static void DrawInk(Graphics g, PageObject item)
+    {
+        if (BrushPainter.Paints(item)) DrawBrush(g, item);
+        else DrawPieces(g, item, InkPiecesOf(item));
+    }
+
+    // Textured brushes from Sheaf 2, painted by the shared painter at the screen's scale and kept until they change.
+    static readonly ConditionalWeakTable<PageObject, BrushPicture> BrushPictures = new();
+
+    sealed record BrushPicture((long, int) Stamp, float Scale, RectangleF Bounds, Bitmap Bitmap);
+
+    static void DrawBrush(Graphics g, PageObject item)
+    {
+        float scale = Math.Clamp(Math.Abs(g.Transform.Elements[0]) * g.DpiX / 96f, 0.25f, 8);
+        (long, int) stamp = ShapeGeometry.InkStamp(item);
+        if (!BrushPictures.TryGetValue(item, out BrushPicture? picture) || picture.Stamp != stamp || Math.Abs(picture.Scale - scale) > 0.1f)
+        {
+            if (BrushPainter.Picture(item, 72 * scale) is not { } made) return;
+            using var decoded = SkiaSharp.SKBitmap.Decode(made.Png);
+            BrushPicture? old = picture;
+            picture = new BrushPicture(stamp, scale, made.Bounds, decoded.ToGdi());
+            BrushPictures.AddOrUpdate(item, picture);
+            old?.Bitmap.Dispose();
+        }
+        g.DrawImage(picture.Bitmap, picture.Bounds);
+    }
 
     // Each drawing's passes as last joined for the screen, with the stamp of what they came from, so a page of
     // handwriting is worked out once rather than on every paint; any change to its strokes, pen or width does it again.

@@ -60,6 +60,39 @@ public static class EditorGeometry
         return false;
     }
 
+    /// <summary>
+    /// Whether an eraser of <paramref name="radius"/> moving from <paramref name="a"/> to <paramref name="b"/> touches a
+    /// drawing as it is drawn: each pass of its pen (<see cref="ShapeGeometry.InkPieces(PageObject)"/>) at its own width,
+    /// so a stroke is caught at the edge of its ink wherever pressure, speed or a taper made it wider or thinner, and the
+    /// passes of a pencil or crayon where they wander. The eraser's path is tested whole, so a quick move can't jump a line.
+    /// </summary>
+    public static bool TouchesInk(PageObject item, PointF a, PointF b, float radius)
+    {
+        a = ShapeGeometry.ToLocal(item, a);
+        b = ShapeGeometry.ToLocal(item, b);
+        foreach (InkPiece piece in ShapeGeometry.InkPieces(item))
+        {
+            float reach = radius + piece.Width / 2;
+            PointF[] points = piece.Points;
+            if (points.Length == 1 && Distance(points[0], a, b) <= reach) return true;
+            for (int i = 1; i < points.Length; i++)
+                if (Distance(points[i - 1], points[i], a, b) <= reach) return true;
+        }
+        // A dot (one point) is drawn as a round mark of the pen's width.
+        foreach (List<PointF> stroke in item.Strokes)
+            if (stroke.Count == 1 && Distance(stroke[0], a, b) <= radius + ShapeGeometry.PenWidth(item) / 2) return true;
+        return false;
+    }
+
+    /// <summary>How far apart two straight pieces are: none when they cross.</summary>
+    public static float Distance(PointF a, PointF b, PointF c, PointF d)
+    {
+        static float Cross(PointF o, PointF p, PointF q) => (p.X - o.X) * (q.Y - o.Y) - (p.Y - o.Y) * (q.X - o.X);
+        float d1 = Cross(c, d, a), d2 = Cross(c, d, b), d3 = Cross(a, b, c), d4 = Cross(a, b, d);
+        if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return 0;
+        return Math.Min(Math.Min(Distance(a, c, d), Distance(b, c, d)), Math.Min(Distance(c, a, b), Distance(d, a, b)));
+    }
+
     /// <summary>How far a point is from the straight piece between <paramref name="a"/> and <paramref name="b"/>.</summary>
     public static float Distance(PointF p, PointF a, PointF b)
     {
@@ -125,6 +158,7 @@ public static class EditorGeometry
     /// <summary>Whether the eraser, moving from one point to another, touches an object's ink, outline, fill or picture.</summary>
     public static bool Touches(PageObject item, PointF a, PointF b, float radius)
     {
+        if (item.Kind == MarkKind.Ink) return TouchesInk(item, a, b, radius);
         float length = ShapeGeometry.Distance(a, b);
         int steps = Math.Clamp((int)(length / Math.Max(0.5f, radius / 2)), 1, 200);
         using SKPath? outline = ShapeGeometry.IsClosedShape(item.Kind) ? ShapeGeometry.Outline(item) : null;

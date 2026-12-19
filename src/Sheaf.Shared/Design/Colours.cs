@@ -33,6 +33,50 @@ public readonly record struct Hsv(double H, double S, double V)
     static int Byte(double value) => (int)Math.Round(Math.Clamp(value, 0, 1) * 255);
 }
 
+/// <summary>Colours partway from one to another, as a fade between two states shows them.</summary>
+public static class ColourMix
+{
+    /// <summary>
+    /// Mixed with transparency taken into account (premultiplied), so a fade from clear to grey only gains grey: a
+    /// clear colour is "nothing", not white or black. A plain mix of clear (#00FFFFFF) and dark grey passes through a
+    /// light grey brighter than either end, which flashes.
+    /// </summary>
+    public static Color Between(Color from, Color to, double t)
+    {
+        t = Math.Clamp(t, 0, 1);
+        double fa = from.A / 255.0, ta = to.A / 255.0, alpha = fa + (ta - fa) * t;
+        if (alpha <= 1e-6) return Color.FromArgb(0, to.R, to.G, to.B);
+        int Channel(byte f, byte c) => (int)Math.Round(Math.Clamp((f * fa + (c * ta - f * fa) * t) / alpha, 0, 255));
+        return Color.FromArgb((int)Math.Round(alpha * 255), Channel(from.R, to.R), Channel(from.G, to.G), Channel(from.B, to.B));
+    }
+}
+
+/// <summary>How readable one colour is on another, as WCAG measures it.</summary>
+public static class Contrast
+{
+    /// <summary>From 1 (no difference) to 21 (black on white). Body text needs 4.5, large text and icons 3.</summary>
+    public static double Ratio(Color foreground, Color background)
+    {
+        double a = Luminance(Over(foreground, background)), b = Luminance(background);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+    }
+
+    /// <summary>A see-through colour as it looks on an opaque one.</summary>
+    public static Color Over(Color top, Color under)
+    {
+        double t = top.A / 255.0;
+        return Color.FromArgb((int)Math.Round(top.R * t + under.R * (1 - t)), (int)Math.Round(top.G * t + under.G * (1 - t)), (int)Math.Round(top.B * t + under.B * (1 - t)));
+    }
+
+    static double Luminance(Color color) => 0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
+
+    static double Channel(byte value)
+    {
+        double c = value / 255.0;
+        return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+    }
+}
+
 /// <summary>Colours written as hex codes (#RRGGBB), as people type them into a picker.</summary>
 public static class ColourCode
 {

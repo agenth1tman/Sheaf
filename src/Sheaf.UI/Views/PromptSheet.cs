@@ -7,32 +7,27 @@ using Avalonia.Media;
 namespace Sheaf.UI.Views;
 
 /// <summary>
-/// A question over the screen, for a name or a yes: a card in the middle on a wide screen, a sheet from the bottom
-/// on a phone. One at a time; the answer comes back from <see cref="AskAsync"/>.
+/// A question over the screen, for a name or a yes: a frosted card in the middle on a wide screen, a sheet from the
+/// bottom on a phone (<see cref="Sheet"/>). One at a time; the answer comes back from <see cref="AskAsync"/>.
 /// </summary>
-public sealed class PromptSheet : UserControl
+public sealed class PromptSheet : Sheet
 {
     readonly TextBlock _title = new() { Classes = { "heading" }, TextWrapping = TextWrapping.Wrap };
     readonly TextBlock _detail = new() { Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap };
     readonly TextBox _answer = new() { MaxLength = 80 };
     readonly Button _ok = new() { Classes = { "primary" } };
     readonly Button _cancel = new() { Content = "Cancel" };
-    readonly Border _card;
+    readonly Grid _buttons = new() { ColumnSpacing = 8 };
     TaskCompletionSource<string?>? _waiting;
 
     public PromptSheet()
     {
-        IsVisible = false;
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _cancel, _ok } };
-        _card = new Border
-        {
-            Classes = { "card" },
-            Padding = new Thickness(20),
-            Child = new ScrollViewer { Content = new StackPanel { Spacing = 14, Children = { _title, _detail, _answer, buttons } } },
-        };
-        var dim = new Border { Background = new SolidColorBrush(Color.FromArgb(0x99, 0, 0, 0)) };
-        dim.PointerPressed += (_, _) => Finish(null);
-        Content = new Panel { Children = { dim, _card } };
+        Grid.SetColumn(_cancel, 1);
+        Grid.SetColumn(_ok, 2);
+        _buttons.Children.Add(_cancel);
+        _buttons.Children.Add(_ok);
+        Body = new ScrollViewer { Content = new StackPanel { Spacing = 14, Children = { _title, _detail, _answer, _buttons } } };
+        CardWidth = 420;
         _ok.Click += (_, _) => Finish(_answer.IsVisible ? _answer.Text ?? "" : "yes");
         _cancel.Click += (_, _) => Finish(null);
         _answer.KeyDown += (_, e) =>
@@ -42,21 +37,29 @@ public sealed class PromptSheet : UserControl
             else return;
             e.Handled = true;
         };
-        Fit(WidthClass.Expanded);
+        // Esc from anywhere on the card puts the question aside; on Android, Back arrives as Esc too.
+        KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.Escape || e.Handled) return;
+            Finish(null);
+            e.Handled = true;
+        };
     }
 
-    public void Fit(WidthClass width)
+    public override void Fit(WidthClass width)
     {
+        base.Fit(width);
         bool phone = width == WidthClass.Compact;
-        _card.Width = phone ? double.NaN : 420;
-        _card.HorizontalAlignment = phone ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
-        _card.VerticalAlignment = phone ? VerticalAlignment.Bottom : VerticalAlignment.Center;
-        _card.CornerRadius = phone ? new CornerRadius(12, 12, 0, 0) : new CornerRadius(8);
-        foreach (Button button in new[] { _ok, _cancel }) button.MinHeight = phone ? 44 : 32;
+        foreach (Button button in new[] { _ok, _cancel }) button.MinHeight = phone ? 48 : 36;
+        // On a phone the answer buttons share the sheet's width, as Android's own dialogs' do; elsewhere they sit at the right.
+        _buttons.ColumnDefinitions = phone ? new ColumnDefinitions("*,*") : new ColumnDefinitions("*,Auto,Auto");
+        Grid.SetColumn(_cancel, phone ? 0 : 1);
+        Grid.SetColumn(_ok, phone ? 1 : 2);
+        foreach (Button button in new[] { _ok, _cancel }) button.HorizontalAlignment = phone ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
     }
 
     /// <summary>Asks for a name; null when the question is put aside.</summary>
-    public Task<string?> AskAsync(string title, string? detail, string action, string? answer)
+    public Task<string?> AskAsync(string title, string? detail, string action, string? answer, bool danger = false)
     {
         _waiting?.TrySetResult(null);
         _title.Text = title;
@@ -65,8 +68,8 @@ public sealed class PromptSheet : UserControl
         _answer.IsVisible = answer is not null;
         _answer.Text = answer ?? "";
         _ok.Content = action;
-        _ok.Classes.Set("danger", false);
-        IsVisible = true;
+        _ok.Classes.Set("danger", danger);
+        Present();
         // Focus once the sheet is laid out: a field not yet shown can't take it.
         Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
@@ -81,16 +84,18 @@ public sealed class PromptSheet : UserControl
         return _waiting.Task;
     }
 
-    /// <summary>Asks whether to go ahead; true for yes.</summary>
-    public async Task<bool> ConfirmAsync(string title, string detail, string action) =>
-        await AskAsync(title, detail, action, answer: null) is not null;
+    /// <summary>Asks whether to go ahead; true for yes. A <paramref name="danger"/> action (deleting) shows in red.</summary>
+    public async Task<bool> ConfirmAsync(string title, string detail, string action, bool danger = false) =>
+        await AskAsync(title, detail, action, answer: null, danger) is not null;
 
     /// <summary>Answers "no" for the person, as Cancel would (Back on Android).</summary>
     public void Cancel() => Finish(null);
 
+    protected override void Dismissed() => Finish(null);
+
     void Finish(string? answer)
     {
-        IsVisible = false;
+        Close();
         TaskCompletionSource<string?>? waiting = _waiting;
         _waiting = null;
         waiting?.TrySetResult(answer);

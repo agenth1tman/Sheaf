@@ -1,63 +1,152 @@
 <Styles xmlns="https://github.com/avaloniaui"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:c="using:Sheaf.UI.Controls"
+        xmlns:chrome="using:Avalonia.Controls.Chrome">
 
-  <!-- Geist everywhere, as in the Windows app. -->
+  <!-- Atelier (Sheaf 2.0's design system, Shared/Design/Atelier.cs): Geist for text, Instrument Serif for titles,
+       Geist Mono capitals for small labels. Sizes and weights follow the system's text settings (Theme/TextLook). -->
   <Style Selector=":is(TopLevel)">
-    <Setter Property="FontFamily" Value="avares://Sheaf.UI/Assets/Fonts#Sheaf Geist" />
+    <Setter Property="FontFamily" Value="{DynamicResource SansFont}" />
     <Setter Property="FontSize" Value="{DynamicResource TextSize}" />
     <Setter Property="FontWeight" Value="{DynamicResource TextWeight}" />
     <Setter Property="Foreground" Value="{DynamicResource Text}" />
   </Style>
 
-  <!-- Type: sizes and weights follow the system's text settings (Theme/TextLook). -->
-  <Style Selector="TextBlock.title">
-    <Setter Property="FontSize" Value="{DynamicResource TitleSize}" />
-    <Setter Property="FontWeight" Value="{DynamicResource SemiBoldWeight}" />
+  <!-- Type -->
+  <Style Selector="TextBlock.display">
+    <Setter Property="FontFamily" Value="{DynamicResource TitleFont}" />
+    <Setter Property="FontSize" Value="{DynamicResource DisplaySize}" />
+    <Setter Property="FontWeight" Value="{DynamicResource TitleWeight}" />
   </Style>
   <Style Selector="TextBlock.heading">
+    <Setter Property="FontFamily" Value="{DynamicResource TitleFont}" />
     <Setter Property="FontSize" Value="{DynamicResource HeadingSize}" />
-    <Setter Property="FontWeight" Value="{DynamicResource SemiBoldWeight}" />
+    <Setter Property="FontWeight" Value="{DynamicResource TitleWeight}" />
+  </Style>
+  <Style Selector="TextBlock.title">
+    <Setter Property="FontFamily" Value="{DynamicResource TitleFont}" />
+    <Setter Property="FontSize" Value="{DynamicResource TitleSize}" />
+    <Setter Property="FontWeight" Value="{DynamicResource TitleWeight}" />
   </Style>
   <Style Selector="TextBlock.secondary">
     <Setter Property="Foreground" Value="{DynamicResource Text2}" />
   </Style>
   <Style Selector="TextBlock.small">
     <Setter Property="FontSize" Value="{DynamicResource SmallSize}" />
-    <Setter Property="Foreground" Value="{DynamicResource Text3}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <!-- Gallery labels: "12 PAGES · TODAY". The text itself is written in capitals. -->
+  <Style Selector="TextBlock.caps">
+    <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
+    <Setter Property="FontSize" Value="{DynamicResource LabelSize}" />
+    <Setter Property="FontWeight" Value="{DynamicResource MediumWeight}" />
+    <Setter Property="LetterSpacing" Value="{DynamicResource LabelSpacing}" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
   </Style>
 
-  <!-- Buttons: one accent for the main action; the rest quiet. Touch targets are at least 44 high on phones. -->
+  <!-- Buttons: drawn on a continuous-cornered surface. Text buttons are capsules, icon buttons rounded squares.
+       Each state is a colour on the surface; a press sinks the button a little, a keyboard focus rings it. -->
   <Style Selector="Button">
-    <Setter Property="CornerRadius" Value="6" />
-    <Setter Property="MinHeight" Value="32" />
-    <Setter Property="Padding" Value="12,6" />
+    <Setter Property="CornerRadius" Value="999" />
+    <Setter Property="MinHeight" Value="36" />
+    <Setter Property="Padding" Value="16,7" />
     <Setter Property="FontWeight" Value="{DynamicResource MediumWeight}" />
-    <Setter Property="Background" Value="{DynamicResource Raised}" />
+    <Setter Property="Background" Value="{DynamicResource Panel}" />
     <Setter Property="Foreground" Value="{DynamicResource Text}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
     <Setter Property="BorderThickness" Value="1" />
+    <!-- A button wider than its words (Save's MinWidth) keeps them in the middle. -->
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
     <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+    <Setter Property="Transitions">
+      <Transitions>
+        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
+      </Transitions>
+    </Setter>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <c:SmoothBorder Name="PART_Surface"
+                        Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        FadeBackground="True">
+          <ContentPresenter Name="PART_ContentPresenter"
+                            Content="{TemplateBinding Content}"
+                            ContentTemplate="{TemplateBinding ContentTemplate}"
+                            Padding="{TemplateBinding Padding}"
+                            Foreground="{TemplateBinding Foreground}"
+                            HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"
+                            RecognizesAccessKey="True" />
+        </c:SmoothBorder>
+      </ControlTemplate>
+    </Setter>
   </Style>
-  <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource Hover}" />
-    <Setter Property="Foreground" Value="{DynamicResource Text}" />
-    <Setter Property="BorderBrush" Value="{DynamicResource Line2}" />
-  </Style>
-  <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource Active}" />
-  </Style>
-
-  <Style Selector="Button.primary">
-    <Setter Property="Background" Value="{DynamicResource Accent}" />
-    <Setter Property="Foreground" Value="White" />
+  <!-- Fluent's state styles paint the presenter; here the surface does, so the presenter stays clear and keeps the
+       button's own text colour. -->
+  <Style Selector="Button /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
   </Style>
-  <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}" />
+  </Style>
+  <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}" />
+  </Style>
+  <Style Selector="Button:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="Foreground" Value="{Binding $parent[Button].Foreground}" />
+  </Style>
+  <Style Selector="Button:pointerover /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+  </Style>
+  <Style Selector="Button:pressed /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource Active}" />
+  </Style>
+  <Style Selector="Button:pressed">
+    <Setter Property="RenderTransform" Value="scale(0.97)" />
+  </Style>
+  <Style Selector="Button:disabled">
+    <Setter Property="Foreground" Value="{DynamicResource Disabled}" />
+  </Style>
+  <Style Selector="Button:disabled /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button:focus-visible /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Ring" Value="{DynamicResource Focus}" />
+  </Style>
+
+  <!-- The main action: filled with the accent. -->
+  <Style Selector="Button.primary">
+    <Setter Property="Background" Value="{DynamicResource Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="Button.primary:pointerover /template/ c|SmoothBorder#PART_Surface">
     <Setter Property="Background" Value="{DynamicResource AccentHover}" />
+  </Style>
+  <Style Selector="Button.primary:pressed /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource AccentPressed}" />
+  </Style>
+  <Style Selector="Button.primary:disabled /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource Raised}" />
+  </Style>
+
+  <!-- An action that can't be taken back lightly (Delete): red, in the same states. -->
+  <Style Selector="Button.primary.danger">
+    <Setter Property="Background" Value="{DynamicResource Danger}" />
     <Setter Property="Foreground" Value="White" />
   </Style>
-  <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
-    <Setter Property="Background" Value="{DynamicResource AccentPressed}" />
+  <Style Selector="Button.primary.danger:pointerover /template/ c|SmoothBorder#PART_Surface, Button.primary.danger:pressed /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="{DynamicResource Danger}" />
   </Style>
 
   <Style Selector="Button.quiet">
@@ -66,7 +155,12 @@
     <Setter Property="Foreground" Value="{DynamicResource Text2}" />
   </Style>
 
-  <!-- Tiles: no box of their own; a soft highlight under the pointer and a ring when chosen with the keyboard. -->
+  <!-- Icon buttons: rounded squares (12), the editor's tools and the steppers. -->
+  <Style Selector="Button.tool">
+    <Setter Property="CornerRadius" Value="12" />
+  </Style>
+
+  <!-- Tiles: no surface of their own; covers draw themselves. -->
   <Style Selector="Button.tile">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -74,15 +168,101 @@
     <Setter Property="CornerRadius" Value="8" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
   </Style>
-  <Style Selector="Button.tile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+  <Style Selector="Button.tile:pointerover /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Button.tile:pressed /template/ c|SmoothBorder#PART_Surface">
     <Setter Property="Background" Value="Transparent" />
   </Style>
   <Style Selector="Button.row">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Padding" Value="8,6" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+  </Style>
+
+  <!-- The window's own buttons (Controls/WindowButtons), square to the window's edge; close turns red, as on Windows. -->
+  <Style Selector="Button.caption">
+    <Setter Property="Width" Value="46" />
+    <Setter Property="Height" Value="40" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="Focusable" Value="False" />
+  </Style>
+  <Style Selector="Button.caption:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+  </Style>
+  <Style Selector="Button.caption:pressed">
+    <Setter Property="RenderTransform" Value="none" />
+  </Style>
+  <Style Selector="Button.caption.close:pointerover /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="#C42B1C" />
+  </Style>
+  <Style Selector="Button.caption.close:pressed /template/ c|SmoothBorder#PART_Surface">
+    <Setter Property="Background" Value="#B22A1B" />
+  </Style>
+  <Style Selector="Button.caption.close:pointerover">
+    <Setter Property="Foreground" Value="White" />
+  </Style>
+
+  <!-- In the bars that drag the window (Home's and the editor's), what can be clicked still takes the click. Only
+       there: elsewhere controls need no part in the window's own hit-testing. -->
+  <Style Selector="Border#Bar Button, Border#DocBar Button, Border#Bar TextBox, Border#DocBar TextBox">
+    <Setter Property="(chrome:WindowDecorationProperties.ElementRole)" Value="User" />
+  </Style>
+
+  <!-- With reduced motion, states change at once: no sinking, no fades. -->
+  <Style Selector=".reduced Button">
+    <Setter Property="Transitions" Value="{x:Null}" />
+  </Style>
+  <Style Selector=".reduced Button:pressed">
+    <Setter Property="RenderTransform" Value="none" />
+  </Style>
+
+  <!-- In a window, scroll bars stay in sight wherever there is more to see, rather than hiding until the pointer finds
+       them. On Android they show while scrolling, as the system's own do. -->
+  <Style Selector=".windowed ScrollViewer">
+    <Setter Property="AllowAutoHide" Value="False" />
+  </Style>
+  <!-- A slim rounded thumb on a clear track, no arrow buttons; it darkens under the pointer and while dragged. -->
+  <Style Selector="ScrollBar">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ScrollBar:horizontal">
+    <Setter Property="Height" Value="10" />
+    <Setter Property="MinHeight" Value="10" />
+  </Style>
+  <Style Selector="ScrollBar:vertical">
+    <Setter Property="Width" Value="10" />
+    <Setter Property="MinWidth" Value="10" />
+  </Style>
+  <Style Selector="ScrollBar /template/ RepeatButton">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <Style Selector="ScrollBar /template/ Border">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ScrollBar /template/ Thumb">
+    <Setter Property="Background" Value="{DynamicResource Line2}" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}" CornerRadius="3" Margin="2" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="ScrollBar /template/ Thumb:pointerover">
+    <Setter Property="Background" Value="{DynamicResource Text3}" />
+  </Style>
+  <Style Selector="ScrollBar /template/ Thumb:pressed">
+    <Setter Property="Background" Value="{DynamicResource Text2}" />
   </Style>
 
   <!-- Surfaces -->
@@ -90,13 +270,164 @@
     <Setter Property="Background" Value="{DynamicResource Panel}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="CornerRadius" Value="20" />
   </Style>
 
   <Style Selector="TextBox">
-    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="CornerRadius" Value="12" />
     <Setter Property="Background" Value="{DynamicResource Raised}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
     <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="MinHeight" Value="36" />
+    <!-- One line of text, and its placeholder, sit in the middle of the taller box rather than at its top. -->
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+  </Style>
+  <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line2}" />
+  </Style>
+  <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Panel}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="TextBox.error /template/ Border#PART_BorderElement">
+    <Setter Property="BorderBrush" Value="{DynamicResource Danger}" />
+  </Style>
+
+  <Style Selector="ComboBox">
+    <Setter Property="CornerRadius" Value="12" />
+    <Setter Property="Background" Value="{DynamicResource Raised}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="MinHeight" Value="36" />
+  </Style>
+  <!-- Fluent's own states darken a dropdown under the pointer and flash it light when pressed; here they follow the
+       buttons: a step lighter under the pointer, another when pressed. -->
+  <Style Selector="ComboBox:pointerover /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line2}" />
+  </Style>
+  <Style Selector="ComboBox:pressed /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource Active}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line2}" />
+  </Style>
+  <Style Selector="ComboBox:dropdownopen /template/ Border#Background">
+    <Setter Property="Background" Value="{DynamicResource Active}" />
+  </Style>
+  <Style Selector="ComboBox:focus-visible /template/ Border#Background">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}" />
+  </Style>
+  <Style Selector="ComboBox:disabled /template/ Border#Background">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="ComboBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Hover}" />
+  </Style>
+  <Style Selector="ComboBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+  </Style>
+
+  <!-- Menus, flyouts and tips float: panel colour, a hairline edge, generous corners. -->
+  <Style Selector="MenuFlyoutPresenter">
+    <Setter Property="Background" Value="{DynamicResource Panel}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="Padding" Value="6" />
+  </Style>
+  <Style Selector="ContextMenu">
+    <Setter Property="Background" Value="{DynamicResource Panel}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="CornerRadius" Value="16" />
+    <Setter Property="Padding" Value="6" />
+  </Style>
+  <Style Selector="MenuItem">
+    <Setter Property="CornerRadius" Value="10" />
+  </Style>
+  <Style Selector="FlyoutPresenter">
+    <Setter Property="Background" Value="{DynamicResource Panel}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+    <Setter Property="CornerRadius" Value="20" />
+  </Style>
+  <!-- The pen's settings and the brush library: as wide as they need, with the card's continuous corners. -->
+  <Style Selector="FlyoutPresenter.pen">
+    <Setter Property="MaxWidth" Value="900" />
+    <Setter Property="MaxHeight" Value="900" />
+    <Setter Property="Padding" Value="16" />
+    <Setter Property="CornerRadius" Value="26" />
+  </Style>
+  <!-- Menus for fingers (Editor/SlideMenu): the menu's own padding and corners, rows tinted as menu items are. -->
+  <Style Selector="FlyoutPresenter.slide">
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="CornerRadius" Value="18" />
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
+  <Style Selector="Button.row.slide c|Icon">
+    <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+  </Style>
+  <Style Selector="Button.row.slide c|Icon.check, Button.row.slide.back c|Icon">
+    <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+  </Style>
+  <Style Selector="Button.row.slide.back">
+    <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    <Setter Property="FontWeight" Value="Medium" />
+  </Style>
+  <!-- Popovers and menus over the editor's page are frosted: its FrostLayer draws the page blurred behind them, and
+       they lay a denser Glass tint over it (they open over the cards too). -->
+  <Style Selector="FlyoutPresenter.glass, MenuFlyoutPresenter.glass">
+    <Setter Property="Background" Value="{DynamicResource GlassDense}" />
+  </Style>
+  <Style Selector="ToolTip">
+    <Setter Property="Background" Value="{DynamicResource Text}" />
+    <Setter Property="Foreground" Value="{DynamicResource Chrome}" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="FontSize" Value="{DynamicResource SmallSize}" />
+  </Style>
+
+  <!-- Colour swatches to choose one from (a new notebook's cover): the chosen one ringed in the accent, a gap between. -->
+  <Style Selector="RadioButton.swatch">
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Panel Width="36" Height="36" Background="Transparent">
+          <Ellipse Name="Ring" Width="36" Height="36" StrokeThickness="2" Stroke="{DynamicResource Accent}" Opacity="0" />
+          <Ellipse Width="28" Height="28" Fill="{TemplateBinding Background}" Stroke="#40808080" StrokeThickness="1" />
+        </Panel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="RadioButton.swatch:pointerover /template/ Ellipse#Ring">
+    <Setter Property="Opacity" Value="0.35" />
+  </Style>
+  <Style Selector="RadioButton.swatch:checked /template/ Ellipse#Ring">
+    <Setter Property="Opacity" Value="1" />
+  </Style>
+  <Style Selector=".compact RadioButton.swatch /template/ Panel">
+    <Setter Property="Width" Value="44" />
+    <Setter Property="Height" Value="44" />
+  </Style>
+
+  <!-- Switches (Controls/Switch) draw their track themselves, as each platform's own look; the label sits left of it. -->
+  <Style Selector="c|Switch">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Text}" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <ContentPresenter Name="PART_ContentPresenter"
+                          Background="{TemplateBinding Background}"
+                          Content="{TemplateBinding Content}"
+                          Padding="{TemplateBinding Padding}"
+                          Foreground="{TemplateBinding Foreground}"
+                          VerticalContentAlignment="Center" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="c|Switch:disabled">
+    <Setter Property="Foreground" Value="{DynamicResource Disabled}" />
+  </Style>
+
+  <!-- Phones: every slider gets a 44-point row, as touch needs. -->
+  <Style Selector=".compact c|CapsuleSlider">
+    <Setter Property="MinHeight" Value="44" />
   </Style>
 </Styles>

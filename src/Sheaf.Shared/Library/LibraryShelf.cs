@@ -69,6 +69,6 @@ public static class LibraryShelf
     static bool Same(string a, string b) =>
         string.Equals(Path.TrimEndingDirectorySeparator(a), Path.TrimEndingDirectorySeparator(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    /// <summary>The cover colours a new notebook can have, with their names.</summary>
-    public static IReadOnlyList<(string Name, int Argb)> Covers => Notebooks.Covers;
+    /// <summary>The cover colours a new notebook can have, with their names: Atelier's pigments.</summary>
+    public static IReadOnlyList<(string Name, int Argb)> Covers => Design.Atelier.Covers;
 }

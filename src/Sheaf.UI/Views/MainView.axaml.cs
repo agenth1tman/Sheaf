@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.VisualTree;
 using Sheaf.UI.Editor;
 using Sheaf.UI.Theme;
 
@@ -12,20 +13,20 @@ public enum WidthClass { Compact, Medium, Expanded }
 /// <summary>
 /// The app's frame on every platform. It knows how wide it is (<see cref="WidthClass"/>) and says so to the screens
 /// in it, as the style classes <c>compact</c>, <c>medium</c> and <c>expanded</c>, so they lay themselves out for a
-/// phone, a tablet or a desktop.
+/// phone, a tablet or a desktop; and which platform it is on, as <c>windows</c> or <c>android</c> on the window, so
+/// controls can look as each platform's own do.
 /// </summary>
 public partial class MainView : UserControl
 {
     public MainView()
     {
         InitializeComponent();
-        ThemeButton.Click += (_, _) => ToggleTheme();
-        SettingsButton.Click += (_, _) => Settings.Open();
-        Settings.Changed += (_, _) => ShowThemeIcon();
+        Sheet.Behind = Place;
+        Home.SettingsRequested += (_, _) => Settings.Open();
         Home.Prompt = Prompt;
-        ShowThemeIcon();
         Home.NewNotebookRequested += (_, _) => NewNotebook.Open();
         Home.OpenRequested += async (_, path) => await OpenAsync(path);
+        Welcome.Started += (_, _) => NewNotebook.Open();
         NewNotebook.Made += async (_, path) =>
         {
             Home.Reload();
@@ -40,7 +41,32 @@ public partial class MainView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        if (TopLevel.GetTopLevel(this) is { } top) top.BackRequested += GoBack;
+        TopLevel? top = TopLevel.GetTopLevel(this);
+        if (top is not null)
+        {
+            top.BackRequested += GoBack;
+            // On the window, so menus and popups (which open outside this view) follow the platform too.
+            top.Classes.Set("android", OperatingSystem.IsAndroid());
+            top.Classes.Set("windows", !OperatingSystem.IsAndroid());
+        }
+        bool windowed = top is Window;
+        Classes.Set("windowed", windowed);
+        Home.Windowed = windowed;
+        FollowMotionSetting();
+        Avalonia.Threading.Dispatcher.UIThread.Post(MakeSpare, Avalonia.Threading.DispatcherPriority.ApplicationIdle);
+        // The first time, with nothing in the library yet, a word of welcome.
+        if (Home.IsEmpty && !App.Settings.Welcomed)
+        {
+            App.Settings.Welcomed = true;
+            App.SaveSettings();
+            Avalonia.Threading.Dispatcher.UIThread.Post(Welcome.Open, Avalonia.Threading.DispatcherPriority.Loaded);
+        }
+    }
+
+    /// <summary>With reduced motion, the "reduced" class turns off the styles' transitions everywhere in the app.</summary>
+    public void FollowMotionSetting()
+    {
+        Classes.Set("reduced", Motion.Reduced);
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
@@ -55,9 +81,10 @@ public partial class MainView : UserControl
     /// </summary>
     async void GoBack(object? sender, RoutedEventArgs e)
     {
-        if (Prompt.IsVisible) Prompt.Cancel();
-        else if (Settings.IsVisible) Settings.Close();
-        else if (NewNotebook.IsVisible) NewNotebook.Close();
+        if (Prompt.IsOpen) Prompt.Cancel();
+        else if (Welcome.IsOpen) Welcome.Close();
+        else if (Settings.IsOpen) Settings.Close();
+        else if (NewNotebook.IsOpen) NewNotebook.Close();
         else if (_editor is { } editor)
         {
             e.Handled = true;
@@ -81,16 +108,33 @@ public partial class MainView : UserControl
         Home.Fit(now);
         NewNotebook.Fit(now);
         Settings.Fit(now);
+        Welcome.Fit(now);
         Prompt.Fit(now);
         _editor?.Fit(now);
+        _spare?.Fit(now);
     }
 
-    EditorView? _editor;
+    EditorView? _editor, _spare;
+
+    /// <summary>
+    /// Makes an editor ahead and lays it out unseen behind Home, while Home has nothing to do: making and first laying
+    /// out an editor takes a good part of a second, which would otherwise come between the tap and the cover moving.
+    /// </summary>
+    void MakeSpare()
+    {
+        if (_spare is not null || _editor is not null) return;
+        _spare = new EditorView { Opacity = 0, IsHitTestVisible = false, Focusable = false };
+        _spare.Fit(Room);
+        Place.Children.Add(_spare);
+    }
 
     /// <summary>The document open now, if any.</summary>
     public EditorView? Editor => _editor;
 
-    /// <summary>Opens a notebook or a PDF in place of Home (one at a time for now); Back brings Home again.</summary>
+    /// <summary>
+    /// Opens a notebook or a PDF in place of Home (one at a time for now); Back brings Home again. A notebook opened
+    /// from its cover grows out of it into the editor, and goes back into it when closed.
+    /// </summary>
     public async Task OpenAsync(string path)
     {
         if (_editor is not null)
@@ -98,38 +142,114 @@ public partial class MainView : UserControl
             if (string.Equals(_editor.FilePath, path, StringComparison.OrdinalIgnoreCase)) return;
             await _editor.CloseAsync();
         }
-        var editor = new EditorView();
+        (Rect Bounds, int Cover)? from = Home.IsVisible ? Home.OpenedFrom : null;
+        // The editor made while Home was idle, when there is one: making the first one takes a quarter of a second.
+        EditorView editor = _spare ?? new EditorView();
+        _spare = null;
         editor.Fit(Room);
-        editor.Closed += (_, _) =>
+        editor.Closed += (_, _) => ShowHome(editor);
+        _editor = editor;
+        // One still flying back into its cover goes at once.
+        foreach (EditorView closing in Place.Children.OfType<EditorView>().Where(other => other != editor).ToList()) Place.Children.Remove(closing);
+        if (editor.Parent is null) Place.Children.Add(editor);
+        editor.Focusable = true;
+        editor.Opacity = 1;
+        editor.IsHitTestVisible = true;
+        Classes.Set("editing", true);
+        // The window's buttons float over the page in a pill of their own: frosted as the editor's pills are.
+        if (Classes.Contains("windowed")) editor.FrostBehind(WindowPill);
+        if (from is { } cover && !Motion.Reduced && Home.TranslatePoint(cover.Bounds.Position, Place) is { } at)
+        {
+            // The cover grows at once while the document is read; the editor fades in over it once the document is
+            // there, its pages in view are drawn (made on a worker, so the flight doesn't stall), and the cover has
+            // come at least half way. If that takes longer, the board waits, filling the window in the desk's colour;
+            // after a second the editor comes anyway.
+            editor.Opacity = 0;
+            editor.IsHitTestVisible = false;
+            bool loaded = false;
+            double flown = 0;
+            EventHandler? pagesMade = null;
+            var opened = System.Diagnostics.Stopwatch.StartNew();
+            var fade = new SpringMotion(editor, MotionTokens.Snappy, shown =>
+            {
+                editor.Opacity = shown;
+                if (shown < 0.999) return;
+                Flight.Hide();
+                editor.IsHitTestVisible = true;
+                editor.PagesMade -= pagesMade;
+            });
+            void Reveal()
+            {
+                if (loaded && flown >= 0.5 && _editor == editor && (editor.PagesReady || opened.ElapsedMilliseconds > 1000)) fade.Target = 1;
+            }
+            pagesMade = (_, _) => Reveal();
+            editor.PagesMade += pagesMade;
+            Avalonia.Threading.DispatcherTimer.RunOnce(Reveal, TimeSpan.FromMilliseconds(1050));
+            Flight.Fly(new Rect(at, cover.Bounds.Size), new Rect(Place.Bounds.Size), cover.Cover, opening: true,
+                open =>
+                {
+                    flown = open;
+                    Home.Opacity = 1 - Math.Clamp((open - 0.2) * 2, 0, 1);
+                    Reveal();
+                },
+                () =>
+                {
+                    Home.IsVisible = false;
+                    Home.Opacity = 1;
+                    if (editor.Opacity >= 0.999) Flight.Hide();
+                    Reveal();
+                },
+                hold: true);
+            await editor.OpenAsync(path);
+            loaded = true;
+            // Laid out and drawn once first, so the pages in view have started being made.
+            Avalonia.Threading.Dispatcher.UIThread.Post(Reveal, Avalonia.Threading.DispatcherPriority.Background);
+            return;
+        }
+        Home.IsVisible = false;
+        await editor.OpenAsync(path);
+    }
+
+    /// <summary>The document closed: Home comes back, and a notebook goes back into its cover on the shelf.</summary>
+    void ShowHome(EditorView editor)
+    {
+        Classes.Set("editing", false);
+        if (_editor == editor) _editor = null;
+        Home.IsVisible = true;
+        Home.Reload();
+        Avalonia.Threading.Dispatcher.UIThread.Post(MakeSpare, Avalonia.Threading.DispatcherPriority.ApplicationIdle);
+        string path = editor.FilePath ?? "";
+        if (Motion.Reduced)
         {
             Place.Children.Remove(editor);
-            if (_editor == editor) _editor = null;
-            Home.IsVisible = true;
-            Bar.IsVisible = true;
-            PlaceTitle.Text = "Home";
-            Home.Reload();
-        };
-        _editor = editor;
-        Place.Children.Add(editor);
-        Home.IsVisible = false;
-        // The document has its own bar, with the way back; the app's would only take room from the page.
-        Bar.IsVisible = false;
-        PlaceTitle.Text = Path.GetFileNameWithoutExtension(path);
-        await editor.OpenAsync(path);
+            return;
+        }
+        // Once Home is laid out again, find where the notebook's cover stands and fly back into it.
+        Home.Opacity = 0;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (Home.CoverOf(path) is { } cover && Home.TranslatePoint(cover.Bounds.Position, Place) is { } at)
+                Flight.Fly(new Rect(at, cover.Bounds.Size), new Rect(Place.Bounds.Size), cover.Cover, opening: false,
+                    open =>
+                    {
+                        editor.Opacity = Math.Clamp((open - 0.55) / 0.35, 0, 1);
+                        Home.Opacity = 1 - Math.Clamp((open - 0.1) / 0.5, 0, 1);
+                    },
+                    () =>
+                    {
+                        Place.Children.Remove(editor);
+                        Home.Opacity = 1;
+                    });
+            else
+            {
+                Place.Children.Remove(editor);
+                Home.Opacity = 1;
+            }
+        }, Avalonia.Threading.DispatcherPriority.Loaded);
     }
 
     /// <summary>Saves the open document before the app closes or goes into the background.</summary>
     public Task SaveNowAsync() => _editor?.SaveNowAsync() ?? Task.CompletedTask;
 
     static string ClassName(WidthClass width) => width.ToString().ToLowerInvariant();
-
-    void ToggleTheme()
-    {
-        App.Settings.Theme = App.Settings.Theme == ThemeMode.Dark ? ThemeMode.Light : ThemeMode.Dark;
-        App.SaveSettings();
-        if (Application.Current is { } app) Palettes.Use(app, App.Settings.Theme);
-        ShowThemeIcon();
-    }
-
-    void ShowThemeIcon() => ThemeIcon.Shape = App.Settings.Theme == ThemeMode.Dark ? "sun" : "moon";
 }

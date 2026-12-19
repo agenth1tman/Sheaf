@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Sheaf's two sheets (the Windows icon) on the dark panel colour; the same file serves round launchers. -->
+<!-- Sheaf's mark: three sheets bound by a brass band, on charcoal; the same file serves round launchers. Android 13's
+     themed icons take the sheets' outline in one colour. -->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
   <background android:drawable="@color/ic_launcher_background" />
   <foreground android:drawable="@mipmap/ic_launcher_foreground" />
-  <monochrome android:drawable="@mipmap/ic_launcher_foreground" />
+  <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
 </adaptive-icon>

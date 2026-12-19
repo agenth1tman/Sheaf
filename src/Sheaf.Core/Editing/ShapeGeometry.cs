@@ -11,6 +11,13 @@ public sealed record EndMark(PointF[] Points, bool Filled, bool Closed);
 public sealed record InkPiece(PointF[] Points, float Width, float Alpha, bool Square);
 
 /// <summary>
+/// Where a stretch of points sits in its whole stroke, so the stretch drawn on its own matches the whole drawn at
+/// once: the index of its first point (a pencil's grain comes from it), how far along the stroke it starts, and the
+/// stroke's whole length (a brush tapers towards its ends; infinite while the stroke is still being written).
+/// </summary>
+public readonly record struct InkSlice(int Start, float Along, float Total);
+
+/// <summary>
 /// The shapes of objects, in page points, built once here so the editor and the saved PDF draw exactly the same
 /// thing: outlines of closed shapes (with rounded corners where they apply), the paths of lines and curves, what
 /// their ends look like, how an object is turned or flipped, and the passes each kind of pen makes.
@@ -432,6 +439,7 @@ public static class ShapeGeometry
         }
         foreach (byte b in item.Id.ToByteArray()) Add(b);
         Add((int)item.Pen);
+        Add(item.Brush?.Stamp() ?? 0);
         Add(BitConverter.SingleToInt32Bits(item.StrokeWidth));
         foreach (List<PointF> stroke in item.Strokes)
         {
@@ -458,7 +466,15 @@ public static class ShapeGeometry
     /// that run dry; watercolour lays thin washes over each other. The wander comes from the object's id,
     /// so a stroke looks the same every time it is drawn, on screen and in the PDF.
     /// </summary>
-    public static List<InkPiece> InkPieces(PageObject item, IReadOnlyList<List<PointF>> strokes, IReadOnlyList<List<float>> pressures)
+    public static List<InkPiece> InkPieces(PageObject item, IReadOnlyList<List<PointF>> strokes, IReadOnlyList<List<float>> pressures) =>
+        InkPieces(item, strokes, pressures, null);
+
+    /// <summary>
+    /// The passes along one stretch of a stroke being written, as they come out in the whole stroke (see
+    /// <see cref="InkSlice"/>): a pen, marker, highlighter, pencil, crayon or brush stroke can be drawn a stretch at a
+    /// time. Watercolour and the paint brush shape the whole stroke at once, so for them it is only close.
+    /// </summary>
+    public static List<InkPiece> InkPieces(PageObject item, IReadOnlyList<List<PointF>> strokes, IReadOnlyList<List<float>> pressures, InkSlice? slice)
     {
         var pieces = new List<InkPiece>();
         float width = Math.Max(0.1f, item.StrokeWidth);
@@ -468,6 +484,14 @@ public static class ShapeGeometry
             List<PointF> points = strokes[s];
             if (points.Count < 2) continue;
             List<float>? pressure = s < pressures.Count && pressures[s].Count == points.Count ? pressures[s] : null;
+            // Sheaf 2's brushes: a textured one is painted as a picture (BrushPainter) from these passes; a solid brush
+            // has its taper in its widths already, so it doesn't taper again here.
+            if (item.Brush is { } look && (look.Textured || item.Pen == PenKind.Brush))
+            {
+                if (look.Bristles > 0) Bristles(pieces, points, (IReadOnlyList<float>?)pressure ?? Speeds(points, width), Mix(seed, s), width, look.Bristles);
+                else Varying(pieces, points, pressure, PenWidth(item), 1, taper: false);
+                continue;
+            }
             switch (item.Pen)
             {
                 case PenKind.Highlighter:
@@ -477,13 +501,13 @@ public static class ShapeGeometry
                     Varying(pieces, points, pressure, PenWidth(item), 1, taper: false);
                     break;
                 case PenKind.Brush:
-                    Varying(pieces, points, (IReadOnlyList<float>?)pressure ?? Speeds(points, width), PenWidth(item), 1, taper: true);
+                    Varying(pieces, points, (IReadOnlyList<float>?)pressure ?? Speeds(points, width, continued: slice?.Start > 0), PenWidth(item), 1, taper: true, slice);
                     break;
                 case PenKind.Pencil:
-                    Grain(pieces, points, Mix(seed, s), passes: 3, Math.Max(0.35f, width * 0.5f), alpha: 0.7f, spread: Math.Max(0.3f, width * 0.3f), gaps: 0.05f);
+                    Grain(pieces, points, Mix(seed, s), passes: 3, Math.Max(0.35f, width * 0.5f), alpha: 0.7f, spread: Math.Max(0.3f, width * 0.3f), gaps: 0.05f, slice?.Start ?? 0);
                     break;
                 case PenKind.Crayon:
-                    Grain(pieces, points, Mix(seed, s), passes: 6, Math.Max(0.8f, width * 0.95f), alpha: 0.6f, spread: Math.Max(1f, width * 0.85f), gaps: 0.18f);
+                    Grain(pieces, points, Mix(seed, s), passes: 6, Math.Max(0.8f, width * 0.95f), alpha: 0.6f, spread: Math.Max(1f, width * 0.85f), gaps: 0.18f, slice?.Start ?? 0);
                     break;
                 case PenKind.PaintBrush:
                     Bristles(pieces, points, (IReadOnlyList<float>?)pressure ?? Speeds(points, width), Mix(seed, s), width);
@@ -538,15 +562,17 @@ public static class ShapeGeometry
     }
 
     /// <summary>One steady line, or piece by piece where pressure (or a brush) changes the width.</summary>
-    static void Varying(List<InkPiece> pieces, List<PointF> points, IReadOnlyList<float>? scales, float width, float alpha, bool taper)
+    static void Varying(List<InkPiece> pieces, List<PointF> points, IReadOnlyList<float>? scales, float width, float alpha, bool taper, InkSlice? slice = null)
     {
         if (scales is null && !taper)
         {
             pieces.Add(new InkPiece([.. points], width, alpha, Square: false));
             return;
         }
-        float total = 0, along = 0;
+        float total = 0, along = slice?.Along ?? 0;
         for (int i = 1; i < points.Count; i++) total += Distance(points[i - 1], points[i]);
+        // A stretch measures its taper against the whole stroke.
+        if (slice is { } part) total = part.Total;
         float ends = Math.Min(total * 0.3f, width * 10);
         for (int i = 0; i < points.Count - 1; i++)
         {
@@ -560,12 +586,13 @@ public static class ShapeGeometry
     }
 
     /// <summary>Without a stylus, a brush thins as the hand moves faster: a scale for each point, smoothed.</summary>
-    static float[] Speeds(List<PointF> points, float width)
+    /// <param name="continued">The points go on from earlier ones (a stretch of a stroke being written): the first is already moving.</param>
+    static float[] Speeds(List<PointF> points, float width, bool continued = false)
     {
         var scales = new float[points.Count];
         for (int i = 0; i < points.Count; i++)
         {
-            float step = i == 0 ? 0 : Distance(points[i - 1], points[i]);
+            float step = i > 0 ? Distance(points[i - 1], points[i]) : continued && points.Count > 1 ? Distance(points[0], points[1]) : 0;
             scales[i] = Math.Clamp(1.4f - step / (width * 2 + 3), 0.3f, 1.4f);
         }
         for (int pass = 0; pass < 3; pass++)
@@ -576,17 +603,18 @@ public static class ShapeGeometry
 
     /// <summary>
     /// Several thin passes, each drifting a little to either side along the stroke and skipping a few short
-    /// stretches: the grain of a pencil or crayon.
+    /// stretches: the grain of a pencil or crayon. <paramref name="start"/> is the index of the first point in its
+    /// whole stroke, so a stretch drawn alone wanders as it does in the whole.
     /// </summary>
-    static void Grain(List<InkPiece> pieces, List<PointF> points, int seed, int passes, float width, float alpha, float spread, float gaps)
+    static void Grain(List<InkPiece> pieces, List<PointF> points, int seed, int passes, float width, float alpha, float spread, float gaps, int start = 0)
     {
         for (int pass = 0; pass < passes; pass++)
         {
             var run = new List<PointF>();
             for (int i = 0; i < points.Count; i++)
             {
-                PointF shifted = Wandered(points, i, seed, pass, spread);
-                bool skip = i > 0 && Noise(seed, pass + 101, i) < gaps;
+                PointF shifted = Wandered(points, i, seed, pass, spread, start);
+                bool skip = i > 0 && Noise(seed, pass + 101, i + start) < gaps;
                 if (skip)
                 {
                     if (run.Count >= 2) pieces.Add(new InkPiece([.. run], width, alpha, Square: false));
@@ -599,9 +627,9 @@ public static class ShapeGeometry
     }
 
     /// <summary>A point of a stroke moved to one side or the other by a smooth wander: a random offset every few points, eased in between.</summary>
-    static PointF Wandered(List<PointF> points, int i, int seed, int pass, float spread)
+    static PointF Wandered(List<PointF> points, int i, int seed, int pass, float spread, int start = 0)
     {
-        float position = i / 4f;
+        float position = (i + start) / 4f;
         int knot = (int)position;
         float blend = position - knot;
         float offset = spread * (Lerp(Noise(seed, pass, knot), Noise(seed, pass, knot + 1), blend * blend * (3 - 2 * blend)) * 2 - 1);
@@ -621,15 +649,14 @@ public static class ShapeGeometry
     /// carrying more paint than others. The outer ones run dry before the end, and the row narrows where the brush
     /// touches down and lifts off, and where it is pressed less (or, without a stylus, moved faster).
     /// </summary>
-    static void Bristles(List<InkPiece> pieces, List<PointF> points, IReadOnlyList<float> scales, int seed, float width)
+    static void Bristles(List<InkPiece> pieces, List<PointF> points, IReadOnlyList<float> scales, int seed, float width, int count = 9)
     {
-        const int Count = 9;
         var along = new float[points.Count];
         for (int i = 1; i < points.Count; i++) along[i] = along[i - 1] + Distance(points[i - 1], points[i]);
         float total = along[^1], reach = width * 1.3f;
-        for (int b = 0; b < Count; b++)
+        for (int b = 0; b < count; b++)
         {
-            float place = b / (Count - 1f) * 2 - 1 + (Noise(seed, b, 0) - 0.5f) * 0.18f;
+            float place = b / (count - 1f) * 2 - 1 + (Noise(seed, b, 0) - 0.5f) * 0.18f;
             float thickness = width * (0.45f + 0.4f * Noise(seed, b, 1)), alpha = 0.45f + 0.45f * Noise(seed, b, 2);
             float dry = total * (1 - Math.Abs(place) * (0.15f + 0.35f * Noise(seed, b, 3)));
             var run = new List<PointF>();

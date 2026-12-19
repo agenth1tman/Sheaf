@@ -270,6 +270,8 @@ public sealed class ToolStyles(Func<PageObject, float> textWidth)
         MarkKind.Parallelogram => "Parallelogram",
         MarkKind.Path => item.Closed ? "Closed path" : "Path",
         MarkKind.Line or MarkKind.Arrow => ShapeGeometry.Ends(item) == (LineEnd.None, LineEnd.None) ? "Line" : "Arrow",
+        // A drawing made with one of Sheaf 2's brushes is named after it ("Charcoal drawing").
+        MarkKind.Ink when Sheaf.Shared.Ink.BrushSet.Find(item.Brush?.Id) is { } brush => brush.Kind == PenKind.Highlighter ? brush.Name : brush.Name + " drawing",
         MarkKind.Ink => item.Pen switch
         {
             PenKind.Pencil => "Pencil drawing",

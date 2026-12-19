@@ -5,38 +5,40 @@
              x:Class="Sheaf.UI.Views.MainView"
              Background="{DynamicResource Chrome}">
   <UserControl.Styles>
-    <!-- On a phone the bar is taller, for fingers, and the title takes the room tabs would. -->
-    <Style Selector="v|MainView.compact Border#Bar">
-      <Setter Property="Height" Value="52" />
+    <!-- With a document open, the page runs to the top of the window and the bars float over it as pills: the window's
+         own buttons take a frosted pill of their own, in line with the editor's (EditorView's DocBar). The editor's
+         FrostLayer draws the blur and shadow behind it (EditorView.FrostBehind); the pill lays the glass tint. -->
+    <Style Selector="v|MainView.windowed.editing Border#WindowPill">
+      <Setter Property="Margin" Value="16" />
+      <Setter Property="Height" Value="46" />
+      <Setter Property="CornerRadius" Value="23" />
+      <Setter Property="ClipToBounds" Value="True" />
+      <Setter Property="Background" Value="{DynamicResource Glass}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="v|MainView.windowed.editing.compact Border#WindowPill">
+      <Setter Property="Margin" Value="10" />
+      <Setter Property="Height" Value="54" />
+      <Setter Property="CornerRadius" Value="27" />
+    </Style>
+    <Style Selector="v|MainView.editing.compact Button.caption">
+      <Setter Property="Width" Value="40" />
     </Style>
   </UserControl.Styles>
-  <Grid RowDefinitions="Auto,*">
-    <Border x:Name="Bar" Height="40" Background="{DynamicResource Chrome}">
-      <Grid ColumnDefinitions="Auto,*,Auto" Margin="12,0">
-        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-          <Border Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Accent}">
-            <TextBlock Text="S" Foreground="White" FontWeight="Bold" FontSize="12"
-                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-          </Border>
-          <TextBlock x:Name="PlaceTitle" Text="Home" Classes="title" VerticalAlignment="Center" />
-        </StackPanel>
-        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2">
-          <Button x:Name="ThemeButton" Classes="quiet" Padding="8" MinHeight="0" ToolTip.Tip="Light or Dark" AutomationProperties.Name="Light or Dark">
-            <c:Icon x:Name="ThemeIcon" Shape="moon" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-          <Button x:Name="SettingsButton" Classes="quiet" Padding="8" MinHeight="0" ToolTip.Tip="Settings" AutomationProperties.Name="Settings">
-            <c:Icon Shape="settings" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
-          </Button>
-        </StackPanel>
-      </Grid>
+  <Panel>
+    <!-- Home's bar is the title bar on Home; the editor's pills are, with a document open. -->
+    <Panel x:Name="Place">
+      <v:HomeView x:Name="Home" />
+      <!-- Between Home and the editor: the cover grows over Home and the editor fades in over it. -->
+      <v:CoverFlight x:Name="Flight" />
+    </Panel>
+    <v:NewNotebookSheet x:Name="NewNotebook" />
+    <v:SettingsSheet x:Name="Settings" />
+    <v:WelcomeSheet x:Name="Welcome" />
+    <v:PromptSheet x:Name="Prompt" />
+    <Border x:Name="WindowPill" HorizontalAlignment="Right" VerticalAlignment="Top">
+      <c:WindowButtons x:Name="WindowButtons" VerticalAlignment="Center" />
     </Border>
-    <Border Grid.Row="1" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
-      <Panel x:Name="Place">
-        <v:HomeView x:Name="Home" />
-        <v:NewNotebookSheet x:Name="NewNotebook" IsVisible="False" />
-        <v:SettingsSheet x:Name="Settings" />
-        <v:PromptSheet x:Name="Prompt" />
-      </Panel>
-    </Border>
-  </Grid>
+  </Panel>
 </UserControl>

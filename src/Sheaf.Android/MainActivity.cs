@@ -22,6 +22,7 @@ public sealed class SheafApplication : AvaloniaAndroidApplication<App>
     public override void OnCreate()
     {
         PlatformServices.Pdf = new AndroidPdfRenderer();
+        PlatformServices.Motion = new AndroidMotionPreference(this);
         MainActivity.UseTextSettings(Resources?.Configuration);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Shared.ActivityLog.Error("unhandled", e.ExceptionObject as Exception ?? new Exception("Unknown error"));
         base.OnCreate();
@@ -32,7 +33,7 @@ public sealed class SheafApplication : AvaloniaAndroidApplication<App>
 /// The one screen: Sheaf's main view, turning with the device and resizing with split screen. Other apps can open PDFs
 /// with it ("Open with Sheaf"); a PDF opened that way saves back to where it came from when that app allows it.
 /// </summary>
-[Activity(Label = "Sheaf", Theme = "@style/Theme.AppCompat.NoActionBar", MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTask,
+[Activity(Label = "Sheaf", Theme = "@style/Theme.Sheaf", MainLauncher = true, Exported = true, LaunchMode = LaunchMode.SingleTask,
     ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.UiMode | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize |
         ConfigChanges.FontScale | ConfigChanges.FontWeightAdjustment,
     WindowSoftInputMode = global::Android.Views.SoftInput.AdjustResize)]
@@ -42,6 +43,13 @@ public sealed class MainActivity : AvaloniaMainActivity
     protected override void OnCreate(Bundle? savedInstanceState)
     {
         base.OnCreate(savedInstanceState);
+        PlatformServices.Haptics = new AndroidHaptics(this);
+#if DEBUG
+        // Debug builds only: "adb shell am start -n …/.MainActivity --ei inspect 17890" starts the inspector, reached
+        // from the PC with "adb forward tcp:17890 tcp:17890".
+        int port = Intent?.GetIntExtra("inspect", 0) ?? 0;
+        if (port > 0) Sheaf.UI.Inspect.Inspector.Start(port);
+#endif
         _ = OpenFromAsync(Intent);
     }
 

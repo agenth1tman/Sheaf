@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-  <color name="ic_launcher_background">#17171A</color>
+  <!-- Atelier's charcoal, behind the mark in the launcher icon and the splash. -->
+  <color name="ic_launcher_background">#161513</color>
 </resources>

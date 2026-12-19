@@ -8,6 +8,7 @@ using Sheaf.Core;
 using Sheaf.Core.Editing;
 using Sheaf.Shared.Drawing;
 using Sheaf.Shared.Editing;
+using Sheaf.Shared.Ink;
 using Sheaf.UI.Controls;
 using Sheaf.UI.Theme;
 using Sheaf.UI.Views;
@@ -36,20 +37,27 @@ public partial class EditorView : UserControl
     public EditorView()
     {
         InitializeComponent();
+        Canvas.ViewChanged += (_, _) => ShowPageScroll();
+        PageScrollY.ValueChanged += (_, e) => { if (!_showingScroll) Canvas.ScrollTo(Canvas.OffsetX, e.NewValue); };
+        PageScrollX.ValueChanged += (_, e) => { if (!_showingScroll) Canvas.ScrollTo(e.NewValue, Canvas.OffsetY); };
         Canvas.ToolStyles = _styles;
         Strip.Follow(Canvas);
         Canvas.PenOnly = App.Settings.PenOnly;
         Canvas.PenSeen = App.Settings.PenSeen;
-        Canvas.BeforeChange += (_, _) =>
+        Canvas.BeforeChange += (_, page) =>
         {
-            if (_document is not null) _versions.Push(_document);
+            if (_document is not null) _versions.Push(_document, page);
             _styleSession.End();
+            // Undo is there from now on, while a new text box is still being typed into too (it stayed greyed until
+            // the typing ended, so the box couldn't be undone with the button).
+            UpdateState();
         };
         Canvas.NothingChanged += (_, _) => _versions.Drop();
         Canvas.Changed += (_, _) =>
         {
             UpdateState();
             SyncStyle();
+            _layers?.Refresh();
         };
         Canvas.ZoomChanged += (_, _) => ShowZoom();
         Canvas.PenUsed += (_, _) =>
@@ -57,27 +65,72 @@ public partial class EditorView : UserControl
             App.Settings.PenSeen = true;
             App.SaveSettings();
         };
+        // Two fingers tapped together undo, three redo, as in notebook apps.
+        Canvas.UndoRequested += (_, _) => Undo();
+        Canvas.RedoRequested += (_, _) => Redo();
         _autosave.Tick += async (_, _) => await AutosaveAsync();
+        _penKeeping.Tick += (_, _) => KeepPensNow();
         _reading.Tick += async (_, _) => await ReadHandwritingAsync();
         _tidying.Tick += (_, _) => TidyAsYouWrite();
 
         BackButton.Click += async (_, _) => await CloseAsync();
+        DocBar.SizeChanged += (_, e) => { if (e.WidthChanged) FitDocBar(); };
+        LetPanelsResize();
+        Canvas.EraserSize = Math.Clamp(App.Settings.EraserSize, 2, 96);
+        LetStripPillDrag();
+        Frost.Attach(Canvas, TitlePill, PagePill, ToolsPill, StripPanel, StyleDock, QuickStrip, Dock, SelectionBar, FindBar);
+        // The page keeps clear of the floating cards: room for whichever show, at their width.
+        StripPanel.SizeChanged += (_, _) => KeepPageClear();
+        StyleDock.SizeChanged += (_, _) => KeepPageClear();
+        StripPanel.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) KeepPageClear(); };
+        StyleDock.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) KeepPageClear(); };
+        Dock.SizeChanged += (_, _) => KeepPageClear();
+        DocBar.SizeChanged += (_, _) => KeepPageClear();
+        Canvas.SizeChanged += (_, _) => KeepPageClear();
         UndoButton.Click += (_, _) => Undo();
         RedoButton.Click += (_, _) => Redo();
+        // On Android a tap on Undo while typing took the focus, the keyboard went away, and the tap was lost with it:
+        // it only finished the typing. Not taking the focus, the tap undoes (Undo finishes the typing first).
+        UndoButton.Focusable = RedoButton.Focusable = !OperatingSystem.IsAndroid();
         SaveButton.Click += async (_, _) => await SaveAsync(quiet: false);
-        // Pressed again, Select becomes the lasso, then Vertex Select, then Select again.
-        SelectTool.Click += (_, _) => Choose(Canvas.Tool switch
+        // A tool's first tap picks it (its quick options show above the dock); a second tap opens all its options.
+        SelectTool.Click += (_, _) =>
         {
-            EditTool.Select => EditTool.Lasso,
-            EditTool.Lasso => EditTool.VertexSelect,
-            _ => EditTool.Select,
-        });
-        HandTool.Click += (_, _) => Choose(EditTool.Hand);
-        PenTool.Click += (_, _) => Choose(EditTool.Draw);
-        EraserTool.Click += (_, _) => Choose(Canvas.Tool == EditTool.EraseArea ? EditTool.EraseStroke : EditTool.EraseArea);
-        TextTool.Click += (_, _) => Choose(EditTool.Text);
+            if (IsSelecting(Canvas.Tool) || MovesView(Canvas.Tool)) ShowSelectModes();
+            else Choose(_selecting);
+        };
+        EraserTool.Click += (_, _) =>
+        {
+            if (Canvas.Tool is EditTool.EraseArea or EditTool.EraseStroke) ShowEraserModes();
+            else Choose(_erasing);
+        };
+        TextTool.Click += (_, _) =>
+        {
+            if (Canvas.Tool == EditTool.Text) ShowStyle(!StyleOpen);
+            else Choose(EditTool.Text);
+        };
         ShapeTool.Click += (_, _) => ShowShapes();
-        PictureButton.Click += async (_, _) => await InsertPicturesAsync();
+        // Image is an action, not a tool: one tap opens its menu.
+        PictureButton.Click += (_, _) => ShowActions(PictureButton,
+        [
+            ("Picture From a File…", "image", false, () => _ = InsertPicturesAsync()),
+            ("Paste Picture", "copy", false, () => _ = PasteAsync()),
+        ], up: true);
+        Case.Picked += (_, slot) =>
+        {
+            UsePreset(slot);
+            Choose(EditTool.Draw);
+        };
+        Case.EditRequested += (_, slot) => ShowPenSettings(slot);
+        Case.Moved += (_, move) => MovePen(move.From, move.To);
+        PagesButton.Click += (_, _) => ShowStrip(!_stripOpen);
+        // The strip starts open: its button shows so from the first frame, as Style's does (it was only set when toggled).
+        PagesButton.Classes.Set("chosen", _stripOpen);
+        AddPageButton.Click += (_, _) => ShowAddPage();
+        ZoomButton.Click += (_, _) => ShowZoomMenu();
+        MoreButton.Click += (_, _) => ShowMore();
+        LayersButton.Click += (_, _) => ShowLayers(LayersButton);
+        PensButton.Click += (_, _) => ShowAllPens();
         DragDrop.SetAllowDrop(Canvas, true);
         DragDrop.AddDragOverHandler(Canvas, (_, e) =>
             e.DragEffects = _document is not null && e.DataTransfer.TryGetFiles()?.Any(IsPicture) == true ? DragDropEffects.Copy : DragDropEffects.None);
@@ -86,10 +139,23 @@ public partial class EditorView : UserControl
             if (_document is null || e.DataTransfer.TryGetFiles() is not { } items) return;
             await PlacePicturesAsync(items.Where(IsPicture).Cast<Avalonia.Platform.Storage.IStorageFile>());
         });
-        PenKindButton.Click += (_, _) => ShowPenKinds();
-        PaperButton.Click += (_, _) => ShowPapers();
         Canvas.EditTextRequested += (_, item) => ShowTextEditor(item);
         TextEditor.TextChanged += (_, _) => TypeText();
+        // The field shows each stretch of the box in its own style (Editor/RichTextPresenter).
+        TextEditor.TemplateApplied += (_, e) =>
+        {
+            _rich = e.NameScope.Find<RichTextPresenter>("PART_TextPresenter");
+            if (_rich is null) return;
+            _rich.FontOf = FamilyOf;
+            _rich.Item = _typing;
+        };
+        // Moving the caret or choosing other text: the panel shows the style there, and a style picked for typing is let go.
+        TextEditor.PropertyChanged += (_, e) =>
+        {
+            if (_typing is null || (e.Property != TextBox.SelectionStartProperty && e.Property != TextBox.SelectionEndProperty)) return;
+            if (!_typingNow) _typingStyle = null;
+            SyncStyle();
+        };
         TextEditor.LostFocus += (_, _) =>
         {
             // Styling the text from the panel keeps it open for typing.
@@ -97,13 +163,24 @@ public partial class EditorView : UserControl
         };
         TextEditor.KeyDown += (_, e) =>
         {
+            // Ctrl+B, I and U style the chosen words (or what is typed next), as in other apps.
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control) && _typing is { } typing && e.Key is Key.B or Key.I or Key.U)
+            {
+                PageObject look = TypingLook(typing);
+                StyleTyping(typing, e.Key switch
+                {
+                    Key.B => item => StyleChoices.SetBold(item, !look.Bold),
+                    Key.I => item => StyleChoices.SetItalic(item, !look.Italic),
+                    _ => item => StyleChoices.SetUnderline(item, !StyleChoices.IsUnderlined(look)),
+                });
+                SyncStyle();
+                e.Handled = true;
+                return;
+            }
             if (e.Key != Key.Escape) return;
             e.Handled = true;
             HideTextEditor();
         };
-        ThinnerButton.Click += (_, _) => ChangeWidth(-1);
-        ThickerButton.Click += (_, _) => ChangeWidth(+1);
-        AddPageButton.Click += (_, _) => AddPage();
         DuplicateButton.Click += (_, _) => Canvas.DuplicateSelection();
         CopyButton.Click += async (_, _) => await CopyAsync();
         CutButton.Click += async (_, _) =>
@@ -114,12 +191,16 @@ public partial class EditorView : UserControl
         DeleteButton.Click += (_, _) => Canvas.DeleteSelection();
         TurnLeftButton.Click += (_, _) => Canvas.RotateSelection(-90);
         TurnRightButton.Click += (_, _) => Canvas.RotateSelection(90);
+        ArrangeButton.Click += (_, _) => ShowMenu(ArrangeButton, [.. OrderChoices(), new("-"), new("Align", "align-left-edge", Sub: AlignChoices()), new("-"), .. GroupChoices()]);
+        Canvas.ContextAsked += (_, at) => ShowContextMenu(at);
+        Canvas.ContextFingerLifted += (_, _) => RefocusContextMenu();
         Canvas.SelectionChanged += (_, _) =>
         {
             SelectionBar.IsVisible = Canvas.Selection.Count > 0 && !FindBar.IsVisible;
             SyncStyle();
+            _layers?.Refresh();
         };
-        StyleButton.Click += (_, _) => ShowStyle(!StyleDock.IsVisible);
+        StyleButton.Click += (_, _) => ShowStyle(!StyleOpen);
         StyleBox.CloseRequested += (_, _) => ShowStyle(false);
         // A sheet goes away; docked, the panel stays and the page has the keys again.
         StyleBox.Escaped += (_, _) =>
@@ -128,9 +209,11 @@ public partial class EditorView : UserControl
             else Canvas.Focus();
         };
         StyleBox.Edited += (_, edit) => ApplyStyle(edit);
+        _styleRest.Tick += (_, _) => StyleRested();
         StyleBox.CropRequested += async (_, _) => await CropPictureAsync();
         TextLook.Changed += OnTextLookChanged;
-        FindButton.Click += (_, _) => OpenFind();
+        // The button opens the bar and, tapped again, closes it; Ctrl+F only ever opens it (and puts the cursor in it).
+        FindButton.Click += (_, _) => { if (FindBar.IsVisible) CloseFind(); else OpenFind(); };
         FindClose.Click += (_, _) => CloseFind();
         FindNext.Click += (_, _) => StepFind(+1);
         FindPrevious.Click += (_, _) => StepFind(-1);
@@ -151,13 +234,8 @@ public partial class EditorView : UserControl
             else return;
             e.Handled = true;
         };
-        PageButton.Click += (_, _) => ShowPageMenu();
         Canvas.Scrolled += (_, _) => ShowPage();
-        ZoomOutButton.Click += (_, _) => Canvas.ZoomTo(Canvas.Zoom / 1.25);
-        ZoomInButton.Click += (_, _) => Canvas.ZoomTo(Canvas.Zoom * 1.25);
-        FitButton.Click += (_, _) => Canvas.FitWidth();
-        BuildPens();
-        BuildSwatches();
+        Shared.Ink.OwnBrushes.Load();
         UsePreset(0);
         Choose(EditTool.Draw);
         UpdateState();
@@ -168,11 +246,30 @@ public partial class EditorView : UserControl
 
     public string? FilePath => _path;
 
+    bool _narrow;
+
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
         base.OnSizeChanged(e);
-        Classes.Set("tight", e.NewSize.Width < 1400);
         PlaceStyle();
+        // Narrower than a phone, the strip shows a colour fewer (AddColours).
+        bool narrow = e.NewSize.Width < 400;
+        if (narrow == _narrow) return;
+        _narrow = narrow;
+        BuildQuickStrip();
+    }
+
+    /// <summary>Frosted glass behind something of the window's floating over the page (the window buttons' pill).</summary>
+    public void FrostBehind(Control surface) => Frost.Add(surface);
+
+    /// <summary>Whether the pages in view show their own pictures yet (they are made on a worker when first seen).</summary>
+    public bool PagesReady => Canvas.PagesInViewReady;
+
+    /// <summary>The pages in view now show their own pictures.</summary>
+    public event EventHandler? PagesMade
+    {
+        add => Canvas.PicturesMade += value;
+        remove => Canvas.PicturesMade -= value;
     }
 
     public void Fit(WidthClass width)
@@ -183,7 +280,16 @@ public partial class EditorView : UserControl
         Crop.Fit(width);
         // On a phone the sheet would cover the page, so it waits to be asked for; wider, the panel is as it was left.
         if (changed && width == WidthClass.Compact) _sheetOpen = false;
+        // The page strip opens by itself only where there is room beside the page; the Pages button opens it anywhere.
+        if (changed) ShowStrip(width == WidthClass.Expanded, byHand: false);
+        Case.Folded = width == WidthClass.Compact;
+        // The strip's modes are named or not by the width, so it is built afresh rather than kept.
+        if (changed) _builtKind = "";
+        // Fitted again to the same width (opening a document in an editor made ahead), the strip is as it was: building
+        // it took 14 to 18 ms at the start of the opening flight.
+        if (changed || QuickItems.Children.Count == 0) BuildQuickStrip();
         PlaceStyle();
+        FitDocBar();
     }
 
     // Opening ----------------------------------------------------------------------------------------------
@@ -193,19 +299,25 @@ public partial class EditorView : UserControl
         _path = path;
         _notebook = NotebookLibrary.Contains(App.Settings, path);
         TitleText.Text = Path.GetFileNameWithoutExtension(path);
+        FitDocBar();
         Message.Text = "Opening…";
         Message.IsVisible = true;
         try
         {
             string folder = _workFolder;
-            EditDocument document = await Task.Run(() => DocumentStore.Open(path, folder, null));
+            // Read on a worker, with the pages whose words were saved with them and still match what is there now
+            // (working that out took 30 ms on the UI thread for a dense notebook, in the middle of the opening flight).
+            var (document, read) = await Task.Run(() =>
+            {
+                EditDocument opened = DocumentStore.Open(path, folder, null);
+                List<PageEntry> matching = [.. opened.Pages.Where(entry => entry.HandwritingSignature.Length > 0 && entry.HandwritingSignature == Core.Notes.HandwritingReader.Signature(entry))];
+                return (opened, matching);
+            });
             _document = document;
             _images = new PageImages(source => _document!.Sources[source]);
             Canvas.Load(document, _images);
             _handwriting.MarkTidied(document);
-            // Pages whose words were saved with them: what they were read from is what's there now.
-            foreach (PageEntry entry in document.Pages.Where(entry => entry.HandwritingSignature.Length > 0 && entry.HandwritingSignature == Core.Notes.HandwritingReader.Signature(entry)))
-                _handwriting.NoteRead(entry);
+            foreach (PageEntry entry in read) _handwriting.NoteRead(entry);
             _finder.ReadAhead(document);
             if (document.Notebook is { } notebook && notebook.LastPage > 0) Dispatcher.UIThread.Post(() => Canvas.GoToPage(notebook.LastPage), DispatcherPriority.Background);
             Message.IsVisible = false;
@@ -226,113 +338,7 @@ public partial class EditorView : UserControl
         ShowZoom();
     }
 
-    // Tools ------------------------------------------------------------------------------------------------
-
-    EditTool _shape = EditTool.Rectangle;
-
-    void Choose(EditTool tool)
-    {
-        if (TextEditor.IsVisible) HideTextEditor();
-        Canvas.Tool = tool;
-        if (InShapes(tool)) _shape = tool;
-        TextTool.Classes.Set("chosen", tool == EditTool.Text);
-        ShapeTool.Classes.Set("chosen", InShapes(tool));
-        ShapeIcon.Shape = ShapeIconOf(_shape);
-        if (tool is not (EditTool.Select or EditTool.Lasso or EditTool.VertexSelect)) Canvas.ClearSelection();
-        SelectTool.Classes.Set("chosen", tool is EditTool.Select or EditTool.Lasso or EditTool.VertexSelect);
-        SelectIcon.Shape = tool switch { EditTool.Lasso => "lasso", EditTool.VertexSelect => "vertex-select", _ => "select" };
-        ToolTip.SetTip(SelectTool, tool switch
-        {
-            EditTool.Lasso => "Lasso (Q): press again for Vertex Select",
-            EditTool.VertexSelect => "Vertex Select (D): moves the points of a shape or line; press again for Select",
-            _ => "Select (V): press again for the lasso",
-        });
-        HandTool.Classes.Set("chosen", tool == EditTool.Hand);
-        PenTool.Classes.Set("chosen", tool == EditTool.Draw);
-        EraserTool.Classes.Set("chosen", tool is EditTool.EraseArea or EditTool.EraseStroke);
-        EraserIcon.Shape = tool == EditTool.EraseStroke ? "eraser-stroke" : "eraser";
-        ToolTip.SetTip(EraserTool, tool == EditTool.EraseStroke ? "Stroke Eraser: takes whole strokes away" : "Eraser (E): press again for the stroke eraser");
-        foreach (Button pen in Pens.Children.OfType<Button>()) pen.Classes.Set("chosen", tool == EditTool.Draw && (int)pen.Tag! == _preset);
-        SyncStyle();
-    }
-
-    static readonly (EditTool Tool, string Name)[] Shapes =
-    [
-        (EditTool.Rectangle, "Rectangle (R)"), (EditTool.Ellipse, "Ellipse (O)"), (EditTool.Triangle, "Triangle (Y)"),
-        (EditTool.SemiCircle, "Semicircle"), (EditTool.Pie, "Pie"), (EditTool.Parallelogram, "Parallelogram"),
-        (EditTool.Star, "Star"), (EditTool.Heart, "Heart"),
-        (EditTool.Line, "Line (L)"), (EditTool.Arrow, "Arrow (A)"), (EditTool.Curve, "Curve (C)"), (EditTool.PenPath, "Path Pen (B)"),
-    ];
-
-    /// <summary>The tools the Shapes button holds: the shapes, lines and curves, and the Path Pen.</summary>
-    static bool InShapes(EditTool tool) => PageCanvas.IsShapeTool(tool) || tool == EditTool.PenPath;
-
-    static string ShapeIconOf(EditTool tool) => tool switch
-    {
-        EditTool.Ellipse => "ellipse",
-        EditTool.Triangle => "triangle",
-        EditTool.SemiCircle => "semicircle",
-        EditTool.Pie => "pie",
-        EditTool.Parallelogram => "parallelogram",
-        EditTool.Star => "star",
-        EditTool.Heart => "heart",
-        EditTool.Line => "line",
-        EditTool.Arrow => "arrow",
-        EditTool.Curve => "curve",
-        EditTool.PenPath => "pen-path",
-        _ => "rect",
-    };
-
-    /// <summary>A menu under a button; each item does its job and the menu closes.</summary>
-    static void ShowMenu(Control under, IEnumerable<(string Name, string? Icon, bool Chosen, Action Act)> items)
-    {
-        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedLeft };
-        foreach (var (name, icon, chosen, act) in items)
-        {
-            var item = new MenuItem
-            {
-                Header = name,
-                Icon = icon is null ? null : new Icon { Shape = icon, Width = 16, Height = 16, Foreground = Brushes.Gray },
-                ToggleType = MenuItemToggleType.Radio,
-                IsChecked = chosen,
-            };
-            item.Click += (_, _) => act();
-            menu.Items.Add(item);
-        }
-        menu.ShowAt(under);
-    }
-
-    void ShowShapes()
-    {
-        // The shape used last is chosen at once; the menu offers the others.
-        if (!InShapes(Canvas.Tool))
-        {
-            Choose(_shape);
-            return;
-        }
-        ShowMenu(ShapeTool, Shapes.Select(shape => (shape.Name, (string?)ShapeIconOf(shape.Tool), shape.Tool == _shape, (Action)(() => Choose(shape.Tool)))));
-    }
-
-    void ShowPenKinds() =>
-        ShowMenu(PenKindButton, PenKinds.All.Select(kind => (kind.Name, (string?)null, kind.Pen == _presets[_preset].Kind,
-            (Action)(() => ChangePreset(preset => preset with { Kind = kind.Pen })))));
-
-    /// <summary>The ruling of the page in view, for a blank page; or of every blank page at once.</summary>
-    void ShowPapers()
-    {
-        if (_document is null) return;
-        int page = Canvas.CurrentPage;
-        if (page < 0 || page >= _document.Pages.Count) return;
-        PageEntry entry = _document.Pages[page];
-        if (!entry.IsBlank)
-        {
-            ShowMenu(PaperButton, [("Pages from a PDF keep their own look", null, false, () => { })]);
-            return;
-        }
-        var items = PaperPattern.Styles.Select(style => (style.Name, (string?)null, style.Style == entry.Paper, (Action)(() => Rule(page, style.Style)))).ToList();
-        items.Add(("Like This Page on Every Page", null, false, () => RuleEvery(page)));
-        ShowMenu(PaperButton, items);
-    }
+    // Tools (the dock, its menus and the pen case are in EditorView.Dock) ------------------------------------
 
     void Rule(int page, PaperStyle style)
     {
@@ -364,6 +370,9 @@ public partial class EditorView : UserControl
     void ShowTextEditor(PageObject item)
     {
         _typing = item;
+        _typedText = item.Text;
+        _typingStyle = null;
+        if (_rich is not null) _rich.Item = item;
         var (box, _) = Canvas.ScreenBox(item);
         LookLikeText(item);
         TextEditor.Text = item.Text;
@@ -382,13 +391,15 @@ public partial class EditorView : UserControl
     {
         var (_, scale) = Canvas.ScreenBox(item);
         TextEditor.FontSize = Math.Max(6, item.FontSize * scale);
-        TextEditor.Foreground = new SolidColorBrush(Palettes.ToColor(item.StrokeColor | unchecked((int)0xFF000000)));
-        TextEditor.FontFamily = item.FontFamily switch
-        {
-            Core.Fonts.EmbeddedFonts.PdfFamily => new FontFamily("avares://Sheaf.UI/Assets/Fonts#Sheaf Geist"),
-            Core.Fonts.EmbeddedFonts.PdfMonoFamily => new FontFamily("avares://Sheaf.UI/Assets/Fonts#Sheaf Geist Mono"),
-            var family => new FontFamily(family),
-        };
+        var ink = new SolidColorBrush(Palettes.ToColor(item.StrokeColor | unchecked((int)0xFF000000)));
+        TextEditor.Foreground = ink;
+        // The field sits on the paper, not on the app's chrome: in the dark theme its own caret and selected text are
+        // light and vanish on a white page. The caret and selection take the text's colour; the selection is a wash
+        // of the accent, light enough on paper for the text under it to read.
+        TextEditor.CaretBrush = ink;
+        TextEditor.SelectionForegroundBrush = ink;
+        TextEditor.SelectionBrush = new SolidColorBrush(Color.FromArgb(0x55, 0xD5, 0xB2, 0x75));
+        TextEditor.FontFamily = FamilyOf(item.FontFamily);
         TextEditor.FontWeight = item.Bold ? FontWeight.Bold : FontWeight.Normal;
         TextEditor.FontStyle = item.Italic ? FontStyle.Italic : FontStyle.Normal;
         TextEditor.TextAlignment = item.Align switch
@@ -400,17 +411,116 @@ public partial class EditorView : UserControl
         };
     }
 
+    /// <summary>A box's font as the app has it: the PDF's Geist names are the bundled Geist.</summary>
+    static FontFamily FamilyOf(string family) => family switch
+    {
+        Core.Fonts.EmbeddedFonts.PdfFamily => new FontFamily("avares://Sheaf.UI/Assets/Fonts#Sheaf Geist"),
+        Core.Fonts.EmbeddedFonts.PdfMonoFamily => new FontFamily("avares://Sheaf.UI/Assets/Fonts#Sheaf Geist Mono"),
+        _ => new FontFamily(family),
+    };
+
+    RichTextPresenter? _rich;
+    // The text as last typed, to tell what an edit changed; a style picked for what is typed next (bold with nothing
+    // chosen); and whether a change of caret comes from typing itself.
+    string _typedText = "";
+    TextSpan? _typingStyle;
+    bool _typingNow;
+
+    /// <summary>
+    /// What was typed, deleted or pasted, found by comparing the text before and after (the part between what they
+    /// share at the start and the end): the box's stretches of style follow it, and new text takes the style of the
+    /// text it follows, or the one picked for typing.
+    /// </summary>
     void TypeText()
     {
         if (_typing is null) return;
-        _typing.Text = TextEditor.Text ?? "";
+        string now = TextEditor.Text ?? "", was = _typedText;
+        if (now == was) return;
+        int start = 0;
+        while (start < was.Length && start < now.Length && was[start] == now[start]) start++;
+        int end = 0;
+        while (end < was.Length - start && end < now.Length - start && was[was.Length - 1 - end] == now[now.Length - 1 - end]) end++;
+        _typingNow = true;
+        TextStyling.Replace(_typing, start, was.Length - start - end, now.Substring(start, now.Length - start - end), _typingStyle);
+        _typingNow = false;
+        _typedText = now;
+        _rich?.Restyle();
         Canvas.TextChanged(_typing);
+    }
+
+    /// <summary>
+    /// A change from the panel or a shortcut while typing: bold, italic, underline or a colour go to the chosen words
+    /// only (or, with nothing chosen, to what is typed next); anything else (font, size, alignment, fill) to the whole
+    /// box. Which it is, is found by trying the change on a copy.
+    /// </summary>
+    void StyleTyping(PageObject typing, Action<PageObject> change)
+    {
+        PageObject tried = typing.Clone();
+        change(tried);
+        if (StyleChange(typing, tried) is not { } restyle)
+        {
+            change(typing);
+            return;
+        }
+        int start = Math.Min(TextEditor.SelectionStart, TextEditor.SelectionEnd), end = Math.Max(TextEditor.SelectionStart, TextEditor.SelectionEnd);
+        if (end > start) TextStyling.Restyle(typing, start, end, restyle);
+        else
+        {
+            TextSpan style = (_typingStyle ?? TextStyling.StyleAt(typing, TextEditor.CaretIndex)) with { };
+            restyle(style);
+            _typingStyle = style;
+        }
+        _rich?.Restyle();
+    }
+
+    /// <summary>
+    /// Whether a change made a word style (bold, italic, underline, colour) all one way that it wasn't all before: the
+    /// change to make to each chosen stretch; null for a change of the whole box.
+    /// </summary>
+    static Action<TextSpan>? StyleChange(PageObject before, PageObject after)
+    {
+        List<TextSpan> was = before.Text.Length > 0 ? TextStyling.Stretches(before) : [TextStyling.Plain(before)];
+        List<TextSpan> now = after.Text.Length > 0 ? TextStyling.Stretches(after) : [TextStyling.Plain(after)];
+        Action<TextSpan>? restyle = null;
+        void Look<T>(Func<TextSpan, T> get, Action<TextSpan, T> set)
+        {
+            T value = get(now[0]);
+            if (now.All(span => Equals(get(span), value)) && was.Any(span => !Equals(get(span), value))) restyle += span => set(span, value);
+        }
+        Look(span => span.Bold, (span, value) => span.Bold = value);
+        Look(span => span.Italic, (span, value) => span.Italic = value);
+        Look(span => span.Underline, (span, value) => span.Underline = value);
+        Look(span => span.Color, (span, value) => span.Color = value);
+        return restyle;
+    }
+
+    static PageObject Tried(PageObject item, Action<PageObject> change)
+    {
+        PageObject copy = item.Clone();
+        change(copy);
+        return copy;
+    }
+
+    /// <summary>The box as the Style panel should show it while typing: in the style of the chosen words, or of the caret.</summary>
+    PageObject TypingLook(PageObject typing)
+    {
+        PageObject look = typing.Clone();
+        int start = Math.Min(TextEditor.SelectionStart, TextEditor.SelectionEnd), end = Math.Max(TextEditor.SelectionStart, TextEditor.SelectionEnd);
+        bool chosen = end > start && _typingStyle is null;
+        TextSpan here = _typingStyle ?? TextStyling.StyleAt(typing, chosen ? start + 1 : TextEditor.CaretIndex);
+        look.Bold = chosen ? TextStyling.All(typing, start, end, span => span.Bold) : here.Bold;
+        look.Italic = chosen ? TextStyling.All(typing, start, end, span => span.Italic) : here.Italic;
+        look.StrokeColor = here.Color;
+        bool underlined = chosen ? TextStyling.All(typing, start, end, span => span.Underline) : here.Underline;
+        look.Spans = underlined ? [TextStyling.Plain(look, look.Text.Length) with { Underline = true }] : [];
+        return look;
     }
 
     void HideTextEditor()
     {
         if (_typing is null) return;
         _typing = null;
+        if (_rich is not null) _rich.Item = null;
         TextEditor.IsVisible = false;
         Canvas.FinishEditingText(removeIfEmpty: true);
         UpdateState();
@@ -418,95 +528,46 @@ public partial class EditorView : UserControl
         Canvas.Focus();
     }
 
-    void BuildPens()
+    bool _showingScroll;
+
+    /// <summary>The page scroll bars follow the canvas: shown only when there is more than fits.</summary>
+    void ShowPageScroll()
     {
-        Pens.Children.Clear();
-        for (int i = 0; i < _presets.Count; i++)
+        _showingScroll = true;
+        Place(PageScrollY, Canvas.ContentHeight, Canvas.Bounds.Height, Canvas.OffsetY);
+        Place(PageScrollX, Canvas.ContentWidth, Canvas.Bounds.Width, Canvas.OffsetX);
+        _showingScroll = false;
+
+        static void Place(Avalonia.Controls.Primitives.ScrollBar bar, double content, double view, double at)
         {
-            int slot = i;
-            PenPreset preset = _presets[i];
-            var button = new Button
-            {
-                Classes = { "tool" },
-                Tag = i,
-                Content = new Avalonia.Controls.Shapes.Ellipse
-                {
-                    Width = Math.Clamp(preset.Width * 2 + 6, 8, 18),
-                    Height = Math.Clamp(preset.Width * 2 + 6, 8, 18),
-                    Fill = new SolidColorBrush(Palettes.ToColor(preset.Color)) { Opacity = Math.Max(0.4, preset.Opacity) },
-                    // A thin ring, so a black pen shows on the dark bar and a white one on the light.
-                    [!Avalonia.Controls.Shapes.Shape.StrokeProperty] = new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension("Line2"),
-                    StrokeThickness = 1,
-                },
-            };
-            string name = $"{(preset.Kind == PenKind.Highlighter ? "Highlighter" : "Pen")} {i + 1} ({i + 1})";
-            ToolTip.SetTip(button, name);
-            Avalonia.Automation.AutomationProperties.SetName(button, name);
-            button.Click += (_, _) =>
-            {
-                UsePreset(slot);
-                Choose(EditTool.Draw);
-            };
-            Pens.Children.Add(button);
+            double most = Math.Max(0, content - view);
+            bar.IsVisible = most > 0.5;
+            bar.Maximum = most;
+            bar.ViewportSize = view;
+            bar.SmallChange = 48;
+            bar.LargeChange = view * 0.9;
+            bar.Value = Math.Clamp(at, 0, most);
         }
     }
 
-    void BuildSwatches()
-    {
-        string[] names = Shared.Design.Theme.InkColorNames;
-        for (int i = 0; i < Shared.Design.Theme.InkColors.Length; i++)
-        {
-            Gdi.Color colour = Shared.Design.Theme.InkColors[i];
-            var swatch = new Button
-            {
-                Classes = { "swatch" },
-                Tag = colour.ToArgb(),
-                Background = new SolidColorBrush(Palettes.ToColor(colour)),
-            };
-            ToolTip.SetTip(swatch, names[i]);
-            Avalonia.Automation.AutomationProperties.SetName(swatch, names[i]);
-            swatch.Click += (_, _) =>
-            {
-                // With something chosen, the colour is for it; otherwise for the pen.
-                if (Canvas.Selection.Count > 0) RestyleSelection(item => item.StrokeColor = (int)swatch.Tag!);
-                else ChangePreset(preset => preset with { Color = (int)swatch.Tag! });
-            };
-            Swatches.Children.Add(swatch);
-        }
-    }
+    readonly DispatcherTimer _penKeeping = new() { Interval = TimeSpan.FromMilliseconds(250) };
 
-    /// <summary>Picks one of the five pens: its kind, colour, width and opacity become the pen's.</summary>
-    void UsePreset(int slot)
+    /// <summary>
+    /// A slider drag changes the pen up to once a frame: the pen in hand changes at once, but saving the pens and
+    /// redrawing their buttons wait until the slider rests, so the drag stays smooth.
+    /// </summary>
+    void KeepPensSoon()
     {
-        _preset = Math.Clamp(slot, 0, _presets.Count - 1);
-        PenPreset preset = _presets[_preset];
-        PageObject ink = _styles.Ink;
-        ink.Pen = preset.Kind;
-        ink.StrokeColor = preset.Color;
-        ink.StrokeWidth = preset.Width;
-        ink.Opacity = preset.Opacity;
-        WidthText.Text = $"{preset.Width:0.#} pt";
-        PenKindText.Text = PenKinds.NameOf(preset.Kind);
-        foreach (Button swatch in Swatches.Children.OfType<Button>())
-            swatch.Classes.Set("chosen", ((int)swatch.Tag! & 0xFFFFFF) == (preset.Color & 0xFFFFFF));
-        Choose(Canvas.Tool);
-    }
-
-    /// <summary>Changes the pen in use and keeps it in its slot, for next time too.</summary>
-    void ChangePreset(Func<PenPreset, PenPreset> change)
-    {
-        _presets[_preset] = change(_presets[_preset]);
-        PenPresets.Save(_presets);
-        BuildPens();
-        UsePreset(_preset);
-        Choose(EditTool.Draw);
+        _penKeeping.Stop();
+        _penKeeping.Start();
     }
 
     /// <summary>
     /// Changes what is chosen, as one undo step; changes with the same <paramref name="session"/> (one drag of a
     /// slider) close together join one step.
     /// </summary>
-    void RestyleSelection(Action<PageObject> change, object? session = null)
+    /// <param name="live">A slider is being dragged: the panel catches up when it rests (see StyleRestSoon).</param>
+    void RestyleSelection(Action<PageObject> change, object? session = null, bool live = false)
     {
         if (_document is null || Canvas.Selection.Count == 0) return;
         if (session is null || _styleSession.Starts(session, Environment.TickCount64)) _versions.Push(_document);
@@ -518,7 +579,7 @@ public partial class EditorView : UserControl
         }
         Canvas.PageChanged(Canvas.SelectionPage);
         UpdateState();
-        SyncStyle();
+        if (!live) SyncStyle();
     }
 
     void ChangeWidth(int step)
@@ -545,36 +606,198 @@ public partial class EditorView : UserControl
     // Open beside the page until closed; as a sheet on a phone only when asked for.
     bool _docked = true, _sheetOpen;
 
+    const double NarrowestStrip = 96, WidestStrip = 320, WidestStyle = 520;
+
+    double UsualStyleWidth => Math.Round(264 + 72 * (TextLook.Scale - 1));
+
+    double StyleWidth() => App.Settings.StylePanelWidth > 0 ? Math.Clamp(App.Settings.StylePanelWidth, UsualStyleWidth, WidestStyle) : UsualStyleWidth;
+
+    /// <summary>The page strip and the Style panel are made wider or narrower by dragging their inner edge; the width is kept.</summary>
+    void LetPanelsResize()
+    {
+        Strip.Width = App.Settings.StripWidth > 0 ? Math.Clamp(App.Settings.StripWidth, NarrowestStrip, WidestStrip) : Strip.Width;
+        double start = 0;
+        StripGrip.Dragged += (_, dx) =>
+        {
+            if (start == 0) start = Strip.Width;
+            Strip.Width = Math.Clamp(start + dx, NarrowestStrip, WidestStrip);
+        };
+        StripGrip.Released += (_, _) =>
+        {
+            start = 0;
+            App.Settings.StripWidth = Strip.Width;
+            App.SaveSettings();
+        };
+        StyleGrip.Dragged += (_, dx) =>
+        {
+            if (start == 0) start = StyleDock.Bounds.Width;
+            // Its edge is on the left: dragged left, it grows.
+            StyleDock.Width = Math.Clamp(start - dx, UsualStyleWidth, WidestStyle);
+        };
+        StyleGrip.Released += (_, _) =>
+        {
+            start = 0;
+            App.Settings.StylePanelWidth = StyleDock.Width;
+            App.SaveSettings();
+        };
+    }
+
+    /// <summary>The canvas's room for the cards: beside the strip and a docked Style panel, and above the dock.</summary>
+    void KeepPageClear()
+    {
+        bool card = _room != WidthClass.Compact;
+        // A panel sliding in or out takes as much room as it has come in, so the page eases across with it on the
+        // same spring, and turns round with it.
+        double Room(Control panel, bool open, double size) =>
+            panel.IsVisible && _slid.TryGetValue(panel, out double t) ? size * (1 - t) : open ? size : 0;
+        // A hidden strip has no width: the width it had when shown stands in, so it isn't brought back to a room it won't fit.
+        if (StripPanel.IsVisible && StripPanel.Bounds.Width > 0) _stripWidth = StripPanel.Bounds.Width;
+        double stripSize = _stripWidth + StripPanel.Margin.Left, styleSize = StyleDock.Bounds.Width + StyleDock.Margin.Right;
+        // The page keeps clear of a panel only while that leaves it room to be read and written on (a tablet held
+        // upright, a narrow window). The Style panel, being used, comes first: the strip steps aside for it, and only a
+        // Style panel with no room even alone floats over the page, as a drawer does.
+        // Decided from where the panels are going, not where they are mid-slide, so the page never jumps half way.
+        double width = Canvas.Bounds.Width;
+        bool clearStyle = card && StyleOpen && width - styleSize >= MinPageRoom;
+        bool stripFits = width - stripSize - (clearStyle ? styleSize : 0) >= MinPageRoom;
+        if (width > 0 && _stripOpen && !stripFits && !_stripByHand)
+        {
+            // No room for the strip beside the page: it steps aside, to come back when there is.
+            _stripStepped = true;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (_stripStepped && _stripOpen) ShowStrip(false, byHand: false); });
+        }
+        else if (!_stripOpen && _stripStepped && stripFits && _room == WidthClass.Expanded)
+        {
+            _stripStepped = false;
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => { if (!_stripOpen) ShowStrip(true, byHand: false); });
+        }
+        bool clearStrip = _stripOpen && stripFits;
+        double left = clearStrip || (!_stripOpen && _slid.ContainsKey(StripPanel) && _stripClear) ? Room(StripPanel, _stripOpen, stripSize) : 0;
+        double right = clearStyle || (!StyleOpen && card && _slid.ContainsKey(StyleDock) && _styleClear) ? Room(StyleDock, StyleOpen, styleSize) : 0;
+        if (_stripOpen) _stripClear = clearStrip;
+        if (StyleOpen) _styleClear = clearStyle;
+        double bottom = Dock.Bounds.Height + Dock.Margin.Bottom;
+        // The first page starts below the top bar's pills, as the cards do.
+        Canvas.Insets = new Avalonia.Thickness(left, DocBar.Bounds.Height, right, bottom);
+    }
+
+    /// <summary>The least width the page keeps beside the side panels before they float over it instead.</summary>
+    const double MinPageRoom = 480;
+
+    // Whether each panel kept the page clear when it last opened: a panel sliding away eases the page back only if
+    // the page had made room for it.
+    bool _stripClear = true, _styleClear = true;
+    double _stripWidth = 240;
+
+    /// <summary>Whether the Style panel is open, or opening (it may still be sliding either way).</summary>
+    bool StyleOpen => _room == WidthClass.Compact ? _sheetOpen : _docked;
+
+    readonly Dictionary<Control, (SpringMotion Slide, bool Shown)> _reveals = [];
+
+    // How far each side panel is out (0 in place, 1 out at its edge) while it slides: the page keeps clear of it.
+    readonly Dictionary<Control, double> _slid = [];
+
+    /// <summary>
+    /// Shows or hides a side panel with motion: it slides in from its edge (<paramref name="from"/>, where it rests when
+    /// hidden) fading in, and settles on the Settle spring; hidden, it slides back out and only then goes. It can be
+    /// turned round mid-way. With reduced motion it only fades. Before the editor is on screen it is simply shown or not.
+    /// </summary>
+    void Reveal(Control panel, bool show, Avalonia.Vector from)
+    {
+        if (_reveals.TryGetValue(panel, out var reveal) && reveal.Shown == show) return;
+        if (reveal.Slide is null && panel.IsVisible == show) return;
+        if (!IsLoaded || TopLevel.GetTopLevel(this) is null)
+        {
+            panel.IsVisible = show;
+            return;
+        }
+        if (Motion.Reduced)
+        {
+            _slid.Remove(panel);
+            panel.Transitions = [new Avalonia.Animation.DoubleTransition { Property = OpacityProperty, Duration = Shared.Design.MotionTokens.ReducedFade }];
+            panel.RenderTransform = null;
+            if (show)
+            {
+                panel.Opacity = 0;
+                panel.IsVisible = true;
+                panel.Opacity = 1;
+            }
+            else
+            {
+                panel.Opacity = 0;
+                DispatcherTimer.RunOnce(() => { if (_reveals.TryGetValue(panel, out var now) && !now.Shown) panel.IsVisible = false; }, Shared.Design.MotionTokens.ReducedFade);
+            }
+            _reveals[panel] = (reveal.Slide!, show);
+            return;
+        }
+        panel.Transitions = null;
+        // t is 0 in place and 1 out at its edge.
+        SpringMotion slide = reveal.Slide ?? new SpringMotion(panel, Shared.Design.MotionTokens.Settle, t =>
+        {
+            panel.RenderTransform = new TranslateTransform(from.X * t, from.Y * t);
+            panel.Opacity = Math.Clamp(1 - t * 1.2, 0, 1);
+            _slid[panel] = t;
+            if (t >= 0.995 && _reveals.TryGetValue(panel, out var now) && !now.Shown) panel.IsVisible = false;
+            KeepPageClear();
+        }, panel.IsVisible ? 0 : 1);
+        _reveals[panel] = (slide, show);
+        // Where it starts from, before the spring's first frame, so the page doesn't jump to where it ends.
+        if (!_slid.ContainsKey(panel)) _slid[panel] = panel.IsVisible ? 0 : 1;
+        if (show && !panel.IsVisible)
+        {
+            slide.Jump(1);
+            _slid[panel] = 1;
+            panel.IsVisible = true;
+        }
+        slide.Target = show ? 0 : 1;
+    }
+
     void ShowStyle(bool open)
     {
         if (_room == WidthClass.Compact) _sheetOpen = open;
         else _docked = open;
         PlaceStyle();
-        if (!open) Canvas.Focus();
+        // Closed while typing, the typing carries on (on a phone the keyboard comes back); else the page has the keys.
+        if (!open && _typing is not null) TextEditor.Focus();
+        else if (!open) Canvas.Focus();
     }
 
     void PlaceStyle()
     {
         bool compact = _room == WidthClass.Compact;
-        StyleDock.IsVisible = compact ? _sheetOpen : _docked;
-        // Docked, it grows a little with large text, so its labels and lists still fit.
-        StyleDock.Width = compact ? double.NaN : Math.Round(264 + 72 * (TextLook.Scale - 1));
-        // A sheet takes at most a little over half the height, so the page still shows above it.
-        StyleDock.MaxHeight = compact && Bounds.Height > 0 ? Math.Max(200, Bounds.Height * 0.55) : double.PositiveInfinity;
-        StyleButton.Classes.Set("chosen", StyleDock.IsVisible);
+        // In from its side on a wider screen, up from the bottom as a phone's sheet.
+        double across = StyleDock.Bounds.Width > 0 ? StyleDock.Bounds.Width : double.IsNaN(StyleDock.Width) ? 300 : StyleDock.Width;
+        double up = StyleDock.Bounds.Height > 0 ? StyleDock.Bounds.Height : 320;
+        Reveal(StyleDock, StyleOpen, compact ? new Avalonia.Vector(0, up + 24) : new Avalonia.Vector(across + 24, 0));
+        KeepPageClear();
+        // Docked, it grows a little with large text, so its labels and lists still fit; or it is as wide as it was dragged.
+        StyleDock.Width = compact ? double.NaN : StyleWidth();
+        // A phone's sheet comes up over the dock and its strip, as sheets cover a toolbar; under them, they hid its
+        // lower settings (Width and Opacity for the pen).
+        StyleDock.ZIndex = compact ? 1 : 0;
+        // A sheet takes at most a little over half the height, so the page still shows above it; the card on a wider
+        // screen at most the height there is below the top bar, less its margins.
+        StyleDock.MaxHeight = Bounds.Height <= 0 ? double.PositiveInfinity
+            : compact ? Math.Max(200, Bounds.Height * 0.55) : Math.Max(200, Bounds.Height - DocBar.Bounds.Height - 32);
+        StyleButton.Classes.Set("chosen", StyleOpen);
         SyncStyle();
     }
 
-    void OnTextLookChanged(object? sender, EventArgs e) => PlaceStyle();
+    void OnTextLookChanged(object? sender, EventArgs e)
+    {
+        PlaceStyle();
+        // Larger text makes the top bar's buttons wider; they are fitted again once laid out at the new size.
+        Dispatcher.UIThread.Post(FitDocBar, DispatcherPriority.Loaded);
+    }
 
     /// <summary>Shows in the panel what it would change now: the text being typed, the selection, or the tool.</summary>
     void SyncStyle()
     {
-        if (!StyleDock.IsVisible) return;
+        if (!StyleOpen) return;
         IReadOnlyList<PageObject> selection = Canvas.Selection;
         PenKind toolPen = _styles.TemplateOf(ToolStyles.FamilyOf(Canvas.Tool))?.Pen ?? PenKind.Pen;
         _sections = StyleChoices.Sections(selection, Canvas.Tool, _typing, toolPen);
-        StyleBox.Show(_sections, StyleChoices.SourceOf(selection, Canvas.Tool, _typing, _styles));
+        StyleBox.Show(_sections, StyleChoices.SourceOf(selection, Canvas.Tool, _typing is { } typing ? TypingLook(typing) : null, _styles));
     }
 
     /// <summary>
@@ -586,34 +809,65 @@ public partial class EditorView : UserControl
         if (_sections is not { } sections) return;
         IReadOnlyList<PageObject> selection = Canvas.Selection;
         bool toSelection = _typing is null && StyleChoices.AppliesToSelection(selection, sections.Family);
-        // Drawings chosen on the page don't change the pen: the pen keeps its slot's colour and width.
-        if (!(toSelection && sections.Family == StyleFamily.Ink) && _styles.TemplateOf(sections.Family) is { } template) edit.Change(template);
+        bool live = edit.Session is not null;
+        // Drawings chosen on the page don't change the pen: the pen keeps its slot's colour and width. A word styled
+        // while typing doesn't change how the next new box starts either.
+        bool wordStyle = _typing is { } typed && StyleChange(typed, Tried(typed, edit.Change)) is not null;
+        if (!(toSelection && sections.Family == StyleFamily.Ink) && !wordStyle && _styles.TemplateOf(sections.Family) is { } template) edit.Change(template);
         if (_typing is { } typing)
         {
             // Part of the typing's own undo step.
-            edit.Change(typing);
+            StyleTyping(typing, edit.Change);
             Canvas.TextChanged(typing);
             LookLikeText(typing);
             UpdateState();
             if (edit.Session is null) Dispatcher.UIThread.Post(() => { if (_typing == typing) TextEditor.Focus(); });
         }
-        else if (toSelection) RestyleSelection(edit.Change, edit.Session);
+        else if (toSelection) RestyleSelection(edit.Change, edit.Session, live);
         else if (sections.Family == StyleFamily.Ink && Canvas.Tool == EditTool.Draw)
         {
+            // Into the kept pen, as its own settings do: the width into the width in use of its three, and another kind
+            // of pen chosen here takes that kind's brush (the kind alone would leave the pen drawing with its old brush).
             PageObject ink = _styles.Ink;
-            _presets[_preset] = _presets[_preset] with { Color = ink.StrokeColor, Width = ink.StrokeWidth, Opacity = ink.Opacity, Kind = ink.Pen };
-            PenPresets.Save(_presets);
-            BuildPens();
-            UsePreset(_preset);
+            PenPreset pen = _presets[_preset];
+            if (ink.Pen != KeptPens.BrushOf(pen).Kind) pen = KeptPens.WithBrush(pen, BrushSet.ForKind(ink.Pen));
+            pen = KeptPens.WithWidth(pen, ink.StrokeWidth) with { Color = ink.StrokeColor, Opacity = ink.Opacity };
+            if (live) ChangePenInHand(pen);
+            else ChangePreset(_ => pen);
         }
-        SyncStyle();
+        if (live) StyleRestSoon();
+        else SyncStyle();
+    }
+
+    // A slider dragged (or − and + pressed in quick succession) changes the style up to once a frame. Rebuilding the
+    // strip, the pen case and the panel each time took 6 to 27 ms a step (measured), so the drag lagged: only what it
+    // changes changes then, and the rest catches up once it rests.
+    readonly DispatcherTimer _styleRest = new() { Interval = TimeSpan.FromMilliseconds(150) };
+
+    void StyleRestSoon()
+    {
+        _styleRest.Stop();
+        _styleRest.Start();
+    }
+
+    void StyleRested()
+    {
+        _styleRest.Stop();
+        if (_penSettings is not null || (Canvas.Selection.Count == 0 && _typing is null && Canvas.Tool == EditTool.Draw))
+        {
+            UsePreset(_preset);
+            _penSettings?.Show(_presets[_preset]);
+        }
+        else SyncStyle();
     }
 
     /// <summary>Whether what has the keyboard now is in the Style panel, or in a list it opened.</summary>
+    // The quick strip counts as the panel's: its Style button and colours style the text too. (On a phone, pressing
+    // Style in the strip while typing ended the typing before the sheet could open, so chosen words couldn't be styled.)
     bool FocusInStylePanel() =>
         TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Avalonia.Visual focused
-        && (Avalonia.VisualTree.VisualExtensions.IsVisualAncestorOf(StyleDock, focused)
-            || (focused is Avalonia.LogicalTree.ILogical logical && Avalonia.LogicalTree.LogicalExtensions.IsLogicalAncestorOf(StyleDock, logical)));
+        && new Control[] { StyleDock, QuickStrip }.Any(panel => Avalonia.VisualTree.VisualExtensions.IsVisualAncestorOf(panel, focused)
+            || (focused is Avalonia.LogicalTree.ILogical logical && Avalonia.LogicalTree.LogicalExtensions.IsLogicalAncestorOf(panel, logical)));
 
     /// <summary>
     /// Crops the chosen picture: what is kept stays where it was on the page, at the same size. One undo step, and
@@ -636,13 +890,18 @@ public partial class EditorView : UserControl
 
     // Editing ---------------------------------------------------------------------------------------------
 
+    // Typing into a box is finished first: undo swaps the document, and the box being typed into would be left
+    // behind in the old one, its typing field still showing it and taking edits nothing kept. (An empty new box goes,
+    // with its step, so undo then takes the step before.)
     void Undo()
     {
+        HideTextEditor();
         if (_document is not null && _versions.Undo(_document) is { } earlier) Restore(earlier);
     }
 
     void Redo()
     {
+        HideTextEditor();
         if (_document is not null && _versions.Redo(_document) is { } later) Restore(later);
     }
 
@@ -775,7 +1034,7 @@ public partial class EditorView : UserControl
         _versions.Push(_document);
         _document.Pages.Add(PageOperations.NextSheet(_document.Pages[^1]));
         Canvas.PagesChanged();
-        Canvas.GoToPage(_document.Pages.Count - 1);
+        Canvas.TurnToPage(_document.Pages.Count - 1);
         UpdateState();
     }
 
@@ -800,6 +1059,14 @@ public partial class EditorView : UserControl
                 case Key.D: Canvas.DuplicateSelection(); break;
                 case Key.OemPlus or Key.Add: Canvas.ZoomTo(Canvas.Zoom * 1.25); break;
                 case Key.OemMinus or Key.Subtract: Canvas.ZoomTo(Canvas.Zoom / 1.25); break;
+                // Arranging, with the keys drawing apps use: Ctrl+G groups, with Shift ungroups; Ctrl+] and Ctrl+[
+                // bring forward and send backward, with Shift all the way.
+                case Key.G when e.KeyModifiers.HasFlag(KeyModifiers.Shift): Canvas.UngroupSelection(); break;
+                case Key.G: Canvas.GroupSelection(); break;
+                case Key.OemCloseBrackets when e.KeyModifiers.HasFlag(KeyModifiers.Shift): Canvas.BringToEnd(front: true); break;
+                case Key.OemCloseBrackets: Canvas.BringStep(forward: true); break;
+                case Key.OemOpenBrackets when e.KeyModifiers.HasFlag(KeyModifiers.Shift): Canvas.BringToEnd(front: false); break;
+                case Key.OemOpenBrackets: Canvas.BringStep(forward: false); break;
                 default: return;
             }
             e.Handled = true;
@@ -812,6 +1079,7 @@ public partial class EditorView : UserControl
             case Key.V: Choose(EditTool.Select); break;
             case Key.Q: Choose(EditTool.Lasso); break;
             case Key.H: Choose(EditTool.Hand); break;
+            case Key.Z: Choose(EditTool.Zoom); break;
             case Key.P: Choose(EditTool.Draw); break;
             case Key.E: Choose(Canvas.Tool == EditTool.EraseArea ? EditTool.EraseStroke : EditTool.EraseArea); break;
             case Key.T: Choose(EditTool.Text); break;
@@ -934,6 +1202,7 @@ public partial class EditorView : UserControl
     void OpenFind()
     {
         FindBar.IsVisible = true;
+        FindButton.Classes.Set("chosen", true);
         Dispatcher.UIThread.Post(() =>
         {
             FindBox.Focus();
@@ -944,6 +1213,7 @@ public partial class EditorView : UserControl
     void CloseFind()
     {
         FindBar.IsVisible = false;
+        FindButton.Classes.Set("chosen", false);
         _found = [];
         _foundAt = -1;
         Canvas.ShowFound(_found, -1, reveal: false);
@@ -977,22 +1247,6 @@ public partial class EditorView : UserControl
 
     // Pages ------------------------------------------------------------------------------------------------
 
-    void ShowPageMenu()
-    {
-        if (_document is null) return;
-        int page = Canvas.CurrentPage, count = _document.Pages.Count;
-        ShowMenu(PageButton,
-        [
-            ("Paste on This Page", "copy", false, () => _ = PasteAsync()),
-            ("Add a Page After This One", "file-plus", false, () => ChangePages(list => list.Insert(page + 1, PageOperations.NextSheet(list[page])), page + 1)),
-            ("Duplicate This Page", "duplicate", false, () => ChangePages(list => PageOperations.Duplicate(list, [page]), page + 1)),
-            ("Move Up", "up", false, () => { if (page > 0) ChangePages(list => PageOperations.Move(list, [page], page - 1), page - 1); }),
-            ("Move Down", "down", false, () => { if (page < count - 1) ChangePages(list => PageOperations.Move(list, [page], page + 2), page + 1); }),
-            ("Turn Clockwise", "rotate", false, () => ChangePages(list => PageOperations.Rotate(list, [page], 90), page)),
-            ("Delete This Page", "trash", false, () => { if (count > 1) ChangePages(list => PageOperations.Remove(list, [page]), Math.Min(page, count - 2)); }),
-        ]);
-    }
-
     /// <summary>Changes the list of pages as one undo step, then shows <paramref name="show"/>.</summary>
     void ChangePages(Action<List<PageEntry>> change, int show)
     {
@@ -1000,7 +1254,7 @@ public partial class EditorView : UserControl
         _versions.Push(_document);
         change(_document.Pages);
         Canvas.PagesChanged();
-        Canvas.GoToPage(Math.Clamp(show, 0, _document.Pages.Count - 1));
+        Canvas.TurnToPage(Math.Clamp(show, 0, _document.Pages.Count - 1));
         UpdateState();
         ShowPage();
     }
@@ -1054,7 +1308,7 @@ public partial class EditorView : UserControl
     {
         if (Crop.IsOpen) Crop.Cancel();
         else if (_typing is not null) HideTextEditor();
-        else if (_room == WidthClass.Compact && StyleDock.IsVisible) ShowStyle(false);
+        else if (_room == WidthClass.Compact && StyleOpen) ShowStyle(false);
         else if (FindBar.IsVisible) CloseFind();
         else return false;
         return true;
@@ -1063,6 +1317,7 @@ public partial class EditorView : UserControl
     /// <summary>Saves what isn't saved yet, lets go of the file and goes back to Home.</summary>
     public async Task CloseAsync()
     {
+        KeepPensNow();
         _autosave.Stop();
         if (_writing is not null) await _writing;
         if (_document is not null && _versions.IsDirty && _path is not null && !await SaveAsync(quiet: false)) return;
@@ -1073,6 +1328,7 @@ public partial class EditorView : UserControl
     /// <summary>Saves at once, for an app going into the background (Android may end it there without warning).</summary>
     public async Task SaveNowAsync()
     {
+        KeepPensNow();
         _autosave.Stop();
         if (_writing is not null) await _writing;
         if (_document is not null && _versions.IsDirty) await SaveAsync(quiet: false);

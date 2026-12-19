@@ -53,6 +53,16 @@ public sealed class AppSettings
     public ShelfView RecentTabView { get; set; } = ShelfView.Grid;
     public ShelfView NotebookTabView { get; set; } = ShelfView.Grid;
 
+    /// <summary>The editor's page strip and Style panel as last dragged wide, in DIPs; 0 for their usual widths.</summary>
+    public double StripWidth { get; set; }
+    public double StylePanelWidth { get; set; }
+
+    /// <summary>How wide Sheaf Preview's precise eraser rubs, in points.</summary>
+    public float EraserSize { get; set; } = 16;
+
+    /// <summary>Sheaf Preview has said its first-run welcome.</summary>
+    public bool Welcomed { get; set; }
+
     public bool HasWindowBounds => WindowWidth > 0 && WindowHeight > 0;
 
     public void Clamp()
@@ -74,6 +84,7 @@ public sealed class AppSettings
 [JsonSerializable(typeof(Core.Editing.PageObject))]
 [JsonSerializable(typeof(List<int>))]
 [JsonSerializable(typeof(List<PenPreset>))]
+[JsonSerializable(typeof(List<Ink.OwnBrush>))]
 public sealed partial class AppJson : JsonSerializerContext;
 
 /// <summary>Colours picked by hand (a custom colour, or one taken from the page), newest first, kept between runs.</summary>
@@ -97,22 +108,56 @@ public static class RecentColors
     static List<int> Load() => _colors ??= SettingsStore.ReadJson(AppPaths.ColorsFile, AppJson.Default.ListInt32) ?? [];
 }
 
-/// <summary>The signature people sign with: kept on this computer only, in the data folder.</summary>
-/// <summary>A pen kept in one of the style bar's five slots: what kind, its colour, width and opacity.</summary>
-public sealed record PenPreset(Core.Editing.PenKind Kind, int Color, float Width, float Opacity);
+/// <summary>
+/// A pen kept in one of the five places of the pen case: what kind, its colour, the width in use and its opacity. Sheaf
+/// 2 adds which brush it is, its three widths and which is in use, and how it feels (each null for the brush's own),
+/// all left out of pens.json until set, so Sheaf 1.2 reads the same file.
+/// </summary>
+public sealed record PenPreset(Core.Editing.PenKind Kind, int Color, float Width, float Opacity)
+{
+    /// <summary>The brush's id (see <c>BrushSet</c>); null for the brush that stands for <see cref="Kind"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Brush { get; init; }
+
+    /// <summary>The pen's three widths, thinnest first; null for ones made from <see cref="Width"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float[]? Widths { get; init; }
+
+    /// <summary>Which of the three widths is in use.</summary>
+    public int WidthChoice { get; init; } = 1;
+
+    /// <summary>How much the line thins when the hand is fast, from 0 to 1; null for the brush's own.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float? Speed { get; init; }
+
+    /// <summary>How long the ends taper, as a share of the brush's own (0 to 2); null for the brush's own.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float? Taper { get; init; }
+
+    /// <summary>How much pressure changes the width, from 0 (not at all) to 1 (the brush's own); null for 1.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float? Pressure { get; init; }
+
+    /// <summary>How far the line trails the pen to steady it, in DIPs (0 to 12, Procreate's StreamLine); null for the brush's own.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float? Streamline { get; init; }
+}
 
 /// <summary>The five pens kept in pens.json, switched with the keys 1 to 5.</summary>
 public static class PenPresets
 {
     public const int Count = 5;
 
+    // Sheaf 2's case (Umer's pick from the mock-ups): a ballpoint, a fountain pen, a pencil, a highlighter and an ink
+    // brush. Sheaf 1.2 sees their kinds: pen, pen, pencil, highlighter, brush.
     public static IReadOnlyList<PenPreset> Usual { get; } =
     [
-        new(Core.Editing.PenKind.Pen, unchecked((int)0xFF111113), 1.5f, 1),
-        new(Core.Editing.PenKind.Pen, unchecked((int)0xFF2563EB), 1.5f, 1),
-        new(Core.Editing.PenKind.Pen, unchecked((int)0xFFDC2626), 1.5f, 1),
-        new(Core.Editing.PenKind.Pencil, unchecked((int)0xFF52525B), 1, 1),
-        new(Core.Editing.PenKind.Highlighter, unchecked((int)0xFFFACC15), 12, 0.4f),
+        new(Core.Editing.PenKind.Pen, unchecked((int)0xFF1F2A44), 1.5f, 1) { Brush = "ball" },
+        new(Core.Editing.PenKind.Pen, unchecked((int)0xFF1C3D8C), 1.6f, 1) { Brush = "fountain" },
+        new(Core.Editing.PenKind.Pencil, unchecked((int)0xFF52525B), 1, 1) { Brush = "pencil" },
+        // 3.5 points draws a band about one line of text high (a highlighter is drawn five times its width; 12 covered two lines).
+        new(Core.Editing.PenKind.Highlighter, unchecked((int)0xFFFACC15), 3.5f, 0.4f) { Brush = "highlighter" },
+        new(Core.Editing.PenKind.Brush, unchecked((int)0xFFB23A2E), 3, 1) { Brush = "inkbrush" },
     ];
 
     public static List<PenPreset> Load()

@@ -16,8 +16,14 @@ internal static class Program
         UseTextSize(args, sandbox >= 0);
         PlatformFiles.Current = new RecycleBin();
         AppDomain.CurrentDomain.UnhandledException += (_, e) => ActivityLog.Error("unhandled", e.ExceptionObject as Exception ?? new Exception("Unknown error"));
+        // Menus, lists and popovers open inside the window, as on Android: there the editor's frosted glass can show the
+        // page through them (a popup window of its own sees nothing behind it), and the inspector's pictures show them.
+        // The cost is that one can't reach past the window's edge.
+        _overlayPopups = true;
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
+
+    static bool _overlayPopups;
 
     // Kept so its change event keeps coming.
     static readonly Windows.UI.ViewManagement.UISettings SystemLook = new();
@@ -38,5 +44,6 @@ internal static class Program
         SystemLook.TextScaleFactorChanged += (look, _) => TextLook.Use(look.TextScaleFactor, TextLook.Bold);
     }
 
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>().UsePlatformDetect().LogToTrace();
+    public static AppBuilder BuildAvaloniaApp() =>
+        AppBuilder.Configure<App>().UsePlatformDetect().With(new Win32PlatformOptions { OverlayPopups = _overlayPopups }).LogToTrace();
 }

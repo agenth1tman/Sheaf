@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Before Android 12: the window shows the mark on charcoal until Sheaf has drawn its first frame. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+  <item android:drawable="@color/ic_launcher_background" />
+  <item android:width="160dp" android:height="160dp" android:gravity="center" android:drawable="@drawable/splash_mark" />
+</layer-list>

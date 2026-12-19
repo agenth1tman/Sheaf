@@ -35,10 +35,24 @@ public sealed class EditHistory
     /// <summary>Whether the oldest steps have been let go to stay within <see cref="Limit"/>.</summary>
     public bool IsFull => _undo.Count + _redo.Count >= Limit;
 
-    /// <summary>Keeps <paramref name="current"/> as an undo step before it changes.</summary>
-    public void Push(EditDocument current)
+    /// <summary>
+    /// Keeps <paramref name="current"/> as an undo step before it changes. Given the one <paramref name="page"/> about
+    /// to change, only that page is copied and the step shares the rest with the document: copying a whole notebook
+    /// full of ink for every stroke took 40 ms and 20 MB a step. Pages are changed in place, so the rule is that each
+    /// change of a page comes after a step naming it (or a whole copy, the default). Each page copied is also given to
+    /// the earlier steps still sharing it, in its place, as it was until now, before the page changes.
+    /// (Reading handwriting updates the words kept for search without a step; steps sharing the page see them too.)
+    /// </summary>
+    public void Push(EditDocument current, int page = -1)
     {
-        _undo.Add((current.Clone(), State));
+        EditDocument kept = page >= 0 && page < current.Pages.Count ? current.CloneSharing(page, current.Pages[page].Clone()) : current.Clone();
+        var copies = new Dictionary<PageEntry, PageEntry>(ReferenceEqualityComparer.Instance);
+        for (int i = 0; i < current.Pages.Count; i++)
+            if (!ReferenceEquals(current.Pages[i], kept.Pages[i])) copies[current.Pages[i]] = kept.Pages[i];
+        foreach (var (document, _) in _undo)
+            for (int i = 0; i < document.Pages.Count; i++)
+                if (copies.TryGetValue(document.Pages[i], out PageEntry? copy)) document.Pages[i] = copy;
+        _undo.Add((kept, State));
         if (_undo.Count > Limit) _undo.RemoveAt(0);
         _redo.Clear();
         State = ++_nextState;
@@ -128,11 +142,15 @@ public sealed class EditHistory
         if (pairs.Any(pair => (pair.First.Paper, pair.First.PaperSpacing, pair.First.PaperLines) != (pair.Second.Paper, pair.Second.PaperSpacing, pair.Second.PaperLines))) return "Paper Lines";
         if (!(before.Notebook?.Sections ?? []).SequenceEqual(after.Notebook?.Sections ?? [])) return "Sections";
 
-        var old = before.Pages.SelectMany(page => page.Objects).ToDictionary(item => item.Id);
-        var now = after.Pages.SelectMany(page => page.Objects).ToDictionary(item => item.Id);
+        // Pages both versions share (an undo step copies only the page it changes) can't differ: they are left out,
+        // so naming every step of a long notebook for the History list stays quick.
+        var differing = pairs.Where(pair => !ReferenceEquals(pair.First, pair.Second)).ToList();
+        var old = differing.SelectMany(pair => pair.First.Objects).GroupBy(item => item.Id).ToDictionary(g => g.Key, g => g.First());
+        var now = differing.SelectMany(pair => pair.Second.Objects).GroupBy(item => item.Id).ToDictionary(g => g.Key, g => g.First());
         var added = now.Values.Where(item => !old.ContainsKey(item.Id)).ToList();
         var removed = old.Values.Where(item => !now.ContainsKey(item.Id)).ToList();
-        string Name(PageObject item) => item.Kind == MarkKind.Text ? "Text" : Title(ToolStyles.Describe(item));
+        // A name someone gave a layer is kept as they wrote it.
+        string Name(PageObject item) => item.Name.Length > 0 ? item.Name : item.Kind == MarkKind.Text ? "Text" : Title(ToolStyles.Describe(item));
         string Several(List<PageObject> items) => items.Count == 1 ? Name(items[0]) : $"{items.Count} Objects";
         if (added.Any(item => item.Comment == "Lifted area")) return "Lifted an Area";
         if (added.Count > 0 && removed.Count == 0) return $"Added {Several(added)}";
@@ -147,11 +165,14 @@ public sealed class EditHistory
             if (first.Text != earlier.Text) return "Edited Text";
             if (first.Group != earlier.Group) return first.Group is null ? "Ungrouped" : "Grouped";
             if (first.Hidden != earlier.Hidden) return first.Hidden ? $"Hid {what}" : $"Showed {what}";
+            if (first.Locked != earlier.Locked) return first.Locked ? $"Locked {what}" : $"Unlocked {what}";
+            if (first.Rotation != earlier.Rotation) return $"Turned {what}";
+            if (first.Name != earlier.Name || first.GroupName != earlier.GroupName) return first.GroupName != earlier.GroupName ? "Named a Group" : $"Named {what}";
             if (first.Bounds.Size != earlier.Bounds.Size) return $"Resized {what}";
             if (first.Bounds != earlier.Bounds) return $"Moved {what}";
             return $"Restyled {what}";
         }
-        bool reordered = before.Pages.Zip(after.Pages).Any(pair => !pair.First.Objects.Select(item => item.Id).SequenceEqual(pair.Second.Objects.Select(item => item.Id)));
+        bool reordered = differing.Any(pair => !pair.First.Objects.Select(item => item.Id).SequenceEqual(pair.Second.Objects.Select(item => item.Id)));
         if (reordered) return "Arranged Objects";
         if (!before.FieldValues.OrderBy(pair => pair.Key).SequenceEqual(after.FieldValues.OrderBy(pair => pair.Key))) return "Filled In the Form";
         return "Change";
@@ -160,7 +181,7 @@ public sealed class EditHistory
     static bool Same(PageObject a, PageObject b) =>
         a.Bounds == b.Bounds && a.Text == b.Text && a.StrokeColor == b.StrokeColor && a.FillColor == b.FillColor && a.StrokeWidth == b.StrokeWidth
         && a.Opacity == b.Opacity && a.CornerRadius == b.CornerRadius && a.FontFamily == b.FontFamily && a.FontSize == b.FontSize && a.Bold == b.Bold
-        && a.Italic == b.Italic && a.Align == b.Align && a.Anchor == b.Anchor && a.Hidden == b.Hidden && a.Group == b.Group && a.Pen == b.Pen
+        && a.Italic == b.Italic && a.Align == b.Align && a.Anchor == b.Anchor && a.Hidden == b.Hidden && a.Locked == b.Locked && a.Rotation == b.Rotation && a.Name == b.Name && a.GroupName == b.GroupName && a.Group == b.Group && a.Pen == b.Pen
         && a.StartEnd == b.StartEnd && a.EndEnd == b.EndEnd && a.Sweep == b.Sweep && a.Kind == b.Kind && a.Comment == b.Comment
         && a.Cover == b.Cover && (a.ImageData?.Length ?? 0) == (b.ImageData?.Length ?? 0)
         && a.Strokes.Count == b.Strokes.Count && a.Strokes.Zip(b.Strokes).All(pair => pair.First.SequenceEqual(pair.Second));

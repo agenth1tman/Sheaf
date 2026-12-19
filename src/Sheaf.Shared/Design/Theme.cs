@@ -33,15 +33,18 @@ public static class Theme
 
     public static Palette Current { get; private set; } = Dark;
 
-    public static bool IsDark => Current == Dark;
+    public static bool IsDark { get; private set; } = true;
 
     public static event EventHandler? Changed;
 
-    public static void Use(ThemeMode mode)
+    public static void Use(ThemeMode mode) => Use(mode == ThemeMode.Light ? Light : Dark, mode);
+
+    /// <summary>Uses another set of colours, such as Sheaf 2.0's <see cref="Atelier"/>, for drawing that reads <see cref="Current"/>.</summary>
+    public static void Use(Palette palette, ThemeMode mode)
     {
-        Palette next = mode == ThemeMode.Light ? Light : Dark;
-        if (next == Current) return;
-        Current = next;
+        if (palette == Current && IsDark == (mode == ThemeMode.Dark)) return;
+        Current = palette;
+        IsDark = mode == ThemeMode.Dark;
         Changed?.Invoke(null, EventArgs.Empty);
     }
 

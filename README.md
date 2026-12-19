@@ -120,7 +120,8 @@ or stay on one row that scrolls sideways (Settings › Toolbars), fading from on
   Stroke Eraser removes whatever it touches. Neither touches text. Shift+click erases in a straight line.
 - **Hold to snap:** draw a shape and hold still for half a second. A wobbly loop becomes a circle; you also get a
   rectangle (straight or slanted), triangle, semicircle, pie, star (drawn round its points or in one go), heart,
-  straight line or curve, still in the pen you drew it with.
+  straight line or curve, still in the pen you drew it with. Handwriting stays handwriting when you pause in the
+  middle of a word, and if a pause did turn your stroke into a closed shape, carrying on writing turns it back.
 - **Shapes in any pen:** a rectangle can be drawn in pencil or crayon, and arrow heads match their line.
 
 ### Text
@@ -252,6 +253,114 @@ lines with chosen ends, curves through points (drag a point to bend one, tap a c
 Path Pen, Vertex Select (press Select again, twice, or D) and hold to snap. The Android app has been run on emulated
 phones and tablets, not yet on a real device.
 
+Sheaf Preview has a new ink engine. Each finger and pen is tracked on its own, so a hand resting on the screen while
+the pen writes draws nothing and doesn't scroll, and a pen landing takes over from a finger. Two fingers tapped
+together undo, three redo; any number of fingers pinch and pan, and a flicked page glides on. Before a pen has been
+used, fingers write (Settings turns that off); a second finger landing straight after the first turns the pair into
+a pinch instead. Lines are smoothed against jitter without rounding corners and drawn as smooth curves even from a
+60 Hz screen. What a frame has drawn stays where it is in the next (nothing is guessed ahead of the pen and taken
+back), so the line doesn't shiver at the pen as it is written. Streamline (in the pen's settings) lets a line trail
+the pen on a short string for calm strokes, each pen has its own pressure curve, and a mouse or finger writes at the
+width chosen.
+Widths are measured against an A4 page, so the widest pen on a newspaper-size PDF is as bold against its page as on
+A4. Only the new part of a stroke is drawn each frame. On Android this has been tried on an emulator, which draws in
+software at about ten frames a second; how quickly ink follows a real pen there hasn't been measured yet.
+
+Pages full of ink scroll, zoom and take new strokes quickly: each page in view is kept as a picture of its pixels,
+made in the background, so a frame no longer draws every stroke again (on a 50-page notebook of dense writing,
+scrolling went from about 8 frames a second to the screen's rate). While the zoom changes the page stretches for a
+moment and turns sharp as soon as it is ready. Undo keeps a copy of only the page an edit changes, so finishing a
+stroke on a long notebook no longer pauses. The Stroke Eraser takes a stroke where its ink is drawn, at each part's
+own width, so the air beside a thin, light or tapered end doesn't count and a quick sweep across a line still
+catches it. The lasso always draws a new loop, even when it starts on ink; what it chose moves as one picture, and
+resizing handwriting keeps its proportions from the corners (Shift lets the sides go their own ways) with the lines
+growing or shrinking with it. Hold to snap fits shapes more faithfully: a box drawn upright stays upright, a
+semicircle with a wobbly flat side is still a semicircle, and a line or a triangle's side within 4° of level or
+upright is made exactly so. Each pen in the pen case has its own Streamline as well as Thinner When Fast, Taper and
+Pressure. The page eases across as the page strip and the Style panel slide in and out.
+
+Sheaf Preview's editor has a calm bar across the top for the document (undo and redo, pages, adding a page, find, zoom,
+style and more) and a dock at the bottom for the hand's tools: select, the pen case, eraser, shapes, text and image.
+The pen case holds five pens drawn as pens in their own colour and kind; the chosen one rises out of the case. Tap a
+pen to pick it, tap it again for its settings (kind, three widths, colour, opacity, and how it feels), drag it sideways
+to move it in the case. Above the dock, a strip holds the tool's quick options (a pen's widths and colours, the
+eraser's two kinds, the shape and its colour). A tool's second tap opens all its options. The pens and brushes come
+in five sets, as in a painting app's library, each with a live stroke: **Writing** (Fountain Pen, Ballpoint,
+Fineliner, Pencil, Highlighter, Marker), **Inking** (Ink Brush, Brush Pen, Calligraphy), **Sketching** (6B Pencil,
+Charcoal, Crayon), **Painting** (Gouache, Watercolour) and **Airbrush** (Soft Airbrush, Spray). Lines come alive
+without pressure too: with a mouse or a finger a line is thinner where the hand moves fast, fuller where it slows and
+turns, and comes to a point at both ends, each pen by its own amount (a Fineliner not at all). With a pen, pressure and
+speed are mixed. Grainy and soft brushes (charcoal, crayon, airbrush, watercolour and the rest) go into the saved PDF
+as a 200 dpi picture of the stroke, so other apps show them as Sheaf does; Sheaf itself keeps them editable. Sheaf 1.2
+opens files with the new brushes: 1.2.4 and later draw them as Preview does; 1.2.3 and older draw each as the nearest
+of their nine pens (a charcoal line as crayon), keeping its thick and thin. **Brush Studio** (the sliders button in a
+pen's settings) has every setting of a brush, grouped (stroke, taper, speed and pressure, grain, edge), with a pad
+beside them to draw on (above them on a phone, a small window or with large text); changing a built-in brush makes
+your own copy of it, which the library lists with the others (the built-in one stays, and Reset goes back to it). A
+pen's settings also have any colour, through + and the colour picker; colours picked that way are kept for every pen.
+On a phone the top bar keeps the most used buttons, and the dock shows the chosen pen with a button that opens the
+whole case. Whenever the top bar is too narrow for its buttons (a narrow window, large text) the ones that don't fit
+move into More. On Android, menus are made for fingers: rows 44 high, and a submenu slides in place of its menu with
+Back at its top (Android's Back goes back a level too); on Windows submenus open beside their menu. Menus and
+popovers rise into place and sink away when closed. In the strip, the chosen option (Pointer, Lasso, Points, Hand;
+Precise, Whole Strokes) is marked by a pill that slides to the next choice, and can be dragged across the options
+and let go on the one you want. The page strip and the Style
+panel can be made wider by dragging their inner edge, and keep that width. With the Text tool, a tap away from the
+box you are typing in finishes it; the next tap starts a new one. Crayon is wax on paper: solid with flecks of paper
+showing through and a broken edge, the same whichever way the stroke runs. The dock, its strip and the floating bars
+are frosted glass: the page shows through them blurred, its colours lifted. The page strip and the Style panel float
+over the page as frosted cards, and the page fits in the room between them. The top bar is three frosted pills
+floating over the page (back and the document's name, the page, and the document's tools with Save), with the
+window's own buttons in a pill of their own on Windows; the gaps between them still drag the window. Over the page
+the pointer shows the tool in hand: a dot for a pen, a ring for the eraser, a cross for shapes and lines, the text
+cursor for text, a hand for moving the page. Popovers and menus over the page are frosted too. In the strip, the
+chosen option moves as Apple's segmented controls do: its leading end goes first and the pill gathers as it lands,
+it swells when held, follows the finger with rubber-band ends, and lights the option it will land on. In a text box,
+bold, italic, underline and colour (from the Style panel, or Ctrl+B, I and U) style the chosen words, or what is typed
+next when nothing is chosen, and show while typing; new text takes the style of the text it follows. The precise
+eraser has three sizes in its strip, and the pointer's ring shows how wide it rubs at the page's zoom. The page strip
+and the Style panel slide in from their sides and back out.
+
+Sheaf Preview has a new look, "Atelier": gallery white by day and charcoal by night, one brass accent, titles in
+Instrument Serif, continuous (Apple-style) corners, frosted glass, and motion that follows the finger and settles
+softly. Home shows notebooks as matte boards in artists' pigments (lamp black, ultramarine, burnt sienna, terre verte,
+bone, yellow ochre and others), their titles in italic, standing on a frosted ledge, with shelves as rows of spines and
+recent files as cards showing their first page. On a wide screen a frosted sidebar goes between Home, every notebook
+(from every shelf), Recent and each shelf, and search finds notebooks and files by name. On a phone the title is large,
+three covers stand on each ledge, and Open PDF and New Notebook float in a glass pill at the bottom. A notebook opens
+by its cover growing to fill the window as the page comes in, and closing it puts it back on the shelf. Dialogs and
+sheets (New Notebook, which shows the cover as it will look, questions, Settings) come up as frosted glass over a
+blurred screen; on a phone they come from the bottom and can be pulled down to close. The first time Sheaf opens with
+nothing in it, a welcome says what it is. It has its own app icon (three sheets bound by a brass band) and, on
+Android, a splash screen.
+
+It behaves as each platform does. On Windows: right-click the page or anything on it for a menu at the pointer (cut,
+copy, paste, duplicate, turn, style, delete; or paste, add or duplicate a page, paper, fit width), with the keyboard
+shortcuts shown; switches look like Windows 11's; covers lift under the pointer; Sheaf's own title bar keeps snapping
+and snap layouts. On Android and other touch screens: hold a finger on the page (where it wouldn't be writing: once
+a pen has been used, or with Select, Lasso or Hand) or on a cover for the same menus, made for fingers, with a tick
+felt in the hand; switches look like Android's; Back closes what is open. The selection, its handles and the lasso
+are in the accent. Going to a page from the strip, or to a page just added, glides there; the page strip can be
+flung and settles at its ends. When the window is too narrow for the page strip and the Style panel beside the page
+(a tablet held upright, a narrow window), the strip steps aside for the Style panel and comes back when there is
+room. Motion follows the system's "Animation effects" (Windows) or "Remove animations" (Android) setting.
+
+Sheaf Preview arranges as Sheaf does. Whatever is chosen has a round handle above it: drag it to turn the choice to
+any angle, Shift for 15° steps; near a right angle it settles onto it, and a small label shows the angle as it turns.
+Handles on the box's corners resize, and on its sides stretch one way (Shift keeps the shape at a corner); several
+objects resize together, each from its place in the box, turned shapes keeping their turn and text growing with them.
+**Arrange** in the selection bar and in the right-click or long-press menu brings forward or to the front, sends
+backward or to the back, aligns edges and middles (one object against its page), spaces three or more evenly across
+or down, groups and ungroups, locks and hides (Ctrl+G, Ctrl+Shift+G, Ctrl+] and Ctrl+[, with Shift to the front or
+back). **Layers** in the top bar (in More on a phone) opens a card with the page's layers, the top first, groups with
+their members under them: tap one to choose it, its eye hides or shows it, its padlock locks it, and drag it up or down
+(the others slide aside; let go among a group's members, it joins the group). Double-click or double-tap a layer to
+name it, and fold a group away with the arrow beside it. The card's **History** tab lists every
+step by name; tap one to go back or forward to it. The **Zoom** tool (Z, beside Hand) zooms in a step with a click,
+out with Alt or the right button, and smoothly by dragging right or left. With Vertex Select, the right-click or
+long-press menu adds a point where it was asked for on the outline, makes points smooth or corners, deletes them, and
+closes or opens the path (at the point picked).
+
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
 choose otherwise. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an
 exact copy of the layout and for older .doc, .xls and .ppt files. PDF to OneNote needs the OneNote desktop app (free
@@ -375,8 +484,8 @@ Other command-line options: `Sheaf.exe [files…] [--tool <id>]`, for example `-
 | `src/Sheaf.Core/Scanning`, `Ocr` | Page edges, straightening and filters; writing scans; OCR and the invisible text layer |
 | `src/Sheaf.Core/Pdf`, `Rendering`, `Office` | Page operations, taking text out for redaction (`TextRemover`), stamping, compression, encryption, pictures with Skia (`Pictures`), Office conversion (`Office/BuiltIn`: Sheaf's own Word, Excel, PowerPoint and PDF to Word converters), OneNote |
 | `src/Sheaf.Core/Services` | What each platform does its own way: drawing PDF pages, OCR, handwriting, system fonts (`PlatformServices`); the Windows versions are in `Services/Windows` |
-| `src/Sheaf.Shared` | What the apps share apart from their screens: settings, history, the notebook library, undo (`EditHistory`), page operations, saving and autosave, handwriting work, finding, editor geometry, what the Style panel offers (`Editing/StyleChoices`), the Path Pen, Vertex Select, curve points and hold to snap (`Editing/VectorEditing`), the Skia page painter (`Drawing/PageDrawing`), and the design values (palette, colour maths, icons, easing, shelf layout) |
-| `src/Sheaf.UI` | Sheaf Preview's screens in Avalonia, for Windows and Android: Home, the editor (`Editor/PageCanvas`), the Style panel (`Editor/StylePanel`), settings |
+| `src/Sheaf.Shared` | What the apps share apart from their screens: settings, history, the notebook library, undo (`EditHistory`), page operations, saving and autosave, handwriting work, finding, editor geometry, what the Style panel offers (`Editing/StyleChoices`), the Path Pen, Vertex Select, curve points and hold to snap (`Editing/VectorEditing`), arranging (align, order, groups, turning, the Layers and History lists: `Editing/Arranging`), the Skia page painter (`Drawing/PageDrawing`), and the design values (1.2's palette, Sheaf Preview's `Design/Atelier` colours, type, spacing and corners, motion springs and gestures, continuous corners, colour maths, icons, easing, shelf layout) |
+| `src/Sheaf.UI` | Sheaf Preview's screens in Avalonia, for Windows and Android: Home, the editor (`Editor/PageCanvas`), the Style panel (`Editor/StylePanel`), the Layers and History card (`Editor/LayersPanel`), settings; the theme and the motion layer (`Theme`, `Motion`), and its own controls (`Controls`: surfaces with continuous corners, the slider, platform-style switches, notebook covers and the ledge, the window's buttons); dialogs and sheets share `Views/Sheet` |
 | `src/Sheaf.Desktop`, `src/Sheaf.Android` | The two Sheaf Preview apps around `Sheaf.UI` (Android's PDF renderer and "Open with" are in `Sheaf.Android`) |
 | `src/Sheaf/Shell` | The window: custom title bar with tabs |
 | `src/Sheaf/Pages` | Home, Settings, batch tool tabs; `Document` (the editor: canvas, tool rail, style bar, pen tray, layers, page strip, panels) and `Scan` |
@@ -427,8 +536,20 @@ The file list, primary button, progress, cancel, result line and Recent files co
 - Sheaf Preview for Android has run on Android 14 emulators (a phone and a tablet), not on a real device: pen
   pressure, palm rejection with a real hand, a mouse on an Android tablet, and the speed of real hardware are
   untested.
-- In Sheaf Preview, opening or closing a path that is already drawn, and adding points from a menu, wait for its
-  right-click and long-press menu; a double tap on a point turns it smooth or back into a corner.
+- In Sheaf Preview, the new pens and brushes were tried with a mouse and with the test tool's simulated pen, not with a
+  real pen, a finger or on a real Android device. The sliding menus and Brush Studio's phone layout were tried on the
+  emulators, not on a real phone or tablet. Windows touch screens get the PC menus (submenus beside), and a finger
+  held on the page gives the PC context menu there. The glass is
+  frosted even with Windows' "Transparency effects" off. On Windows, menus and popovers open inside the window (so
+  they can be frosted), and can't reach past its edge.
+- Sheaf 1.2.3 and older, saving a file that has drawings made with Sheaf Preview's new brushes, keep the drawings but
+  turn them into the nearest of their own pens for good.
+- Sheaf Preview's Layers card closes when the page is touched (as a painting app's layers popover does), and lists
+  one page at a time; choosing several layers there at once (Ctrl or Shift) isn't in it yet.
+- Sheaf Preview's long-press menus, haptic tick and splash screen were tried on Android emulators, and its Windows
+  touch behaviour with the test tool's simulated finger, not on real touch hardware.
+- Sheaf Preview's own title bar on Windows was checked with Windows' hit-testing (which parts drag, which are
+  buttons, minimise, maximise and close), not yet by dragging and snapping with a real mouse.
 - While you type in a text box, a fraction shows as a raised top and a lowered bottom; it stacks on the page once you
   finish typing.
 
@@ -444,8 +565,8 @@ Sheaf is released under the [MIT License](LICENSE).
 Third-party parts, with their licences shipped in the `Licenses` folder next to `Sheaf.exe`
 (see [THIRD-PARTY-NOTICES](src/Sheaf.Core/Assets/Licenses/THIRD-PARTY-NOTICES.txt)):
 
-- **Geist** and **Geist Mono** by the Geist Project Authors, and **Sacramento** by Astigmatic, under the SIL Open
-  Font License 1.1. The embedded Geist copies carry a "Sheaf " prefix in their internal names so an installed Geist
+- **Geist** and **Geist Mono** by the Geist Project Authors, **Sacramento** by Astigmatic, and **Instrument Serif**
+  by the Instrument Serif Project Authors (Sheaf Preview's titles), under the SIL Open Font License 1.1. The embedded Geist copies carry a "Sheaf " prefix in their internal names so an installed Geist
   is never used instead; Sacramento is unmodified.
 - **PDFsharp** 6.2.4 (empira Software GmbH), MIT License. Versions 6.5.0 and later are AGPL-3.0, so the package is
   pinned; don't upgrade it without accepting that licence.

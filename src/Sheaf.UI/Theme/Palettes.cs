@@ -5,19 +5,28 @@ using Avalonia.Styling;
 namespace Sheaf.UI.Theme;
 
 /// <summary>
-/// Sheaf's colours (<see cref="Shared.Design.Theme"/>) as brushes the screens look up by name, such as
-/// <c>{DynamicResource Panel}</c>. Switching theme swaps them, and everything showing them repaints.
+/// Sheaf 2.0's colours (<see cref="Atelier"/>) as brushes the screens look up by name, such as
+/// <c>{DynamicResource Panel}</c>. Switching theme swaps them, and everything showing them repaints. Drawing that
+/// reads <see cref="Shared.Design.Theme.Current"/> (the selection on a page) gets the same colours.
 /// </summary>
 public static class Palettes
 {
     /// <summary>The theme changed; windows with their own frame follow it.</summary>
     public static event EventHandler? Changed;
 
+    /// <summary>How bright the theme keeps the blurred picture behind glass (<see cref="AtelierExtras.GlassDim"/>).</summary>
+    public static double GlassDim { get; private set; } = 1;
+
+    /// <summary>How much the theme's glass lifts the colours behind it (<see cref="AtelierExtras.GlassSaturation"/>).</summary>
+    public static double GlassSaturation { get; private set; } = 1.8;
+
     public static void Use(Application app, ThemeMode mode)
     {
-        Palette palette = mode == ThemeMode.Light ? Shared.Design.Theme.Light : Shared.Design.Theme.Dark;
+        Palette palette = Atelier.PaletteFor(mode);
+        AtelierExtras extras = Atelier.ExtrasFor(mode);
+        (GlassDim, GlassSaturation) = (extras.GlassDim, extras.GlassSaturation);
         app.RequestedThemeVariant = mode == ThemeMode.Light ? ThemeVariant.Light : ThemeVariant.Dark;
-        Shared.Design.Theme.Use(mode);
+        Shared.Design.Theme.Use(palette, mode);
         Set(app, "Chrome", palette.Chrome);
         Set(app, "Panel", palette.Panel);
         Set(app, "Raised", palette.Raised);
@@ -39,8 +48,19 @@ public static class Palettes
         Set(app, "DangerText", palette.DangerText);
         Set(app, "Success", palette.Success);
         Set(app, "Warning", palette.Warning);
-        // Fluent's own controls (text boxes, scroll bars) take the accent too.
+        // Glass, and denser glass for popovers and menus (the mock-ups' glass2: they open over the cards too, whose own
+        // content shouldn't read through them). Always frosted, whatever Windows' "Transparency effects" says: frosted
+        // glass is Sheaf's look.
+        Set(app, "Glass", extras.Glass);
+        Set(app, "GlassDense", Gdi.Color.FromArgb(0xDC, extras.Glass));
+        Set(app, "Shadow", extras.Shadow);
+        Set(app, "OnAccent", extras.OnAccent);
+        Set(app, "Ledge", extras.Ledge);
+        Set(app, "Focus", extras.Focus);
+        // Fluent's own controls (text boxes, scroll bars, menus) take the accent too.
         app.Resources["SystemAccentColor"] = ToColor(palette.Accent);
+        app.Resources["SystemAccentColorDark1"] = ToColor(palette.AccentHover);
+        app.Resources["SystemAccentColorLight1"] = ToColor(palette.AccentHover);
         Changed?.Invoke(null, EventArgs.Empty);
     }
 

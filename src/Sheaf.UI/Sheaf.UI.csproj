@@ -39,6 +39,8 @@
   <ItemGroup>
     <!-- The same Geist and Sacramento files the core writes PDFs with. -->
     <AvaloniaResource Include="..\Sheaf.Core\Assets\Fonts\*.ttf" Link="Assets\Fonts\%(Filename)%(Extension)" />
+    <!-- Instrument Serif for titles: the screens only, never written into PDFs. -->
+    <AvaloniaResource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
 
 </Project>

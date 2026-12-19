@@ -1,0 +1,308 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Sheaf.Shared;
+using Sheaf.Shared.Ink;
+using Sheaf.UI.Controls;
+using Sheaf.UI.Theme;
+
+namespace Sheaf.UI.Editor;
+
+/// <summary>
+/// A kept pen's own settings, opened in place above it by tapping the chosen pen again (phase 9l): its kind, a live
+/// preview, its three widths, colour, opacity and feel (how much it thins when fast, how long its ends taper, how much
+/// pressure matters), and More Brushes for the library. Changes go out as they are made; the panel updates in place,
+/// so a slider being dragged is never rebuilt under the finger.
+/// </summary>
+public sealed class PenSettings : UserControl
+{
+    const double Wide = 352;
+
+    static readonly string[] Kinds = ["fountain", "ball", "fineliner", "pencil", "highlighter", "marker"];
+
+    readonly TextBlock _title = new() { Classes = { "title" }, VerticalAlignment = VerticalAlignment.Center };
+    readonly Image _preview = new() { Height = 66, Width = Wide - 24, Stretch = Stretch.Uniform };
+    readonly StackPanel _kinds = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    readonly StackPanel _widths = new() { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+    readonly TextBlock _widthText = Label(""), _opacityText = Label(""), _speedText = Label(""), _taperText = Label(""), _pressureText = Label(""),
+        _streamlineText = Label("");
+    readonly CapsuleSlider _width = new() { Minimum = 0.25, Maximum = 24 }, _opacity = new() { Minimum = 0.05, Maximum = 1 };
+    readonly CapsuleSlider _speed = new() { Minimum = 0, Maximum = 1 }, _taper = new() { Minimum = 0, Maximum = 2 }, _pressure = new() { Minimum = 0, Maximum = 1 },
+        _streamline = new() { Minimum = 0, Maximum = KeptPens.MostStreamline };
+    readonly WrapPanel _colours = new() { Orientation = Orientation.Horizontal, ItemSpacing = 8, LineSpacing = 8 };
+    // Any colour, opened by +; a colour settled on joins the colours kept for every pen.
+    readonly ColourPicker _picker = new() { IsVisible = false };
+    PenPreset? _pen;
+    bool _showing;
+
+    public PenSettings()
+    {
+        var more = new Button { Classes = { "segment", "chosen" }, Content = "More Brushes", VerticalAlignment = VerticalAlignment.Center };
+        more.Click += (_, _) => LibraryRequested?.Invoke(this, EventArgs.Empty);
+        var studio = new Button { Classes = { "tool" }, Content = new Icon { Shape = "sliders", Width = 18, Height = 18, Foreground = Brushes.Gray }, VerticalAlignment = VerticalAlignment.Center };
+        ToolTip.SetTip(studio, "Brush Studio: every setting of this brush");
+        Avalonia.Automation.AutomationProperties.SetName(studio, "Brush Studio");
+        studio.Click += (_, _) => StudioRequested?.Invoke(this, EventArgs.Empty);
+        var head = new DockPanel { LastChildFill = false };
+        DockPanel.SetDock(more, Dock.Right);
+        DockPanel.SetDock(studio, Dock.Right);
+        head.Children.Add(_title);
+        head.Children.Add(more);
+        head.Children.Add(studio);
+
+        Content = new StackPanel
+        {
+            Width = Wide,
+            Spacing = 10,
+            Children =
+            {
+                head,
+                new Border { Background = Brushes.White, CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 2), Height = 70, Child = _preview },
+                _kinds,
+                Row("Width", _widthText),
+                new DockPanel { Children = { _widths, _width } },
+                Row("Colour", null),
+                _colours,
+                _picker,
+                Row("Opacity", _opacityText),
+                _opacity,
+                Row("Thinner When Fast", _speedText),
+                _speed,
+                Row("Taper", _taperText),
+                _taper,
+                Row("Pressure", _pressureText),
+                _pressure,
+                // How much the line trails the pen to steady it: none for writing pens, some for calm drawing strokes.
+                Row("Streamline", _streamlineText),
+                _streamline,
+            },
+        };
+        DockPanel.SetDock(_widths, Dock.Left);
+        _width.Margin = new Thickness(8, 0, 0, 0);
+        _width.ValueChanged += (_, e) => Slide(pen => KeptPens.WithWidth(pen, (float)Math.Round(e.NewValue * 4) / 4));
+        _opacity.ValueChanged += (_, e) => Slide(pen => pen with { Opacity = (float)Math.Round(e.NewValue, 2) });
+        _speed.ValueChanged += (_, e) => Slide(pen => pen with { Speed = (float)Math.Round(e.NewValue, 2) });
+        _taper.ValueChanged += (_, e) => Slide(pen => pen with { Taper = (float)Math.Round(e.NewValue, 2) });
+        _pressure.ValueChanged += (_, e) => Slide(pen => pen with { Pressure = (float)Math.Round(e.NewValue, 2) });
+        _streamline.ValueChanged += (_, e) => Slide(pen => pen with { Streamline = (float)Math.Round(e.NewValue, 1) });
+        _previewing.Tick += (_, _) =>
+        {
+            _previewing.Stop();
+            if (_pen is not null) Preview(_pen);
+        };
+        foreach (CapsuleSlider slider in new[] { _width, _opacity, _speed, _taper, _pressure, _streamline }) slider.MinHeight = 30;
+        _picker.Changed += (_, colour) => Change(pen => pen with { Color = colour.ToArgb() });
+        _picker.Finished += (_, colour) =>
+        {
+            RecentColors.Add(colour);
+            BuildColours(colour.ToArgb());
+        };
+        Avalonia.Automation.AutomationProperties.SetName(_width, "Width");
+        Avalonia.Automation.AutomationProperties.SetName(_opacity, "Opacity");
+        Avalonia.Automation.AutomationProperties.SetName(_speed, "Thinner When Fast");
+        Avalonia.Automation.AutomationProperties.SetName(_taper, "Taper");
+        Avalonia.Automation.AutomationProperties.SetName(_pressure, "Pressure");
+        Avalonia.Automation.AutomationProperties.SetName(_streamline, "Streamline");
+    }
+
+    /// <summary>A change to the pen, as it is made.</summary>
+    public event EventHandler<Func<PenPreset, PenPreset>>? Changed;
+
+    /// <summary>
+    /// A change made by a slider being dragged, up to once a frame: the pen should write with it at once, and show this
+    /// panel again (<see cref="Show"/>) only once the slider rests. Rebuilding the panel and its preview every step was
+    /// what made these sliders lag.
+    /// </summary>
+    public event EventHandler<Func<PenPreset, PenPreset>>? Sliding;
+
+    // The preview stroke follows a drag at most this often: drawing it is the costly part.
+    readonly Avalonia.Threading.DispatcherTimer _previewing = new() { Interval = TimeSpan.FromMilliseconds(60) };
+
+    /// <summary>More Brushes was pressed: open the library.</summary>
+    public event EventHandler? LibraryRequested;
+
+    /// <summary>Brush Studio was pressed: open every setting of the pen's brush.</summary>
+    public event EventHandler? StudioRequested;
+
+    static TextBlock Label(string text) => new() { Text = text, Classes = { "caps" }, VerticalAlignment = VerticalAlignment.Center };
+
+    static DockPanel Row(string name, TextBlock? value)
+    {
+        var row = new DockPanel { LastChildFill = false };
+        // Section labels are small capitals, as Atelier's labels are.
+        var label = Label(name.ToUpperInvariant());
+        row.Children.Add(label);
+        if (value is not null)
+        {
+            DockPanel.SetDock(value, Dock.Right);
+            row.Children.Add(value);
+        }
+        return row;
+    }
+
+    void Change(Func<PenPreset, PenPreset> change)
+    {
+        if (_showing || _pen is null) return;
+        Changed?.Invoke(this, change);
+    }
+
+    void Slide(Func<PenPreset, PenPreset> change)
+    {
+        if (_showing || _pen is null) return;
+        _pen = change(_pen);
+        ShowValues(_pen);
+        if (!_previewing.IsEnabled) _previewing.Start();
+        Sliding?.Invoke(this, change);
+    }
+
+    int _previewTicket;
+
+    /// <summary>
+    /// Draws the preview stroke: at once when the panel shows a pen, else on a worker thread (it takes 4 to 8 ms, which
+    /// would hold up a slider being dragged), keeping only the latest.
+    /// </summary>
+    async void Preview(PenPreset pen, bool now = false)
+    {
+        int ticket = ++_previewTicket;
+        double scale = Math.Max(1, TopLevel.GetTopLevel(this)?.RenderScaling ?? 2), width = _preview.Width, height = _preview.Height;
+        if (now)
+        {
+            _preview.Source = BrushPreview.Render(pen, width, height, scale);
+            return;
+        }
+        try
+        {
+            Avalonia.Media.Imaging.Bitmap picture = await Task.Run(() => BrushPreview.Render(pen, width, height, scale));
+            if (ticket == _previewTicket) _preview.Source = picture;
+            else picture.Dispose();
+        }
+        catch (Exception ex)
+        {
+            ActivityLog.Error("pen preview", ex);
+        }
+    }
+
+    /// <summary>The numbers beside the sliders.</summary>
+    void ShowValues(PenPreset pen)
+    {
+        InkFeel feel = KeptPens.FeelOf(pen);
+        _widthText.Text = $"{pen.Width:0.##} pt";
+        _opacityText.Text = $"{Math.Round(pen.Opacity * 100)} %";
+        _streamlineText.Text = $"{Math.Round(feel.Stabiliser / KeptPens.MostStreamline * 100)} %";
+        _speedText.Text = $"{Math.Round((pen.Speed ?? feel.Dynamics.Speed) * 100)} %";
+        _taperText.Text = $"{Math.Round((pen.Taper ?? 1) * 100)} %";
+        _pressureText.Text = $"{Math.Round((pen.Pressure ?? 1) * 100)} %";
+    }
+
+    /// <summary>Shows a pen: built the first time, updated in place after.</summary>
+    public void Show(PenPreset pen)
+    {
+        bool kindChanged = _pen is null || KeptPens.BrushOf(_pen).Id != KeptPens.BrushOf(pen).Id || _pen.Color != pen.Color;
+        _pen = pen;
+        _showing = true;
+        BrushInfo brush = KeptPens.BrushOf(pen);
+        InkFeel feel = KeptPens.FeelOf(pen);
+        _title.Text = brush.Name;
+        _previewing.Stop();
+        Preview(pen, now: true);
+        if (kindChanged) BuildKinds(brush.BasedOn, pen);
+        BuildWidths(pen);
+        if (kindChanged || _colours.Children.Count == 0) BuildColours(pen.Color);
+        _width.Maximum = Math.Max(24, pen.Width);
+        if (Math.Abs(_width.Value - pen.Width) > 0.01) _width.Value = pen.Width;
+        if (Math.Abs(_opacity.Value - pen.Opacity) > 0.005) _opacity.Value = pen.Opacity;
+        double speed = pen.Speed ?? feel.Dynamics.Speed, taper = pen.Taper ?? 1, pressure = pen.Pressure ?? 1;
+        if (Math.Abs(_speed.Value - speed) > 0.005) _speed.Value = speed;
+        if (Math.Abs(_taper.Value - taper) > 0.005) _taper.Value = taper;
+        if (Math.Abs(_pressure.Value - pressure) > 0.005) _pressure.Value = pressure;
+        if (Math.Abs(_streamline.Value - feel.Stabiliser) > 0.05) _streamline.Value = feel.Stabiliser;
+        ShowValues(pen);
+        _showing = false;
+    }
+
+    void BuildKinds(string current, PenPreset pen)
+    {
+        _kinds.Children.Clear();
+        foreach (string id in Kinds)
+        {
+            BrushInfo brush = BrushSet.Find(id)!;
+            var button = new Button
+            {
+                Classes = { "segment" },
+                Width = (Wide - 10) / Kinds.Length,
+                Padding = new Thickness(0, 4),
+                Content = new StackPanel
+                {
+                    Spacing = 2,
+                    Children =
+                    {
+                        new PenIcon { Art = PenArt.ArtOf(id), Ink = Palettes.ToColor(pen.Color), Width = 18, Height = 44, HorizontalAlignment = HorizontalAlignment.Center },
+                        new TextBlock { Text = brush.Name.Replace(" Pen", ""), FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis },
+                    },
+                },
+            };
+            button.Classes.Set("chosen", id == current);
+            ToolTip.SetTip(button, brush.Name);
+            Avalonia.Automation.AutomationProperties.SetName(button, brush.Name);
+            button.Click += (_, _) => Change(p => KeptPens.WithBrush(p, brush));
+            _kinds.Children.Add(button);
+        }
+    }
+
+    void BuildWidths(PenPreset pen)
+    {
+        _widths.Children.Clear();
+        float[] widths = KeptPens.WidthsOf(pen);
+        for (int i = 0; i < 3; i++)
+        {
+            int choice = i;
+            double size = new[] { 4.0, 7, 11 }[i];
+            var dot = new Button { Classes = { "dot" }, Content = new Ellipse { Width = size, Height = size, Fill = new SolidColorBrush(Palettes.ToColor(pen.Color)) } };
+            dot.Classes.Set("chosen", KeptPens.ChoiceOf(pen) == i);
+            string name = $"Width {i + 1}: {widths[i]:0.##} pt";
+            ToolTip.SetTip(dot, name);
+            Avalonia.Automation.AutomationProperties.SetName(dot, name);
+            dot.Click += (_, _) => Change(p => KeptPens.WithWidthChoice(p, choice));
+            _widths.Children.Add(dot);
+        }
+    }
+
+    void BuildColours(int current)
+    {
+        _colours.Children.Clear();
+        string[] names = Shared.Design.Theme.InkColorNames;
+        for (int i = 0; i < Shared.Design.Theme.InkColors.Length; i++)
+        {
+            int argb = Shared.Design.Theme.InkColors[i].ToArgb();
+            var swatch = new Button { Classes = { "swatch" }, Background = new SolidColorBrush(Palettes.ToColor(argb)) };
+            swatch.Classes.Set("chosen", (argb & 0xFFFFFF) == (current & 0xFFFFFF));
+            ToolTip.SetTip(swatch, names[i]);
+            Avalonia.Automation.AutomationProperties.SetName(swatch, names[i]);
+            swatch.Click += (_, _) => Change(p => p with { Color = argb });
+            _colours.Children.Add(swatch);
+        }
+        int[] inks = [.. Shared.Design.Theme.InkColors.Select(c => c.ToArgb())];
+        foreach (System.Drawing.Color kept in RecentColors.All.Where(c => !inks.Contains(c.ToArgb())))
+        {
+            int argb = kept.ToArgb();
+            var swatch = new Button { Classes = { "swatch" }, Background = new SolidColorBrush(Palettes.ToColor(argb)) };
+            swatch.Classes.Set("chosen", (argb & 0xFFFFFF) == (current & 0xFFFFFF));
+            string name = $"Colour #{argb & 0xFFFFFF:X6}";
+            ToolTip.SetTip(swatch, name);
+            Avalonia.Automation.AutomationProperties.SetName(swatch, name);
+            swatch.Click += (_, _) => Change(p => p with { Color = argb });
+            _colours.Children.Add(swatch);
+        }
+        var more = new Button { Classes = { "swatch", "more" }, Content = new Icon { Shape = "plus", Width = 14, Height = 14, Foreground = Brushes.Gray } };
+        ToolTip.SetTip(more, "Any Colour");
+        Avalonia.Automation.AutomationProperties.SetName(more, "Any Colour");
+        more.Click += (_, _) =>
+        {
+            _picker.Value = System.Drawing.Color.FromArgb(current);
+            _picker.IsVisible = !_picker.IsVisible;
+        };
+        _colours.Children.Add(more);
+    }
+}

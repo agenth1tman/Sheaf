@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <!-- Android 12 and later draw the splash themselves: the mark on charcoal, then Sheaf's first frame. -->
+  <style name="Theme.Sheaf" parent="Theme.AppCompat.NoActionBar">
+    <item name="android:windowBackground">@color/ic_launcher_background</item>
+    <item name="android:windowSplashScreenBackground">@color/ic_launcher_background</item>
+    <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_mark</item>
+  </style>
+</resources>

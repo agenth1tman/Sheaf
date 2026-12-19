@@ -296,7 +296,7 @@ public readonly record struct StyleMove(double Value, object? Session);
 public sealed class StyleSlider : StackPanel
 {
     readonly TextBlock _value = new() { Classes = { "secondary" }, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
-    readonly Slider _slider = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0) };
+    readonly CapsuleSlider _slider = new() { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0) };
     readonly Func<double, string> _format;
     readonly Func<double, int, double> _step;
     readonly object _buttons = new();

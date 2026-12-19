@@ -13,6 +13,11 @@ public sealed class MainWindow : Window
         Title = AppPaths.IsSandbox ? "Sheaf (sandbox)" : "Sheaf";
         MinWidth = 360;
         MinHeight = 480;
+        // Sheaf draws its own title bar (its top bars, with Controls/WindowButtons); Windows keeps the border,
+        // the shadow, resizing and snapping.
+        ExtendClientAreaToDecorationsHint = true;
+        ExtendClientAreaTitleBarHeightHint = 40;
+        WindowDecorations = WindowDecorations.BorderOnly;
         Content = new MainView();
         AppSettings settings = App.Settings;
         if (settings.HasWindowBounds)

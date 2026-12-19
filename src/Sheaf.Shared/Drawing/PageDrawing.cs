@@ -83,6 +83,49 @@ public static class PageDrawing
         return recorder.EndRecording();
     }
 
+    /// <summary>
+    /// A page with the given objects (already chosen and in order), as a picture in page points: it never reads the
+    /// page's own list, so it can be made on another thread while the list is changed.
+    /// </summary>
+    public static SKPicture Record(PageEntry entry, SKImage? page, IReadOnlyList<PageObject> objects)
+    {
+        var bounds = new SKRect(0, 0, entry.Width, entry.Height);
+        using var recorder = new SKPictureRecorder();
+        SKCanvas canvas = recorder.BeginRecording(bounds);
+        FillPaper(canvas, entry, bounds);
+        if (page is not null)
+        {
+            canvas.Save();
+            Mirror(canvas, entry);
+            canvas.DrawImage(page, bounds, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+            canvas.Restore();
+        }
+        foreach (PageObject item in objects) DrawObject(canvas, item);
+        return recorder.EndRecording();
+    }
+
+    /// <summary>
+    /// Some of a page's objects as a picture in page points, drawn as the page's own picture draws them: what was just
+    /// added to a page, to draw over its earlier picture until the whole page is drawn again.
+    /// </summary>
+    public static SKPicture RecordObjects(PageEntry entry, IEnumerable<PageObject> items)
+    {
+        using var recorder = new SKPictureRecorder();
+        SKCanvas canvas = recorder.BeginRecording(new SKRect(0, 0, entry.Width, entry.Height));
+        foreach (PageObject item in items) DrawObject(canvas, item);
+        return recorder.EndRecording();
+    }
+
+    /// <summary>One picture drawn over another, as a picture of the same bounds: made without drawing either again.</summary>
+    public static SKPicture Over(SKPicture under, SKPicture over)
+    {
+        using var recorder = new SKPictureRecorder();
+        SKCanvas canvas = recorder.BeginRecording(under.CullRect);
+        canvas.DrawPicture(under);
+        canvas.DrawPicture(over);
+        return recorder.EndRecording();
+    }
+
     /// <summary>One object as a picture in page points: the stroke being drawn, or what is being moved.</summary>
     public static SKPicture RecordLive(IEnumerable<PageObject> items, SKRect bounds)
     {
@@ -189,7 +232,10 @@ public static class PageDrawing
     public static void DrawLive(SKCanvas canvas, PageObject item)
     {
         if (item.Kind == MarkKind.Ink && item.Rotation == 0 && !item.IsCropped && item.Erased.Count == 0)
-            DrawPieces(canvas, item, ShapeGeometry.InkPieces(item, item.Strokes, item.Pressures));
+        {
+            if (BrushPainter.Paints(item)) BrushPainter.Paint(canvas, item);
+            else DrawPieces(canvas, item, ShapeGeometry.InkPieces(item, item.Strokes, item.Pressures));
+        }
         else DrawObject(canvas, item);
     }
 
@@ -241,7 +287,8 @@ public static class PageDrawing
                 }
                 break;
             case var _ when ShapeGeometry.IsLine(item.Kind): DrawLine(canvas, item); break;
-            case MarkKind.Ink: DrawPieces(canvas, item, InkPiecesOf(item)); break;
+            case MarkKind.Ink when BrushPainter.Paints(item): BrushPainter.PaintKept(canvas, item); break;
+            case MarkKind.Ink: DrawInk(canvas, item, InkPiecesOf(item)); break;
             case MarkKind.Image: DrawImage(canvas, item, rect); break;
             case MarkKind.Highlight:
                 using (var paint = new SKPaint { Color = WithAlpha(item.StrokeColor, item.Opacity * HighlightAlpha) }) canvas.DrawRect(rect, paint);
@@ -354,14 +401,32 @@ public static class PageDrawing
         return joined;
     }
 
-    /// <summary>Pen strokes as the saved PDF draws them, in the passes their pen makes.</summary>
-    public static void DrawPieces(SKCanvas canvas, PageObject item, List<InkPiece> pieces)
+    /// <summary>
+    /// A drawing; one in a see-through solid pen is drawn at full strength inside a layer of its transparency, so the
+    /// round ends of its pieces (one a point where pressure varies) don't darken where they overlap.
+    /// </summary>
+    static void DrawInk(SKCanvas canvas, PageObject item, List<InkPiece> pieces)
     {
+        if (item.Opacity >= 1 || pieces.Count < 2 || pieces.Any(piece => piece.Alpha < 1))
+        {
+            DrawPieces(canvas, item, pieces);
+            return;
+        }
+        using (var layer = new SKPaint { Color = SKColors.White.WithAlpha((byte)Math.Round(Math.Clamp(item.Opacity, 0, 1) * 255)) })
+            canvas.SaveLayer(layer);
+        DrawPieces(canvas, item, pieces, opacity: 1);
+        canvas.Restore();
+    }
+
+    /// <summary>Pen strokes as the saved PDF draws them, in the passes their pen makes; <paramref name="opacity"/> in place of the object's own.</summary>
+    public static void DrawPieces(SKCanvas canvas, PageObject item, List<InkPiece> pieces, float? opacity = null)
+    {
+        float strength = opacity ?? item.Opacity;
         using var pen = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeJoin = SKStrokeJoin.Round };
         using var path = new SKPath();
         foreach (InkPiece piece in pieces)
         {
-            pen.Color = WithAlpha(item.StrokeColor, item.Opacity * piece.Alpha);
+            pen.Color = WithAlpha(item.StrokeColor, strength * piece.Alpha);
             pen.StrokeCap = piece.Square ? SKStrokeCap.Square : SKStrokeCap.Round;
             pen.StrokeWidth = piece.Width;
             if (piece.Points.Length == 2)
