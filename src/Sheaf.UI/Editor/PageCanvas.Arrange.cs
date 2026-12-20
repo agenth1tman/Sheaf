@@ -29,12 +29,13 @@ public sealed partial class PageCanvas
 
     /// <summary>
     /// Where the turn handle's knob is, and where its stem meets the box: above the box's middle, or below it when the
-    /// box is too near the top of the view for the knob to show there.
+    /// box is too near the top of the view for the knob to show there (under the top bar's pills it couldn't be
+    /// pressed: the pill took the press).
     /// </summary>
     (Point Knob, Point Stem)? TurnKnob()
     {
         if (!HasTurnHandle || SelectionBox() is not { } rect) return null;
-        bool below = rect.Top - KnobReach - KnobRadius < 4 && rect.Bottom + KnobReach + KnobRadius < Bounds.Height;
+        bool below = rect.Top - KnobReach - KnobRadius < _insets.Top + 4 && rect.Bottom + KnobReach + KnobRadius < Bounds.Height - _insets.Bottom;
         double x = rect.Center.X;
         return below ? (new Point(x, rect.Bottom + KnobReach), new Point(x, rect.Bottom)) : (new Point(x, rect.Top - KnobReach), new Point(x, rect.Top));
     }

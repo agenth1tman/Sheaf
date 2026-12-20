@@ -838,29 +838,49 @@ public partial class EditorView
     void ShowPenSettings(int slot)
     {
         UsePreset(slot);
-        var settings = new PenSettings();
+        // One panel, made the first time and kept: made afresh at every opening, its controls were built and templated
+        // again in the frame the popover appeared, which held its rise up.
+        if (_penPanel is null)
+        {
+            var made = new PenSettings();
+            made.Changed += (_, change) => ChangePreset(change);
+            made.Sliding += (_, change) =>
+            {
+                ChangePenInHand(change(_presets[_preset]));
+                StyleRestSoon();
+            };
+            made.LibraryRequested += (_, _) =>
+            {
+                _penFlyout?.Hide();
+                ShowLibrary();
+            };
+            made.StudioRequested += (_, _) =>
+            {
+                _penFlyout?.Hide();
+                ShowStudio();
+            };
+            _penPanel = made;
+        }
+        PenSettings settings = _penPanel;
+        // Opened again while the last popover still sinks away: it gives the panel up.
+        if (settings.Parent is ScrollViewer held) held.Content = null;
         settings.Show(_presets[_preset]);
-        settings.Changed += (_, change) => ChangePreset(change);
-        settings.Sliding += (_, change) =>
-        {
-            ChangePenInHand(change(_presets[_preset]));
-            StyleRestSoon();
-        };
         var flyout = PenFlyout(settings, Case);
-        settings.LibraryRequested += (_, _) =>
+        flyout.Closed += (_, _) =>
         {
-            flyout.Hide();
-            ShowLibrary();
+            _penSettings = null;
+            if (_penFlyout == flyout) _penFlyout = null;
+            // Let the panel go from this popover, so the next one can hold it.
+            if (flyout.Content is ScrollViewer wrap) wrap.Content = null;
+            flyout.Content = null;
         };
-        settings.StudioRequested += (_, _) =>
-        {
-            flyout.Hide();
-            ShowStudio();
-        };
-        flyout.Closed += (_, _) => _penSettings = null;
         _penSettings = settings;
+        _penFlyout = flyout;
         flyout.ShowAt(Case);
     }
+
+    PenSettings? _penPanel;
+    Flyout? _penFlyout;
 
     /// <summary>The brush library: picking a brush puts it in the chosen pen's place.</summary>
     void ShowLibrary()

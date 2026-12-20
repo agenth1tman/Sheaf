@@ -679,8 +679,13 @@ public sealed partial class PageCanvas : Control
             for (int i = 0; i < _pages.Count && i < _document.Pages.Count; i++)
             {
                 Rect shown = Shown(i);
-                if (shown.Bottom < -reach || shown.Top > Bounds.Height + reach || !_pictures.TryGetValue(_document.Pages[i], out var kept)) continue;
-                pages.Add((kept.Picture, PageToCanvas(i)));
+                if (shown.Bottom < -reach || shown.Top > Bounds.Height + reach) continue;
+                // A page whose picture is still being made shows its paper behind the glass too: left out, the glass
+                // showed the dark desk there, black boxes under the dock while scrolling onto new pages.
+                PageEntry entry = _document.Pages[i];
+                SKPicture picture = _pictures.TryGetValue(entry, out var kept) ? kept.Picture
+                    : _paper.TryGetValue(entry, out var paper) ? paper.Picture : Paper(entry, null);
+                pages.Add((picture, PageToCanvas(i)));
                 if (first < 0) first = i;
                 last = i;
             }

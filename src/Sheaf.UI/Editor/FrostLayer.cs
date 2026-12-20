@@ -50,7 +50,6 @@ public sealed class FrostLayer : Control
     // The page the picture is pinned to, where it was on the canvas when painted, and the pages it shows.
     int _anchor = -1, _first = -1, _last = -1;
     SKMatrix _anchorPlace;
-    SKColor _empty;
     bool _painting, _again, _stale;
 
     public FrostLayer()
@@ -149,7 +148,6 @@ public sealed class FrostLayer : Control
                 _frost = fresh;
                 _region = region;
                 (_anchor, _anchorPlace, _first, _last) = (first, anchorPlace, first, last);
-                _empty = new SKColor((byte)(background.Red * dim), (byte)(background.Green * dim), (byte)(background.Blue * dim));
                 InvalidateVisual();
             }
             if (_again)
@@ -238,20 +236,68 @@ public sealed class FrostLayer : Control
             target = moved.MapRect(_region);
             stretch = target.Width / Math.Max(1, _region.Width);
         }
-        // Past what the picture holds, zoomed well away from it, or showing pages it lacks: a fresh one now, while this
-        // one carries on standing in.
+        // Nearly past what the picture holds, zoomed well away from it, or showing pages it lacks: a fresh one now,
+        // while this one carries on standing in. Asked for half its reach early: asked for only once a bar had gone
+        // past its edge, a quick scroll showed the dark desk at the dock's foot until the fresh one came.
         var (first, last) = _canvas.PagesInView();
         bool lacking = first >= 0 && (_first < 0 || first < _first || last > _last);
         var shown = new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height);
-        bool past = glass.Any(g => SKRect.Intersect(g.Rect, shown) is { IsEmpty: false } seen && !target.Contains(seen));
+        bool past = glass.Any(g => SKRect.Intersect(g.Rect, shown) is { IsEmpty: false } seen && !target.Contains(SKRect.Inflate(seen, Reach / 2, Reach / 2)));
         if (lacking || Math.Abs(stretch - 1) > MostStretch || past) RenewNow();
         Color shadow = Application.Current?.Resources.TryGetResource("ShadowColor", null, out object? found) == true && found is Color c ? c : Colors.Black;
         // With transparency off the bars are solid: only their shadows are drawn here.
-        context.Custom(new FrostDrawing(new Rect(Bounds.Size), _frost, target, glass, new SKColor(shadow.R, shadow.G, shadow.B), _empty));
+        context.Custom(new FrostDrawing(new Rect(Bounds.Size), _frost, target, glass, new SKColor(shadow.R, shadow.G, shadow.B)));
+    }
+
+    // Each bar's shadows drawn once as pixels, by its size (to 8 DIPs; drawn stretched to the exact size) and kept:
+    // blurring two shadows for every bar at every frame (a popover growing in draws them all again) cost the render
+    // thread about 2 ms a frame. Not disposed when let go: a picture of the window may still be drawing one.
+    static readonly Dictionary<(int W, int H, int Radius, int Scale, uint Colour, GRContext? Gpu), SKImage> Shadows = [];
+    const float ShadowMargin = 40;
+
+    static SKImage? ShadowOf(SKRect rect, float radius, float scale, SKColor colour, GRContext? gpu)
+    {
+        int w = Math.Max(8, (int)MathF.Ceiling(rect.Width / 8) * 8), h = Math.Max(8, (int)MathF.Ceiling(rect.Height / 8) * 8);
+        var key = (w, h, (int)MathF.Round(radius), (int)MathF.Round(scale * 100), (uint)colour, gpu);
+        lock (Shadows)
+        {
+            if (Shadows.TryGetValue(key, out SKImage? kept)) return kept;
+            if (Shadows.Count > 64) Shadows.Clear();
+            var info = new SKImageInfo((int)MathF.Ceiling((w + 2 * ShadowMargin) * scale), (int)MathF.Ceiling((h + 2 * ShadowMargin) * scale),
+                SKColorType.Rgba8888, SKAlphaType.Premul);
+            using SKSurface? surface = SKSurface.Create(info);
+            if (surface is null) return null;
+            SKCanvas canvas = surface.Canvas;
+            canvas.Clear(SKColors.Transparent);
+            canvas.Scale(scale);
+            canvas.Translate(ShadowMargin, ShadowMargin);
+            var shape = new SKRect(0, 0, w, h);
+            // The mock-ups' shadow: a wide soft one well below, and a tight one close under.
+            using (var wide = new SKPaint { Color = colour.WithAlpha(72), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 10) })
+            using (var low = new SKRoundRect(SKRect.Inflate(shape, -10, -10), Math.Max(0, radius - 10)))
+            {
+                low.Offset(0, 10);
+                canvas.DrawRoundRect(low, wide);
+            }
+            using (var close = new SKPaint { Color = colour.WithAlpha(31), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 2.5f) })
+            using (var under = new SKRoundRect(SKRect.Inflate(shape, -2, -2), Math.Max(0, radius - 2)))
+            {
+                under.Offset(0, 2);
+                canvas.DrawRoundRect(under, close);
+            }
+            SKImage made = surface.Snapshot();
+            // Kept on the graphics card when there is one, so it isn't sent there again at every frame.
+            if (gpu is not null && made.ToTextureImage(gpu) is { } texture)
+            {
+                made.Dispose();
+                made = texture;
+            }
+            return Shadows[key] = made;
+        }
     }
 
     /// <summary>The glass drawn on the render thread: shadows outside each bar's shape, the frosted page inside it.</summary>
-    sealed class FrostDrawing(Rect bounds, SKImage? frost, SKRect target, List<(SKRect Rect, float Radius, float Alpha)> glass, SKColor shadow, SKColor empty)
+    sealed class FrostDrawing(Rect bounds, SKImage? frost, SKRect target, List<(SKRect Rect, float Radius, float Alpha)> glass, SKColor shadow)
         : ICustomDrawOperation
     {
         public Rect Bounds { get; } = bounds;
@@ -270,39 +316,32 @@ public sealed class FrostLayer : Control
             using ISkiaSharpApiLease lease = feature.Lease();
             SKCanvas canvas = lease.SkCanvas;
             var sampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None);
-            // The mock-ups' shadow: a wide soft one well below, and a tight one close under.
-            using var wide = new SKPaint { Color = shadow.WithAlpha(72), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 10) };
-            using var close = new SKPaint { Color = shadow.WithAlpha(31), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 2.5f) };
+            float scale = Math.Max(1, canvas.TotalMatrix.ScaleX);
             using var fade = new SKPaint();
             foreach ((SKRect rect, float radius, float alpha) in glass)
             {
                 using var shape = new SKRoundRect(rect, radius);
-                wide.Color = shadow.WithAlpha((byte)(72 * alpha));
-                close.Color = shadow.WithAlpha((byte)(31 * alpha));
                 fade.Color = SKColors.White.WithAlpha((byte)(255 * alpha));
-                canvas.Save();
-                // Shadows only outside the bar, so the see-through glass isn't darkened by its own shadow.
-                canvas.ClipRoundRect(shape, SKClipOperation.Difference, antialias: true);
-                using (var low = new SKRoundRect(SKRect.Inflate(rect, -10, -10), Math.Max(0, radius - 10)))
+                // Shadows only outside the bar, so the see-through glass isn't darkened by its own shadow. Under glass
+                // at full strength the frosted page drawn next covers the shadow's inside anyway (it is opaque), so
+                // only a bar fading in or out, or a solid one, needs it cut away: a clip per bar at every frame.
+                bool covered = frost is not null && alpha >= 0.99f;
+                if (!covered)
                 {
-                    low.Offset(0, 10);
-                    canvas.DrawRoundRect(low, wide);
+                    canvas.Save();
+                    canvas.ClipRoundRect(shape, SKClipOperation.Difference, antialias: true);
                 }
-                using (var under = new SKRoundRect(SKRect.Inflate(rect, -2, -2), Math.Max(0, radius - 2)))
-                {
-                    under.Offset(0, 2);
-                    canvas.DrawRoundRect(under, close);
-                }
-                canvas.Restore();
+                if (ShadowOf(rect, radius, scale, shadow, lease.GrContext) is { } kept)
+                    canvas.DrawImage(kept, SKRect.Inflate(rect, ShadowMargin, ShadowMargin), sampling, fade);
+                if (!covered) canvas.Restore();
                 if (frost is null) continue;
-                canvas.Save();
-                canvas.ClipRoundRect(shape, SKClipOperation.Intersect, antialias: true);
-                // Where a fast fling has gone past the picture, the frosted desk until the fresh one comes, not a hole.
-                if (!target.Contains(rect))
-                    using (var desk = new SKPaint { Color = empty.WithAlpha((byte)(255 * alpha)) })
-                        canvas.DrawRect(rect, desk);
-                canvas.DrawImage(frost, target, sampling, fade);
-                canvas.Restore();
+                // The frosted page as the fill of the bar's shape, not drawn through a clip. Past the picture's edge (a
+                // quick scroll ahead of the fresh one) its edge runs on, blurred as it is, rather than the dark desk
+                // showing as black boxes under the dock.
+                using var page = frost.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling,
+                    SKMatrix.CreateScaleTranslation(target.Width / frost.Width, target.Height / frost.Height, target.Left, target.Top));
+                using var fill = new SKPaint { Shader = page, IsAntialias = true, Color = SKColors.White.WithAlpha((byte)(255 * alpha)) };
+                canvas.DrawRoundRect(shape, fill);
             }
         }
     }

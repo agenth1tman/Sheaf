@@ -26,6 +26,9 @@ public sealed class PageRaster
     /// <summary>How many pixels of pages out of view are kept, for scrolling back: about six A4 pages at fit width (64 MB).</summary>
     const long KeptOutOfView = 16_000_000;
 
+    /// <summary>The most drawing steps something turned by hand may take to be drawn itself each frame (a few hundred strokes).</summary>
+    const int ExactMost = 3000;
+
     /// <summary>How long the zoom holds still before pages are painted sharp at it.</summary>
     static readonly TimeSpan Steady = TimeSpan.FromMilliseconds(90);
 
@@ -100,7 +103,10 @@ public sealed class PageRaster
     /// a picture of what was added: until this picture's own pixels are painted, the earlier pixels are drawn with the
     /// addition on top, which costs a stroke rather than the whole page.
     /// </remarks>
-    public void Draw(SKCanvas canvas, SKPicture picture, SKMatrix place, (SKPicture Old, SKPicture Added)? before = null)
+    /// <param name="exact">Something turned or stretched by hand: pixels made at another angle or size are not
+    /// stretched to fit (turned with it, its lines went jagged until it was let go), but the picture is drawn itself
+    /// when it isn't too much to draw each frame, and smoothed more when it is.</param>
+    public void Draw(SKCanvas canvas, SKPicture picture, SKMatrix place, (SKPicture Old, SKPicture Added)? before = null, bool exact = false)
     {
         if (before is { } earlier) _before[picture] = earlier;
         SKMatrix total = canvas.TotalMatrix.PreConcat(place);
@@ -150,11 +156,16 @@ public sealed class PageRaster
             canvas.Restore();
             return;
         }
+        if (exact && picture.ApproximateOperationCount <= ExactMost)
+        {
+            DrawPicture(canvas, picture, place);
+            return;
+        }
         // Pixels made for another zoom, stretched to fit: page points to those pixels, then on through this frame's matrix.
         if (!entry.ImageKey.Matrix.TryInvert(out SKMatrix back)) return;
         canvas.Save();
         canvas.SetMatrix(total.PreConcat(back).PreConcat(SKMatrix.CreateTranslation(entry.Origin.X, entry.Origin.Y)));
-        canvas.DrawImage(entry.Image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+        canvas.DrawImage(entry.Image, 0, 0, exact ? new SKSamplingOptions(SKCubicResampler.Mitchell) : new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
         canvas.Restore();
     }
 

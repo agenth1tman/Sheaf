@@ -71,7 +71,7 @@ public sealed class PagesDrawing(Rect bounds, SKColor background, IReadOnlyList<
             if (!stroke.Shadow.IsEmpty)
                 using (var lifted = new SKPaint { Color = new SKColor(0, 0, 0, 80), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 9) })
                     canvas.DrawRect(SKRect.Create(stroke.Shadow.Left, stroke.Shadow.Top + 5, stroke.Shadow.Width, stroke.Shadow.Height), lifted);
-            if (liveAsPixels && pixels is not null) pixels.Draw(canvas, stroke.Picture, stroke.Place);
+            if (liveAsPixels && pixels is not null) pixels.Draw(canvas, stroke.Picture, stroke.Place, exact: true);
             else
             {
                 canvas.Save();
