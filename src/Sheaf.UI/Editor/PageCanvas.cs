@@ -15,7 +15,7 @@ namespace Sheaf.UI.Editor;
 
 /// <summary>
 /// The document as one column of pages, for writing on with a pen, a finger or a mouse. Pages are drawn as pictures
-/// made once per change (<see cref="PageDrawing.Record(PageEntry, SKImage?, Func{PageObject, bool}?)"/>), so scrolling, zooming and writing only replay them.
+/// made once per change (<see cref="PageDrawing.Record(PageEntry, SKImage?, Func{PageObject, bool}?, IReadOnlyList{DrawnField}?)"/>), so scrolling, zooming and writing only replay them.
 /// One finger or the mouse wheel scrolls, two fingers pinch to zoom; a pen always writes, and fingers write too
 /// until a pen has been used (then they only scroll, so a resting palm draws nothing).
 /// </summary>
@@ -73,9 +73,9 @@ public sealed partial class PageCanvas : Control
             SKPicture added = PageDrawing.RecordObjects(entry, objects[old.Objects.Length..]);
             if (old.Depth < MostNested)
                 return new Kept(version, image, PageDrawing.Over(old.Picture, added), objects, (old.Picture, added), old.Depth + 1);
-            return new Kept(version, image, PageDrawing.Record(entry, image, item => !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item)), objects, (old.Picture, added));
+            return new Kept(version, image, PageDrawing.Record(entry, image, item => !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item), FieldsDrawn(entry)), objects, (old.Picture, added));
         }
-        return new Kept(version, image, PageDrawing.Record(entry, image, item => !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item)), objects);
+        return new Kept(version, image, PageDrawing.Record(entry, image, item => !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item), FieldsDrawn(entry)), objects);
     }
     readonly Dictionary<PageEntry, long> _versions = new(ReferenceEqualityComparer.Instance);
     long _nextVersion;
@@ -213,7 +213,8 @@ public sealed partial class PageCanvas : Control
         }
         // What to draw is chosen here, on the UI thread; only the drawing goes to the worker.
         PageObject[] objects = [.. entry.Objects.Where(item => !item.Hidden && !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item))];
-        Task<Kept> task = Task.Run(() => new Kept(version, image, PageDrawing.Record(entry, image, objects), objects));
+        IReadOnlyList<DrawnField>? fields = FieldsDrawn(entry);
+        Task<Kept> task = Task.Run(() => new Kept(version, image, PageDrawing.Record(entry, image, objects, fields), objects));
         task.ContinueWith(_ => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
             InvalidateVisual();
@@ -631,6 +632,7 @@ public sealed partial class PageCanvas : Control
                 }
             }
         }
+        live ??= MarkingPicture();
         (int, long)? inkInput = null;
         if (_gesture == Gesture.Writing && InkTiming.Enabled)
         {
@@ -648,6 +650,7 @@ public sealed partial class PageCanvas : Control
         context.Custom(new PagesDrawing(new Rect(Bounds.Size), background, placed, live, Wet(), inkInput, _raster, timed: true, liveAsPixels));
         DrawNextSheet(context);
         DrawFound(context);
+        DrawFieldTints(context);
         if (Tool == EditTool.VertexSelect) DrawPoints(context);
         else DrawSelection(context);
         DrawPenPath(context);
@@ -747,8 +750,8 @@ public sealed partial class PageCanvas : Control
         }
         context.DrawRectangle(SelectionFill, SelectionPen, rect, 4, 4);
         // Corner and side handles to resize with, and the turn handle; bigger for fingers. A line or curve has handles
-        // on its points instead. Locked things have none.
-        if (_selection.All(item => item.Locked)) return;
+        // on its points instead. Locked things and notes have none.
+        if (HandleFree) return;
         if (LineHandles() is { } points)
         {
             DrawLineHandles(context, points);
@@ -896,6 +899,8 @@ public sealed partial class PageCanvas : Control
         Turning, Zooming,
         // A stroke following the ruler, protractor or compass.
         Guided,
+        // Comment and Fill & Sign: marking words, putting something down with a tap, a field tapped.
+        Marking, Placing, FieldTap,
     }
 
     // Which pointer does what: the one that owns the tool, the fingers that pan and pinch, a resting hand.
@@ -986,7 +991,11 @@ public sealed partial class PageCanvas : Control
         if (DeskMoved(e, point.Position)) return;
         FollowLongPress(e, point.Position);
         _keys = e.KeyModifiers;
-        if (e.Pointer.Type == PointerType.Mouse && _gesture == Gesture.None && !point.Properties.IsLeftButtonPressed) HoverHandles(point.Position);
+        if (e.Pointer.Type == PointerType.Mouse && _gesture == Gesture.None && !point.Properties.IsLeftButtonPressed)
+        {
+            HoverHandles(point.Position);
+            HoverField(point.Position);
+        }
         if (_gesture == Gesture.Panning && e.Pointer.Type == PointerType.Mouse)
         {
             ScrollBy(_panFrom.X - point.Position.X, _panFrom.Y - point.Position.Y);
@@ -1074,6 +1083,7 @@ public sealed partial class PageCanvas : Control
                 case RouteKind.NavigateEnd: StartGlide(ev.SpeedX, ev.SpeedY); break;
                 case RouteKind.Tap when ev.Fingers == 2: UndoRequested?.Invoke(this, EventArgs.Empty); break;
                 case RouteKind.Tap when ev.Fingers == 3: RedoRequested?.Invoke(this, EventArgs.Empty); break;
+                case RouteKind.Tap when ev.Fingers == 1: FingerTapped(new Point(ev.CentreX, ev.CentreY)); break;
             }
     }
 
@@ -1090,6 +1100,7 @@ public sealed partial class PageCanvas : Control
             PenUsed?.Invoke(this, EventArgs.Empty);
         }
         bool shift = _keys.HasFlag(KeyModifiers.Shift);
+        if (!s.Eraser && StartFieldTap(page, at, finger: s.Kind == PointerKind.Touch)) return;
         if (s.Eraser || Tool is EditTool.EraseArea or EditTool.EraseStroke) StartErasing(page, at, whole: Tool == EditTool.EraseStroke && !s.Eraser);
         else if (Tool == EditTool.Zoom) StartZooming(position);
         else if (Tool is EditTool.Select or EditTool.Lasso)
@@ -1111,6 +1122,8 @@ public sealed partial class PageCanvas : Control
         {
             if (!StartLineHandle(position, _pressClicks)) StartCreating(page, at);
         }
+        else if (TextMarking.IsMarkTool(Tool)) StartMarking(page, at);
+        else if (PlacesOnTap(Tool)) StartPlacing(page, at);
         else if (!StartGuided(page, s)) StartWriting(page, s);
     }
 
@@ -1174,6 +1187,12 @@ public sealed partial class PageCanvas : Control
             case Gesture.Guided:
                 Guide(position);
                 break;
+            case Gesture.Marking:
+                UpdateMarking(ToPagePoint(_livePage, position));
+                break;
+            case Gesture.Placing:
+                _placeAt = ToPagePoint(_livePage, position);
+                break;
         }
     }
 
@@ -1195,6 +1214,9 @@ public sealed partial class PageCanvas : Control
             case Gesture.Turning: FinishTurning(); break;
             case Gesture.Zooming: FinishZooming(); break;
             case Gesture.Guided: FinishGuided(); break;
+            case Gesture.Marking: FinishMarking(); break;
+            case Gesture.Placing: FinishPlacing(); break;
+            case Gesture.FieldTap: FinishFieldTap(); break;
         }
         _gesture = Gesture.None;
     }
@@ -1281,7 +1303,11 @@ public sealed partial class PageCanvas : Control
                 _deskLabel = null;
                 InvalidateVisual();
                 break;
-            case Gesture.PlacingText or Gesture.PenHandle or Gesture.Zooming or Gesture.None:
+            case Gesture.Marking:
+                _marks.Clear();
+                InvalidateVisual();
+                break;
+            case Gesture.PlacingText or Gesture.PenHandle or Gesture.Zooming or Gesture.None or Gesture.Placing or Gesture.FieldTap:
                 break;
             default:
                 ToolReleased();
@@ -1613,6 +1639,12 @@ public sealed partial class PageCanvas : Control
             _loop.Add(at);
             _livePage = page;
             _gesture = Gesture.Choosing;
+            return;
+        }
+        // A double tap on a note or a mark opens its comment.
+        if (clicks >= 2 && Comments.HolderOf(_selection) is { } commented)
+        {
+            CommentAsked?.Invoke(this, (page, commented));
             return;
         }
         // A double tap on a text box types into it.

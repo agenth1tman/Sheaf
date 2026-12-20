@@ -13,12 +13,16 @@ using Sheaf.UI.Theme;
 
 namespace Sheaf.UI.Editor;
 
+/// <summary>Which tab of the Layers card shows.</summary>
+public enum LayersTab { Layers, History, Comments }
+
 /// <summary>
-/// The Layers list and the History list, as two tabs of one frosted card from the top bar. Layers: the objects of the
+/// The Layers list, the History list and the Comments list, as tabs of one frosted card from the top bar. Layers: the objects of the
 /// page in view, top first, groups as headings with their members under them; a tap chooses on the page, the eye
 /// hides or shows, the lock locks; a row held and dragged lifts, follows the finger while the others slide aside, and
 /// settles into its new place (into a group when let go among its members). History: every step by name, the one
-/// shown marked; a tap goes back or forward to it.
+/// shown marked; a tap goes back or forward to it. Comments: every note and mark of the document with its comment,
+/// page by page; a tap goes there and chooses it.
 /// </summary>
 public sealed class LayersPanel : UserControl
 {
@@ -28,10 +32,13 @@ public sealed class LayersPanel : UserControl
     readonly StackPanel _rows = new();
     readonly ScrollViewer _scroller;
     readonly TextBlock _caption = new() { Classes = { "caps" }, Margin = new Thickness(4, 0, 0, 6) };
-    readonly Button _layersTab, _historyTab;
-    bool _showingHistory;
+    readonly Button _layersTab, _historyTab, _commentsTab;
+    LayersTab _tab;
     int _page = -1;
     List<LayerRow> _layers = [];
+
+    /// <summary>A row of the Comments list was tapped twice: its comment is to be written.</summary>
+    public event EventHandler<CommentRow>? CommentChosen;
 
     /// <summary>A row of the History list was tapped: the document goes to that version.</summary>
     public event EventHandler<int>? StepChosen;
@@ -41,14 +48,15 @@ public sealed class LayersPanel : UserControl
 
     double RowHeight => _touch ? 48 : 38;
 
-    public LayersPanel(PageCanvas canvas, Func<(EditHistory, EditDocument)?> history, bool touch, double width, double maxHeight)
+    public LayersPanel(PageCanvas canvas, Func<(EditHistory, EditDocument)?> history, bool touch, double width, double maxHeight, LayersTab tab = LayersTab.Layers)
     {
         _canvas = canvas;
         _history = history;
         _touch = touch;
-        _layersTab = Tab("Layers", "layers", () => Show(history: false));
-        _historyTab = Tab("History", "history", () => Show(history: true));
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _layersTab, _historyTab } };
+        _layersTab = Tab("Layers", "layers", () => Show(LayersTab.Layers));
+        _historyTab = Tab("History", "history", () => Show(LayersTab.History));
+        _commentsTab = Tab("Comments", "comment", () => Show(LayersTab.Comments));
+        var tabs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _layersTab, _historyTab, _commentsTab } };
         _scroller = new ScrollViewer
         {
             Content = _rows,
@@ -71,7 +79,7 @@ public sealed class LayersPanel : UserControl
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         // The card keeps the keyboard's focus itself, so Esc still closes it after a row it held was made afresh.
         Focusable = true;
-        Show(history: false);
+        Show(tab);
     }
 
     /// <summary>Builds the rows again after something done in the card, keeping the focus in it.</summary>
@@ -103,12 +111,13 @@ public sealed class LayersPanel : UserControl
         return button;
     }
 
-    /// <summary>Shows the Layers tab or the History tab.</summary>
-    public void Show(bool history)
+    /// <summary>Shows one of the card's tabs.</summary>
+    public void Show(LayersTab tab)
     {
-        _showingHistory = history;
-        _layersTab.Classes.Set("chosen", !history);
-        _historyTab.Classes.Set("chosen", history);
+        _tab = tab;
+        _layersTab.Classes.Set("chosen", tab == LayersTab.Layers);
+        _historyTab.Classes.Set("chosen", tab == LayersTab.History);
+        _commentsTab.Classes.Set("chosen", tab == LayersTab.Comments);
         Refresh();
     }
 
@@ -116,8 +125,12 @@ public sealed class LayersPanel : UserControl
     public void Refresh()
     {
         if (_dragging is not null || _renaming is not null) return;
-        if (_showingHistory) ShowHistory();
-        else ShowLayers();
+        switch (_tab)
+        {
+            case LayersTab.History: ShowHistory(); break;
+            case LayersTab.Comments: ShowComments(); break;
+            default: ShowLayers(); break;
+        }
     }
 
     // Layers --------------------------------------------------------------------------------------------------------
@@ -486,5 +499,61 @@ public sealed class LayersPanel : UserControl
         }
         // The step shown now in view, as the newest steps are at the bottom of a long list.
         if (shown is not null) Avalonia.Threading.Dispatcher.UIThread.Post(() => shown.BringIntoView(), Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    // Comments ------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Every note and mark of the document, page by page, each with its comment (or what it is) and a swatch of its
+    /// colour; a tap goes to it and chooses it, a second tap writes its comment.
+    /// </summary>
+    void ShowComments()
+    {
+        _rows.Children.Clear();
+        EditDocument? document = _canvas.Document;
+        if (document is null) return;
+        List<CommentRow> rows = Comments.Rows(document, _canvas.WordsOf);
+        _caption.Text = rows.Count == 0 ? "COMMENTS" : rows.Count == 1 ? "1 COMMENT" : $"{rows.Count} COMMENTS";
+        if (rows.Count == 0)
+        {
+            _rows.Children.Add(new TextBlock { Text = "No comments yet. In Comment mode, highlight, underline or strike through words, or put a note anywhere.", Classes = { "small", "secondary" }, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 8) });
+            return;
+        }
+        foreach (CommentRow comment in rows)
+        {
+            var swatch = new Border { Width = 10, Height = 10, CornerRadius = new CornerRadius(3), VerticalAlignment = VerticalAlignment.Center, Background = new SolidColorBrush(Palettes.ToColor(comment.Item.StrokeColor | unchecked((int)0xFF000000))) };
+            var icon = new Icon { Shape = ToolStyles.IconOf(comment.Item), Width = 16, Height = 16, Foreground = Brushes.Gray, VerticalAlignment = VerticalAlignment.Center };
+            var title = new TextBlock { Text = comment.Title, TextTrimming = TextTrimming.CharacterEllipsis };
+            var detail = new TextBlock { Text = comment.Detail, Classes = { "small", "secondary" }, TextTrimming = TextTrimming.CharacterEllipsis };
+            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { title, detail } };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"), ColumnSpacing = 10, Margin = new Thickness(10, 0), Children = { swatch, icon, words } };
+            Grid.SetColumn(icon, 1);
+            Grid.SetColumn(words, 2);
+            bool chosen = _canvas.Selection.Contains(comment.Item);
+            var row = new Button
+            {
+                Classes = { "row" },
+                Content = grid,
+                Height = _touch ? 58 : 48,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                Background = chosen ? Resource("AccentSoft") : Brushes.Transparent,
+            };
+            Avalonia.Automation.AutomationProperties.SetName(row, $"{comment.Title}, {comment.Detail}");
+            row.Click += (_, _) =>
+            {
+                // Chosen already: a second tap writes its comment.
+                if (_canvas.Selection.Contains(comment.Item))
+                {
+                    CommentChosen?.Invoke(this, comment);
+                    return;
+                }
+                List<PageObject> members = comment.Item.Group is { } group ? [.. document.Pages[comment.Page].Objects.Where(item => item.Group == group)] : [comment.Item];
+                _canvas.ChooseObjects(comment.Page, members);
+                _canvas.Reveal(comment.Page, comment.Item.Bounds);
+                Again();
+            };
+            _rows.Children.Add(row);
+        }
     }
 }

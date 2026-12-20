@@ -59,6 +59,7 @@ public partial class EditorView
         };
         EraserTool.Classes.Set("chosen", tool is EditTool.EraseArea or EditTool.EraseStroke);
         EraserIcon.Shape = _erasing == EditTool.EraseStroke ? "eraser-stroke" : "eraser";
+        ChooseModeTool(tool);
         ShowCase();
         BuildQuickStrip();
         SyncStyle();
@@ -87,7 +88,7 @@ public partial class EditorView
     readonly Avalonia.Threading.DispatcherTimer _pillRest = new() { Interval = TimeSpan.FromMilliseconds(70) };
 
     /// <summary>The strip's options that are one choice among several (a tool's modes), in order along the strip.</summary>
-    List<(Button Button, Rect Rect)> Choices() => _stripKind is not ("select" or "eraser") ? [] :
+    List<(Button Button, Rect Rect)> Choices() => _stripKind is not ("select" or "eraser" or "mark" or "check") ? [] :
         [.. QuickItems.Children.OfType<Button>().Where(b => b.Classes.Contains("segment"))
             .Select(b => (b, StripPill.RectOf(b))).Where(c => c.Item2 is not null).Select(c => (c.b, c.Item2!.Value)).OrderBy(c => c.Item2.X)];
 
@@ -331,16 +332,29 @@ public partial class EditorView
     /// The Layers and History card, dropping from the top bar as its other popovers do (from More when the bar has no
     /// room for its button). Like a drawing app's layers popover it closes when the page is touched.
     /// </summary>
-    void ShowLayers(Control under)
+    void ShowLayers(Control under, LayersTab tab = LayersTab.Layers, bool fromDock = false)
     {
         if (_document is null) return;
         bool touch = _room == WidthClass.Compact || OperatingSystem.IsAndroid();
         // The popover's padding and edge are 34 across; on a phone it takes the screen's width less a margin each side.
         double width = _room == WidthClass.Compact ? Math.Max(240, Bounds.Width - 24 - 34) : 300;
-        var panel = new LayersPanel(Canvas, () => _document is null ? null : (_versions, _document), touch, width, Bounds.Height - 140);
-        var flyout = new Flyout { Content = panel, Placement = PlacementMode.BottomEdgeAlignedRight, FlyoutPresenterClasses = { "pen" } };
-        Rise(flyout, () => panel.FindAncestorOfType<FlyoutPresenter>(), fromBottom: false);
+        // From the dock (the Comments list in Comment mode) it rises above it, as the pen's popovers do.
+        double room = fromDock ? PenRoom().Height : Bounds.Height - 140;
+        var panel = new LayersPanel(Canvas, () => _document is null ? null : (_versions, _document), touch, width, room, tab);
+        var flyout = new Flyout
+        {
+            Content = panel,
+            Placement = fromDock ? PlacementMode.Top : PlacementMode.BottomEdgeAlignedRight,
+            VerticalOffset = fromDock ? AboveStrip(under) : 0,
+            FlyoutPresenterClasses = { "pen" },
+        };
+        Rise(flyout, () => panel.FindAncestorOfType<FlyoutPresenter>(), fromBottom: fromDock);
         panel.StepChosen += (_, step) => GoToStep(step);
+        panel.CommentChosen += (_, row) =>
+        {
+            flyout.Hide();
+            ShowComment(row.Page, row.Item);
+        };
         panel.Escaped += (_, _) => flyout.Hide();
         flyout.Closed += (_, _) => { if (_layers == panel) _layers = null; };
         _layers = panel;
@@ -409,6 +423,9 @@ public partial class EditorView
                         }, Off: locked),
                         new MenuChoice("Insert Equation…", "equation", false, () => _ = AskEquationAsync(), Off: locked),
                     ]
+                    : Array.Empty<MenuChoice>()),
+                .. (Comments.HolderOf(Canvas.Selection) is { } commented
+                    ? [new MenuChoice(commented.Kind == Core.Editing.MarkKind.Note ? "Edit Note…" : "Comment…", "comment", false, () => ShowComment(Canvas.SelectionPage, commented))]
                     : Array.Empty<MenuChoice>()),
                 new("Style", "paint", false, () => ShowStyle(true)),
                 new("Delete", "trash", false, Canvas.DeleteSelection, Keys: "Delete", Off: locked),
@@ -604,7 +621,10 @@ public partial class EditorView
             ]));
         if (!ZoomButton.IsVisible) spare.Add(new("Zoom", "search", Sub: ZoomChoices()));
         if (!StyleButton.IsVisible) spare.Add(new("Style", "paint", StyleOpen, () => ShowStyle(!StyleOpen)));
-        if (!LayersButton.IsVisible) spare.Add(new("Layers and History", "layers", false, () => ShowLayers(MoreButton)));
+        if (!LayersButton.IsVisible) spare.Add(new("Layers and History", "layers", false, () => ShowLayers(MoreButton, _mode == DocumentMode.Comment ? LayersTab.Comments : LayersTab.Layers)));
+        // On a phone the dock has no room for Image: it is here.
+        if (!PictureButton.IsVisible && _mode == DocumentMode.Edit)
+            spare.Add(new("Insert Picture", "image", Sub: [new("Picture From a File…", "image", false, () => _ = InsertPicturesAsync()), new("Paste Picture", "copy", false, () => _ = PasteAsync())]));
         if (spare.Count > 0) spare.Add(new("-"));
         ShowMenu(MoreButton,
         [
@@ -962,7 +982,7 @@ public partial class EditorView
         // Another of the same tool's modes: the strip stays as it is and only the choice moves, so the pill slides and
         // the labels fade across rather than the strip being made afresh under it.
         string kind = StripKindOf(tool);
-        if (kind == _builtKind && kind is "select" or "eraser" && items.Count > 0)
+        if (kind == _builtKind && kind is "select" or "eraser" or "mark" or "check" && items.Count > 0)
         {
             foreach (Button segment in items.OfType<Button>().Where(b => b.Tag is EditTool))
                 segment.Classes.Set("chosen", (EditTool)segment.Tag! == tool);
@@ -977,7 +997,8 @@ public partial class EditorView
         _builtPen = penStrip;
         _builtKind = kind;
         items.Clear();
-        if (tool == EditTool.Draw && _presets.Count > 0)
+        if (BuildModeStrip(items, tool)) { }
+        else if (tool == EditTool.Draw && _presets.Count > 0)
         {
             PenPreset pen = _presets[_preset];
             float[] widths = KeptPens.WidthsOf(pen);
@@ -1007,8 +1028,12 @@ public partial class EditorView
             // Five modes don't fit a phone's width with their names: there they show as icons, named in their tips.
             bool named = _room != WidthClass.Compact;
             items.Add(Segment("Pointer", "select", tool == EditTool.Select, () => Choose(EditTool.Select), named, EditTool.Select));
-            items.Add(Segment("Lasso", "lasso", tool == EditTool.Lasso, () => Choose(EditTool.Lasso), named, EditTool.Lasso));
-            items.Add(Segment("Points", "vertex-select", tool == EditTool.VertexSelect, () => Choose(EditTool.VertexSelect), named, EditTool.VertexSelect));
+            // Filling in a form needs only the pointer and moving the view; the lasso and points are for drawings.
+            if (_mode != DocumentMode.Sign)
+            {
+                items.Add(Segment("Lasso", "lasso", tool == EditTool.Lasso, () => Choose(EditTool.Lasso), named, EditTool.Lasso));
+                items.Add(Segment("Points", "vertex-select", tool == EditTool.VertexSelect, () => Choose(EditTool.VertexSelect), named, EditTool.VertexSelect));
+            }
             items.Add(Segment("Hand", "hand", tool == EditTool.Hand, () => Choose(EditTool.Hand), named, EditTool.Hand));
             items.Add(Segment("Zoom", "zoom-in", tool == EditTool.Zoom, () => Choose(EditTool.Zoom), named, EditTool.Zoom));
         }
@@ -1125,6 +1150,11 @@ public partial class EditorView
         EditTool.EraseArea or EditTool.EraseStroke => "eraser",
         EditTool.Text => "text",
         var t when IsSelecting(t) || MovesView(t) => "select",
+        var t when TextMarking.IsMarkTool(t) => "mark",
+        EditTool.Check or EditTool.Cross => "check",
+        EditTool.Note => "note",
+        EditTool.Signature => "signature",
+        EditTool.Date => "date",
         _ => "shape",
     };
 

@@ -79,6 +79,9 @@ public class EditingTests
         var values = FormFields.Read(result).ToDictionary(field => field.Name, field => field.Value);
         Assert.Equal("Ada Lovelace", values["Name"]);
         Assert.Equal("true", values["Agree"]);
+        // The form's "on" look for the box was empty: a tick is drawn in it, so readers show it ticked.
+        PdfDictionary box = Enumerable.Range(0, result.Pages[0].Annotations.Count).Select(i => (PdfDictionary)result.Pages[0].Annotations[i]).Single(a => a.Elements.GetString("/T") == "Agree");
+        Assert.True(box.Elements.GetDictionary("/AP")!.Elements.GetDictionary("/N")!.Elements.GetDictionary("/Yes")!.Stream!.Length > 0);
     }
 
     [Fact]

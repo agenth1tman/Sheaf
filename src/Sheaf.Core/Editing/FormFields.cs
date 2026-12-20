@@ -64,7 +64,7 @@ public static class FormFields
             switch (terminal.Type)
             {
                 case "/Tx": SetText(document, terminal, value); break;
-                case "/Btn": SetButton(terminal, value); break;
+                case "/Btn": SetButton(document, terminal, value); break;
                 case "/Ch": terminal.Field.Elements.SetString("/V", value); break;
                 default: continue;
             }
@@ -158,7 +158,7 @@ public static class FormFields
         return match.Success && double.TryParse(match.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture, out double size) && size > 0 ? size : 10;
     }
 
-    static void SetButton(Terminal terminal, string value)
+    static void SetButton(PdfDocument document, Terminal terminal, string value)
     {
         bool radio = (terminal.Flags & RadioFlag) != 0;
         string? chosen = radio ? (value.Length > 0 ? value : null) : value == "true" ? terminal.Widgets.Select(OnState).FirstOrDefault(state => state is not null) ?? "Yes" : null;
@@ -167,7 +167,31 @@ public static class FormFields
         {
             string? state = OnState(widget);
             widget.Elements.SetName("/AS", chosen is not null && state == chosen ? "/" + chosen : "/Off");
+            if (!radio && chosen is not null && state == chosen) DrawTickIfBlank(document, widget, chosen);
         }
+    }
+
+    /// <summary>
+    /// A check box whose "on" look is empty (some forms leave drawing it to the reader, and most readers then show
+    /// nothing): gets a tick drawn to its size, so the ticked box shows in every reader, Sheaf's own included.
+    /// </summary>
+    static void DrawTickIfBlank(PdfDocument document, PdfDictionary widget, string state)
+    {
+        if (widget.Elements.GetDictionary("/AP")?.Elements.GetDictionary("/N") is not { } normal) return;
+        PdfDictionary? look = normal.Elements.GetDictionary("/" + state);
+        if (look?.Stream is { Length: > 0 }) return;
+        PdfRectangle rect = widget.Elements.GetRectangle("/Rect");
+        double w = Math.Abs(rect.X2 - rect.X1), h = Math.Abs(rect.Y2 - rect.Y1);
+        if (w <= 0 || h <= 0) return;
+        string F(double v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        string tick = $"q 0.094 0.094 0.106 RG {F(Math.Max(1, h * 0.12))} w 1 J 1 j {F(w * 0.2)} {F(h * 0.45)} m {F(w * 0.42)} {F(h * 0.22)} l {F(w * 0.8)} {F(h * 0.75)} l S Q";
+        var stream = new PdfDictionary(document);
+        stream.Elements.SetName("/Type", "/XObject");
+        stream.Elements.SetName("/Subtype", "/Form");
+        stream.Elements["/BBox"] = new PdfRectangle(new XPoint(0, 0), new XPoint(w, h));
+        stream.CreateStream(System.Text.Encoding.ASCII.GetBytes(tick));
+        document.Internals.AddObject(stream);
+        normal.Elements["/" + state] = stream.Reference;
     }
 
     static int? PageOf(PdfDocument document, PdfDictionary widget)

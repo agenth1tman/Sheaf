@@ -189,6 +189,7 @@ public sealed class EditHistory
             PageObject first = changed[0], earlier = old[first.Id];
             string what = changed.Count == 1 ? Name(first) : $"{changed.Count} Objects";
             if (first.Text != earlier.Text) return "Edited Text";
+            if (first.Comment != earlier.Comment) return first.Kind == MarkKind.Note ? "Wrote a Note" : "Commented";
             if (first.Group != earlier.Group) return first.Group is null ? "Ungrouped" : "Grouped";
             if (first.Hidden != earlier.Hidden) return first.Hidden ? $"Hid {what}" : $"Showed {what}";
             if (first.Locked != earlier.Locked) return first.Locked ? $"Locked {what}" : $"Unlocked {what}";

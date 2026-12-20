@@ -43,7 +43,7 @@ public partial class PageCanvas
         {
             EditTool.Draw => "dot",
             EditTool.EraseArea or EditTool.EraseStroke => "ring",
-            EditTool.Text => "text",
+            EditTool.Text or EditTool.Highlight or EditTool.Underline or EditTool.Strikeout => "text",
             EditTool.Hand => "hand",
             EditTool.Select or EditTool.Lasso or EditTool.VertexSelect => "arrow",
             EditTool.Zoom => "zoom",

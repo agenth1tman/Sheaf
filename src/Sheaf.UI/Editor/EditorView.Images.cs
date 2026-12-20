@@ -315,6 +315,8 @@ public partial class EditorView
                 Frost.InvalidateVisual();
             });
         }
+        // Below the selection bar when it shows, rather than over its buttons.
+        Notice.Margin = new Thickness(16, SelectionBar.IsVisible ? 136 : 78, 16, 0);
         Notice.IsVisible = true;
         _notice.Target = 1;
         _noticeTimer.Stop();

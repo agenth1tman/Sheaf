@@ -85,6 +85,7 @@ public partial class MainView : UserControl
     {
         if (Prompt.IsOpen) Prompt.Cancel();
         else if (Equation.IsOpen) Equation.Cancel();
+        else if (Signing.IsOpen) Signing.Cancel();
         else if (NewImage.IsOpen) NewImage.Close();
         else if (Welcome.IsOpen) Welcome.Close();
         else if (Settings.IsOpen) Settings.Close();
@@ -113,6 +114,7 @@ public partial class MainView : UserControl
         NewNotebook.Fit(now);
         NewImage.Fit(now);
         Equation.Fit(now);
+        Signing.Fit(now);
         Settings.Fit(now);
         Welcome.Fit(now);
         Prompt.Fit(now);
@@ -175,6 +177,7 @@ public partial class MainView : UserControl
         editor.Fit(Room);
         editor.Prompt = Prompt;
         editor.Equation = Equation;
+        editor.SignatureAsk = Signing;
         editor.Closed += (_, _) => ShowHome(editor);
         _editor = editor;
         // One still flying back into its cover goes at once.
@@ -248,6 +251,7 @@ public partial class MainView : UserControl
         editor.Fit(Room);
         editor.Prompt = Prompt;
         editor.Equation = Equation;
+        editor.SignatureAsk = Signing;
         editor.Closed += (_, _) => ShowHome(editor);
         _editor = editor;
         if (editor.Parent is null) Place.Children.Add(editor);

@@ -36,6 +36,7 @@
     <v:NewNotebookSheet x:Name="NewNotebook" />
     <v:NewImageSheet x:Name="NewImage" />
     <v:EquationSheet x:Name="Equation" />
+    <v:SignatureSheet x:Name="Signing" />
     <v:SettingsSheet x:Name="Settings" />
     <v:WelcomeSheet x:Name="Welcome" />
     <v:PromptSheet x:Name="Prompt" />

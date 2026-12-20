@@ -130,7 +130,7 @@ public partial class EditorView : UserControl
         AddPageButton.Click += (_, _) => ShowAddPage();
         ZoomButton.Click += (_, _) => ShowZoomMenu();
         MoreButton.Click += (_, _) => ShowMore();
-        LayersButton.Click += (_, _) => ShowLayers(LayersButton);
+        LayersButton.Click += (_, _) => ShowLayers(LayersButton, _mode == DocumentMode.Comment ? LayersTab.Comments : LayersTab.Layers);
         PensButton.Click += (_, _) => ShowAllPens();
         DragDrop.SetAllowDrop(Canvas, true);
         DragDrop.AddDragOverHandler(Canvas, (_, e) =>
@@ -211,6 +211,7 @@ public partial class EditorView : UserControl
             SelectionBar.IsVisible = Canvas.Selection.Count > 0 && !FindBar.IsVisible;
             if (barHadKeys && !SelectionBar.IsVisible) Canvas.Focus();
             TidyButton.IsVisible = ChoiceHasWriting;
+            CommentButton.IsVisible = Comments.HolderOf(Canvas.Selection) is not null;
             SyncStyle();
             _layers?.Refresh();
         };
@@ -251,6 +252,7 @@ public partial class EditorView : UserControl
         Canvas.Scrolled += (_, _) => ShowPage();
         InitNotebook();
         InitText();
+        InitModes();
         Shared.Ink.OwnBrushes.Load();
         UsePreset(0);
         Choose(EditTool.Draw);
@@ -299,6 +301,7 @@ public partial class EditorView : UserControl
         // The page strip opens by itself only where there is room beside the page; the Pages button opens it anywhere.
         if (changed) ShowStrip(width == WidthClass.Expanded, byHand: false);
         Case.Folded = width == WidthClass.Compact;
+        ShowModeTools();
         // The strip's modes are named or not by the width, so it is built afresh rather than kept.
         if (changed) _builtKind = "";
         // Fitted again to the same width (opening a document in an editor made ahead), the strip is as it was: building
@@ -960,9 +963,15 @@ public partial class EditorView : UserControl
 
     void Restore(EditDocument document)
     {
+        EditDocument? was = _document;
         _document = document;
         _styleSession.End();
         Canvas.Reload(document);
+        // A field's value is drawn on its page, but an undo step for a field shares the pages: those pages draw again.
+        if (was is not null)
+            foreach (FormField field in document.Fields.Where(field => FormFilling.ValueOf(was, field) != FormFilling.ValueOf(document, field)))
+                Canvas.FieldChanged(field);
+        _fieldList?.Sync();
         UpdateState();
         SyncStyle();
         ShowPage();
@@ -1149,6 +1158,11 @@ public partial class EditorView : UserControl
         }
         // Letters typed into a text box or the find box are text, not tools (a keyboard sends them as keys first).
         if (e.Source is TextBox) return;
+        if (_mode != DocumentMode.Edit)
+        {
+            if (ModeKey(e.Key)) e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.V: Choose(EditTool.Select); break;
@@ -1391,6 +1405,7 @@ public partial class EditorView : UserControl
     public bool PutAwayOne()
     {
         if (Crop.IsOpen) Crop.Cancel();
+        else if (_fieldEditing is not null) EndFieldEditing(keep: true);
         else if (_symbolsOpen is not null) _symbolsOpen.Hide();
         else if (_typing is not null) HideTextEditor();
         else if (_room == WidthClass.Compact && StyleOpen) ShowStyle(false);

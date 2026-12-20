@@ -19,7 +19,7 @@ public enum RouteKind
     Navigate,
     /// <summary>The fingers left after moving the view, with their speed (DIPs a second), for a glide.</summary>
     NavigateEnd,
-    /// <summary>Fingers tapped together: two undo, three redo.</summary>
+    /// <summary>Fingers tapped together: two undo, three redo; one (where it landed, in CentreX and CentreY) taps the page.</summary>
     Tap,
 }
 
@@ -69,7 +69,7 @@ public sealed class PointerRouter
     readonly Dictionary<long, Finger> _fingers = [];
 
     // The current group of navigating fingers, from the first landing to the last lift.
-    double _groupStart;
+    double _groupStart, _groupX, _groupY;
     int _groupMost;
     bool _groupMoved, _tapPossible;
     double _centreX, _centreY, _spread, _panX, _panY;
@@ -148,6 +148,7 @@ public sealed class PointerRouter
                     _out.Add(new RouteEvent(RouteKind.ToolCancel, Sample(owner)));
                     _tool = null;
                     StartGroup(_toolDownAt);
+                    (_groupX, _groupY) = (_toolStartX, _toolStartY);
                     _fingers[owner] = new Finger(_toolX, _toolY, _toolDownAt) { StartX = _toolStartX, StartY = _toolStartY };
                     AddFinger(s);
                     break;
@@ -247,7 +248,11 @@ public sealed class PointerRouter
 
     void AddFinger(PointerSample s)
     {
-        if (_fingers.Count == 0) StartGroup(s.Time);
+        if (_fingers.Count == 0)
+        {
+            StartGroup(s.Time);
+            (_groupX, _groupY) = (s.X, s.Y);
+        }
         _fingers[s.Id] = new Finger(s.X, s.Y, s.Time);
         _groupMost = Math.Max(_groupMost, _fingers.Count);
         if (s.Time - _groupStart > TapSpreadMs) _tapPossible = false;
@@ -260,7 +265,7 @@ public sealed class PointerRouter
         if (!quietly)
         {
             if (_tapPossible && !_groupMoved && time - _groupStart <= TapMs && _groupMost >= 1)
-                _out.Add(new RouteEvent(RouteKind.Tap, Fingers: _groupMost));
+                _out.Add(new RouteEvent(RouteKind.Tap, CentreX: _groupX, CentreY: _groupY, Fingers: _groupMost));
             else if (_groupMoved)
                 _out.Add(new RouteEvent(RouteKind.NavigateEnd, Fingers: _groupMost, SpeedX: _speedX.Speed(time / 1000), SpeedY: _speedY.Speed(time / 1000)));
         }

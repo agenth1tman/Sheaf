@@ -5,6 +5,9 @@ using SkiaSharp;
 
 namespace Sheaf.Shared.Drawing;
 
+/// <summary>A form field a page draws itself: its kind, the value to show, where it is on the page, and whether it wraps.</summary>
+public readonly record struct DrawnField(FieldKind Kind, string Value, RectangleF Box, bool Multiline);
+
 /// <summary>
 /// Draws pages and what is on them with Skia, the way the saved PDF shows them: the paper and its ruling, the page's
 /// own content, then each object (drawings in their pen's passes, shapes, lines, text, pictures and markup). The same
@@ -65,7 +68,7 @@ public static class PageDrawing
     /// Pictures are made where the page lives and can be drawn anywhere, so a screen keeps one per page and makes it
     /// again only when the page changes.
     /// </summary>
-    public static SKPicture Record(PageEntry entry, SKImage? page, Func<PageObject, bool>? include = null)
+    public static SKPicture Record(PageEntry entry, SKImage? page, Func<PageObject, bool>? include = null, IReadOnlyList<DrawnField>? fields = null)
     {
         var bounds = new SKRect(0, 0, entry.Width, entry.Height);
         using var recorder = new SKPictureRecorder();
@@ -78,6 +81,7 @@ public static class PageDrawing
             canvas.DrawImage(page, bounds, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
             canvas.Restore();
         }
+        DrawFields(canvas, fields);
         foreach (PageObject item in entry.Objects)
             if (!item.Hidden && (include is null || include(item))) DrawObject(canvas, item);
         return recorder.EndRecording();
@@ -87,7 +91,7 @@ public static class PageDrawing
     /// A page with the given objects (already chosen and in order), as a picture in page points: it never reads the
     /// page's own list, so it can be made on another thread while the list is changed.
     /// </summary>
-    public static SKPicture Record(PageEntry entry, SKImage? page, IReadOnlyList<PageObject> objects)
+    public static SKPicture Record(PageEntry entry, SKImage? page, IReadOnlyList<PageObject> objects, IReadOnlyList<DrawnField>? fields = null)
     {
         var bounds = new SKRect(0, 0, entry.Width, entry.Height);
         using var recorder = new SKPictureRecorder();
@@ -100,6 +104,7 @@ public static class PageDrawing
             canvas.DrawImage(page, bounds, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
             canvas.Restore();
         }
+        DrawFields(canvas, fields);
         foreach (PageObject item in objects) DrawObject(canvas, item);
         return recorder.EndRecording();
     }
@@ -292,12 +297,15 @@ public static class PageDrawing
             case MarkKind.Image: DrawImage(canvas, item, rect); break;
             case MarkKind.Highlight:
                 using (var paint = new SKPaint { Color = WithAlpha(item.StrokeColor, item.Opacity * HighlightAlpha) }) canvas.DrawRect(rect, paint);
+                DrawCommentMark(canvas, item, rect);
                 break;
             case MarkKind.Underline:
                 using (SKPaint pen = Pen(item)) canvas.DrawLine(rect.Left, rect.Bottom - item.StrokeWidth / 2, rect.Right, rect.Bottom - item.StrokeWidth / 2, pen);
+                DrawCommentMark(canvas, item, rect);
                 break;
             case MarkKind.Strikeout:
                 using (SKPaint pen = Pen(item)) canvas.DrawLine(rect.Left, rect.MidY, rect.Right, rect.MidY, pen);
+                DrawCommentMark(canvas, item, rect);
                 break;
             case MarkKind.Note: DrawNote(canvas, item, rect); break;
             case MarkKind.Redaction: DrawRedaction(canvas, item); break;
@@ -592,6 +600,112 @@ public static class PageDrawing
         paint.StrokeWidth = 0.75f;
         paint.Color = new SKColor(0, 0, 0, 90);
         canvas.DrawPath(path, paint);
+    }
+
+    /// <summary>
+    /// A mark with a comment shows a small note at its top-right corner, where the saved PDF puts the comment every
+    /// reader lists (OverlayWriter.AddNote).
+    /// </summary>
+    static void DrawCommentMark(SKCanvas canvas, PageObject item, SKRect rect)
+    {
+        const float Size = 12;
+        if (item.Comment.Length == 0) return;
+        DrawNote(canvas, CommentNote, SKRect.Create(rect.Right - Size / 2, rect.Top - Size / 2, Size, Size));
+    }
+
+    static readonly PageObject CommentNote = new() { StrokeColor = unchecked((int)0xFFFDE047) };
+
+    // Form fields -------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The fields a page draws over its own picture (see <c>FormFilling.Drawn</c>): white behind, so the value the file
+    /// had doesn't show through, then the tick, the choice or the text. Option buttons are left to the page's picture.
+    /// </summary>
+    static void DrawFields(SKCanvas canvas, IReadOnlyList<DrawnField>? fields)
+    {
+        if (fields is null) return;
+        foreach (DrawnField field in fields) DrawField(canvas, field);
+    }
+
+    public static void DrawField(SKCanvas canvas, DrawnField field)
+    {
+        if (field.Kind == FieldKind.Radio) return;
+        RectangleF b = field.Box;
+        var r = new SKRect(b.Left, b.Top, b.Right, b.Bottom);
+        if (r.Width <= 0 || r.Height <= 0) return;
+        using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
+        canvas.DrawRect(r, paint);
+        paint.Color = new SKColor(0x18, 0x18, 0x1B);
+        if (field.Kind == FieldKind.CheckBox)
+        {
+            if (field.Value != "true") return;
+            paint.Style = SKPaintStyle.Stroke;
+            paint.StrokeWidth = Math.Max(1, r.Height * 0.12f);
+            paint.StrokeCap = SKStrokeCap.Round;
+            paint.StrokeJoin = SKStrokeJoin.Round;
+            using var tick = new SKPath();
+            tick.MoveTo(r.Left + r.Width * 0.2f, r.Top + r.Height * 0.55f);
+            tick.LineTo(r.Left + r.Width * 0.42f, r.Top + r.Height * 0.78f);
+            tick.LineTo(r.Left + r.Width * 0.8f, r.Top + r.Height * 0.25f);
+            canvas.DrawPath(tick, paint);
+            return;
+        }
+        float size = field.Multiline ? 10 : Math.Clamp(r.Height * 0.62f, 6, 12);
+        using var font = new SKFont(Typefaces.Get("Geist", false, false), size);
+        font.GetFontMetrics(out SKFontMetrics metrics);
+        canvas.Save();
+        canvas.ClipRect(r);
+        float left = r.Left + 2, width = Math.Max(1, r.Width - 4);
+        if (!field.Multiline)
+        {
+            string text = field.Value.Replace('\n', ' ');
+            // Too long for the box: cut with an ellipsis, where a reader's own field would scroll it out of sight.
+            if (Typefaces.Measure(font, text) > width)
+            {
+                while (text.Length > 0 && Typefaces.Measure(font, text + "…") > width) text = text[..^1];
+                text += "…";
+            }
+            Typefaces.Draw(canvas, text, left, r.MidY - (metrics.Ascent + metrics.Descent) / 2, font, paint);
+        }
+        else
+        {
+            float y = r.Top + 2 - metrics.Ascent;
+            foreach (string line in Wrapped(field.Value, font, width))
+            {
+                if (y + metrics.Descent > r.Bottom + 1) break;
+                Typefaces.Draw(canvas, line, left, y, font, paint);
+                y += metrics.Descent - metrics.Ascent;
+            }
+        }
+        canvas.Restore();
+    }
+
+    /// <summary>Text broken into lines that fit a width: at spaces where it can, mid-word where one word alone is too long.</summary>
+    internal static IEnumerable<string> Wrapped(string text, SKFont font, float width)
+    {
+        foreach (string paragraph in text.Replace("\r", "").Split('\n'))
+        {
+            string line = "";
+            foreach (string word in paragraph.Split(' '))
+            {
+                string tried = line.Length == 0 ? word : line + " " + word;
+                if (Typefaces.Measure(font, tried) <= width)
+                {
+                    line = tried;
+                    continue;
+                }
+                if (line.Length > 0) yield return line;
+                line = word;
+                while (line.Length > 1 && Typefaces.Measure(font, line) > width)
+                {
+                    int fits = line.Length - 1;
+                    while (fits > 1 && Typefaces.Measure(font, line[..fits]) > width) fits--;
+                    yield return line[..fits];
+                    line = line[fits..];
+                }
+            }
+            yield return line;
+        }
     }
 
     static readonly SKColor RedactRed = new(229, 72, 77);

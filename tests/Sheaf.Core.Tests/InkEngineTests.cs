@@ -125,6 +125,21 @@ public class InkEngineTests
     }
 
     [Fact]
+    public void AOneFingerTapSaysWhereItLanded()
+    {
+        // Fingers only move the page (a pen has been used), yet a quick still tap is a tap there: it fills a form's
+        // field or puts down a note. A held finger, or one that moved, isn't one.
+        var router = new PointerRouter { FingersDraw = false };
+        var events = All(router.Down(Touch(1, 120, 340, 0)), router.Move(Touch(1, 121, 341, 40)), router.Up(Touch(1, 121, 341, 120)));
+        RouteEvent tap = Assert.Single(events, e => e.Kind == RouteKind.Tap);
+        Assert.Equal(1, tap.Fingers);
+        Assert.Equal(120, tap.CentreX);
+        Assert.Equal(340, tap.CentreY);
+        Assert.DoesNotContain(All(router.Down(Touch(2, 120, 340, 1000)), router.Up(Touch(2, 120, 340, 1600))), e => e.Kind == RouteKind.Tap);
+        Assert.DoesNotContain(All(router.Down(Touch(3, 120, 340, 2000)), router.Move(Touch(3, 180, 340, 2050)), router.Up(Touch(3, 180, 340, 2100))), e => e.Kind == RouteKind.Tap);
+    }
+
+    [Fact]
     public void ASlowOrMovedTwoFingerTouchIsNoTap()
     {
         var router = new PointerRouter();

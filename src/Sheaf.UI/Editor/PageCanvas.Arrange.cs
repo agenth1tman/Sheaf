@@ -24,8 +24,14 @@ public sealed partial class PageCanvas
     double KnobRadius => Bounds.Width < 600 ? 11 : 8;
 
     /// <summary>Whether what is chosen can be turned by the handle: something unlocked that turns, and not one line or curve (its own points turn it).</summary>
-    bool HasTurnHandle => _selection.Count > 0 && Tool != EditTool.VertexSelect && LineHandles() is null
+    bool HasTurnHandle => _selection.Count > 0 && Tool != EditTool.VertexSelect && LineHandles() is null && !HandleFree
         && _selection.Any(item => EditorGeometry.Turnable(item) && !item.Locked);
+
+    /// <summary>
+    /// What is chosen has no handles: locked things, and notes, which keep the size of a note's icon (as readers show a
+    /// PDF comment) and on a phone were covered by their handles, so a second tap to open one resized it instead.
+    /// </summary>
+    bool HandleFree => _selection.All(item => item.Locked || item.Kind == MarkKind.Note);
 
     /// <summary>
     /// Where the turn handle's knob is, and where its stem meets the box: above the box's middle, or below it when the
@@ -185,7 +191,7 @@ public sealed partial class PageCanvas
     /// <summary>Which handle of the selection's box is at a point: corners 0 to 3, sides 4 to 7; -1 for none.</summary>
     int HandleUnder(Point at)
     {
-        if (SelectionBox() is not { } rect || _selection.All(item => item.Locked)) return -1;
+        if (SelectionBox() is not { } rect || HandleFree) return -1;
         double reach = HandleRadius + 4;
         Point[] corners = Corners(rect);
         for (int i = 0; i < 4; i++)

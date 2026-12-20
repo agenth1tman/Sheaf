@@ -44,6 +44,19 @@ public sealed class DocumentFinder
             _ = WordsAsync(source);
     }
 
+    /// <summary>
+    /// The words of a page's own content (where its PDF has them, in its unmirrored coordinates), once they have been
+    /// read; null meanwhile (the reading is started) and for blank pages. For marking text as the pointer moves, so
+    /// it never waits.
+    /// </summary>
+    public IReadOnlyList<PageWord>? WordsOn(EditDocument document, PageEntry entry)
+    {
+        if (entry.IsBlank || entry.Source < 0 || entry.Source >= document.Sources.Count) return null;
+        Task<List<List<PageWord>>> words = WordsAsync(document.Sources[entry.Source]);
+        if (!words.IsCompletedSuccessfully) return null;
+        return entry.SourcePage < words.Result.Count ? words.Result[entry.SourcePage] : [];
+    }
+
     Task<List<List<PageWord>>> WordsAsync(string path)
     {
         if (_words.TryGetValue(path, out var words)) return words;

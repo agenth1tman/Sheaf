@@ -281,6 +281,10 @@
         <TextBox x:Name="TextEditor" IsVisible="False" AcceptsReturn="True" ClearSelectionOnLostFocus="False" TextWrapping="Wrap" VerticalContentAlignment="Top"
                  Background="#14FFFFFF" BorderThickness="1" Padding="2" MinHeight="0"
                  FontFamily="avares://Sheaf.UI/Assets/Fonts#Sheaf Geist" />
+        <!-- Typing into one of a PDF form's text fields, over it on the page (Fill & Sign). -->
+        <TextBox x:Name="FieldEditor" IsVisible="False" Padding="3,0" MinHeight="0" MinWidth="0" BorderThickness="1.5" CornerRadius="3"
+                 Foreground="#18181B" CaretBrush="#18181B" SelectionBrush="#55D5B275" SelectionForegroundBrush="#18181B"
+                 VerticalContentAlignment="Center" FontFamily="avares://Sheaf.UI/Assets/Fonts#Sheaf Geist" />
       </Canvas>
       <!-- The frosted glass behind the floating bars below (Editor/FrostLayer). -->
       <e:FrostLayer x:Name="Frost" />
@@ -316,6 +320,9 @@
           </Button>
           <Button x:Name="TurnRightButton" Classes="tool" ToolTip.Tip="Turn 90° clockwise" AutomationProperties.Name="Turn Right">
             <c:Icon Shape="rotate" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="CommentButton" Classes="tool" ToolTip.Tip="Comment" AutomationProperties.Name="Comment" IsVisible="False">
+            <c:Icon Shape="comment" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
           </Button>
           <Button x:Name="TidyButton" Classes="tool" ToolTip.Tip="Tidy handwriting: smooths it, levels each line and sets the words on one baseline" AutomationProperties.Name="Tidy Handwriting" IsVisible="False">
             <c:Icon Shape="tidy" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
@@ -362,9 +369,23 @@
       <!-- The dock: only the hand's tools, never more (new tools go inside Shapes, Image or the brush library). -->
       <Border x:Name="Dock" Classes="glass" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,18"
               Height="74" CornerRadius="28" Padding="12,0" ClipToBounds="False">
-        <StackPanel Orientation="Horizontal" Spacing="4">
+        <StackPanel x:Name="DockTools" Orientation="Horizontal" Spacing="4">
+          <!-- What the dock is for: drawing and editing, commenting, or filling in and signing. Each mode has its own tools. -->
+          <Button x:Name="ModeButton" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Mode: Edit, Comment or Fill &amp; Sign" AutomationProperties.Name="Mode">
+            <c:Icon x:Name="ModeIcon" Shape="draw" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Border x:Name="ModeDivider" Width="1" Height="30" Margin="2,0" VerticalAlignment="Center" Background="{DynamicResource Line}" />
           <Button x:Name="SelectTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Select (V) · Lasso (Q)" AutomationProperties.Name="Select">
             <c:Icon x:Name="SelectIcon" Shape="lasso" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="MarkTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Highlight (M) · Underline (U) · Strike Through (K)" AutomationProperties.Name="Mark Text" IsVisible="False">
+            <c:Icon x:Name="MarkIcon" Shape="highlight" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="NoteTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Note (N)" AutomationProperties.Name="Note" IsVisible="False">
+            <c:Icon Shape="note" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="SignatureTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Signature (S)" AutomationProperties.Name="Signature" IsVisible="False">
+            <c:Icon Shape="signature" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
           </Button>
           <e:PenCase x:Name="Case" Height="74" Margin="2,0" />
           <!-- On a phone the case shows the chosen pen; this opens the whole case. -->
@@ -380,8 +401,17 @@
           <Button x:Name="TextTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Text (T)" AutomationProperties.Name="Text">
             <c:Icon Shape="text" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
           </Button>
+          <Button x:Name="DateTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Date (D)" AutomationProperties.Name="Date" IsVisible="False">
+            <c:Icon Shape="calendar" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="CheckTool" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Tick (X) · Cross (C)" AutomationProperties.Name="Tick or Cross" IsVisible="False">
+            <c:Icon x:Name="CheckIcon" Shape="check" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
           <Button x:Name="PictureButton" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Image" AutomationProperties.Name="Image">
             <c:Icon Shape="image" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
+          </Button>
+          <Button x:Name="FieldsButton" Classes="tool" VerticalAlignment="Center" ToolTip.Tip="Form fields: fill every field from a list" AutomationProperties.Name="Fields" IsVisible="False">
+            <c:Icon Shape="edit-text" Width="20" Height="20" Foreground="{DynamicResource Text2}" />
           </Button>
         </StackPanel>
       </Border>

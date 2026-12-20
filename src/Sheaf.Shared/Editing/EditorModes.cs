@@ -225,12 +225,12 @@ public sealed class ToolStyles(Func<PageObject, float> textWidth)
                 item.Width = item.Height = 22;
                 break;
             case EditTool.Check:
-                item.StrokeColor = Text.StrokeColor;
+                Plain(item);
                 item.Strokes = [[new(1, 8), new(6, 13), new(15, 2)]];
                 item.FitToStrokes(1);
                 break;
             case EditTool.Cross:
-                item.StrokeColor = Text.StrokeColor;
+                Plain(item);
                 item.Strokes = [[new(2, 2), new(14, 14)], [new(14, 2), new(2, 14)]];
                 item.FitToStrokes(1);
                 break;
@@ -252,6 +252,20 @@ public sealed class ToolStyles(Func<PageObject, float> textWidth)
                 break;
         }
         return item;
+    }
+
+    /// <summary>
+    /// A tick or cross is written as one fills in a form, in the text's colour with a plain pen, whatever brush the pen
+    /// in hand has (a paint brush or highlighter tick read as a smudge).
+    /// </summary>
+    void Plain(PageObject item)
+    {
+        item.StrokeColor = Text.StrokeColor;
+        item.Pen = PenKind.Pen;
+        item.Brush = null;
+        item.Opacity = 1;
+        item.StrokeWidth = 2;
+        item.Pressures = [];
     }
 
     /// <summary>A short name for an object, for layer and comment lists.</summary>
