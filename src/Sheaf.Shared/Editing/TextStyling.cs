@@ -73,6 +73,44 @@ public static class TextStyling
         Tidy(item);
     }
 
+    /// <summary>
+    /// Raises (x²) or lowers (H₂O) the text from <paramref name="start"/> to <paramref name="end"/>, or puts it back on
+    /// the line when all of it already is; the script it has now.
+    /// </summary>
+    public static TextScript ToggleScript(PageObject item, int start, int end, TextScript script)
+    {
+        TextScript to = All(item, start, end, span => span.Script == script) ? TextScript.Normal : script;
+        Restyle(item, start, end, span => span.Script = to);
+        return to;
+    }
+
+    /// <summary>
+    /// Puts stretches of text in at <paramref name="at"/> in place of <paramref name="removed"/> characters, each on the
+    /// line, raised, lowered or part of a fraction (a symbol, an equation). In a <paramref name="font"/> of their own
+    /// (the symbol font) they leave the text's bold and italic behind; they keep its colour and underline. Returns
+    /// where the caret goes: after them.
+    /// </summary>
+    public static int Insert(PageObject item, int at, int removed, IEnumerable<(string Text, TextScript Script)> runs, string? font, TextSpan? style = null)
+    {
+        at = Math.Clamp(at, 0, item.Text.Length);
+        TextSpan here = (style ?? StyleAt(item, at)) with { Length = 0 };
+        if (removed > 0) Replace(item, at, removed, "");
+        foreach (var (text, script) in runs)
+        {
+            if (text.Length == 0) continue;
+            TextSpan look = here with
+            {
+                Script = script,
+                Font = font ?? here.Font,
+                Bold = here.Bold && font is null,
+                Italic = here.Italic && font is null,
+            };
+            Replace(item, at, 0, text, look);
+            at += text.Length;
+        }
+        return at;
+    }
+
     /// <summary>Whether all the text from <paramref name="start"/> to <paramref name="end"/> passes <paramref name="test"/>.</summary>
     public static bool All(PageObject item, int start, int end, Func<TextSpan, bool> test)
     {

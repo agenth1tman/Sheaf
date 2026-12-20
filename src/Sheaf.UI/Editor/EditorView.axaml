@@ -345,6 +345,11 @@
       </Border>
       <TextBlock x:Name="Message" HorizontalAlignment="Center" VerticalAlignment="Center" Classes="secondary"
                  TextWrapping="Wrap" MaxWidth="420" TextAlignment="Center" />
+      <!-- A word about what just happened (exported, saved as a picture), under the top bar for a few seconds. -->
+      <Border x:Name="Notice" Classes="glass capsule" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="16,78,16,0"
+              Padding="18,9" IsVisible="False" IsHitTestVisible="False">
+        <TextBlock x:Name="NoticeText" TextWrapping="Wrap" MaxWidth="460" TextAlignment="Center" />
+      </Border>
 
       <!-- The tool's quick options, just above the dock: what changes all the time (widths and colours for a pen). -->
       <Border x:Name="QuickStrip" Classes="glass capsule" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,104" Padding="8,4">

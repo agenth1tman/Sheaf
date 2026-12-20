@@ -849,6 +849,16 @@ public sealed partial class PageCanvas : Control
         EditTextRequested?.Invoke(this, item);
     }
 
+    /// <summary>Starts typing into the one text box chosen (to put a symbol or an equation in it), as one undo step.</summary>
+    public bool TypeIntoChosen()
+    {
+        if (_document is null || _selection is not [{ Kind: MarkKind.Text, Locked: false, Hidden: false } item] || _selectionPage < 0) return false;
+        int page = _selectionPage;
+        BeforeChange?.Invoke(this, page);
+        EditText(page, item);
+        return true;
+    }
+
     /// <summary>The typing is finished: an empty new box goes again; the page draws the text.</summary>
     public void FinishEditingText(bool removeIfEmpty)
     {

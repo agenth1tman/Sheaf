@@ -399,6 +399,17 @@ public partial class EditorView
                 .. GroupChoices(),
                 new("-"),
                 .. (ChoiceHasWriting ? [new MenuChoice("Tidy Handwriting", "tidy", false, () => _ = TidySelectionAsync(), Off: locked)] : Array.Empty<MenuChoice>()),
+                .. (Canvas.Selection is [{ Kind: Core.Editing.MarkKind.Text }]
+                    ?
+                    [
+                        new MenuChoice("Insert Symbol…", "symbol", false, () =>
+                        {
+                            // Once the box is open for typing and laid out, the symbols rise from it.
+                            if (TypingForInsert()) Avalonia.Threading.Dispatcher.UIThread.Post(() => ShowSymbols(TextEditor, below: true), Avalonia.Threading.DispatcherPriority.Loaded);
+                        }, Off: locked),
+                        new MenuChoice("Insert Equation…", "equation", false, () => _ = AskEquationAsync(), Off: locked),
+                    ]
+                    : Array.Empty<MenuChoice>()),
                 new("Style", "paint", false, () => ShowStyle(true)),
                 new("Delete", "trash", false, Canvas.DeleteSelection, Keys: "Delete", Off: locked),
             ]
@@ -608,6 +619,8 @@ public partial class EditorView
             ]),
             new("Paper", "pages", Sub: PaperChoices()),
             new("Ruler and Compass", "ruler", Sub: [.. InstrumentChoices().SkipLast(1)]),
+            new("-"),
+            new("Export", "download", Sub: ExportChoices()),
             .. (!PagesButton.IsVisible ? Array.Empty<MenuChoice>() : [new("-"), new(_stripOpen ? "Hide Pages" : "Show Pages", "pages", false, () => ShowStrip(!_stripOpen))]),
         ]);
     }

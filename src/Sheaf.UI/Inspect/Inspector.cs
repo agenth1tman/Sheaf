@@ -144,6 +144,7 @@ public static class Inspector
             "inktrace" => Ok(new JsonObject { ["trace"] = Editor.InkTiming.TakeTrace() }),
             "log" => Log(request),
             "resize" => Resize(top, request),
+            "pick" => Pick(request),
             _ => throw new InvalidOperationException($"Unknown command \"{command}\"."),
         };
     }
@@ -335,6 +336,29 @@ public static class Inspector
                 ["longest"] = stalls.Count == 0 ? 0 : Math.Round(stalls.Max(s => s.Length), 1),
                 ["total"] = Math.Round(stalls.Sum(s => s.Length), 1),
             });
+    }
+
+    /// <summary>
+    /// The paths the next file or folder pickers answer with ("paths", in order), so saving and exporting can be tried
+    /// without a system dialog showing on the screen (see <see cref="Pickers"/>).
+    /// </summary>
+    static JsonObject Pick(JsonObject request)
+    {
+        lock (Answers)
+        {
+            Answers.Clear();
+            foreach (JsonNode? path in request["paths"]?.AsArray() ?? []) if ((string?)path is { Length: > 0 } text) Answers.Enqueue(text);
+        }
+        return Ok();
+    }
+
+    static readonly Queue<string> Answers = new();
+
+    /// <summary>The path a picker answers with instead of asking, when one was given; null to ask as usual.</summary>
+    public static string? NextPick()
+    {
+        if (!IsRunning) return null;
+        lock (Answers) return Answers.TryDequeue(out string? path) ? path : null;
     }
 
     static JsonObject Log(JsonObject request)

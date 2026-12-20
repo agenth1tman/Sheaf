@@ -377,6 +377,16 @@ Level, Set Radius and putting it away. On Home, **Add a PDF** (or dropping PDFs 
 have, **Show All** lists every notebook from every shelf, **Select** chooses several notebooks to move to a shelf or
 delete, and a notebook can be carried onto a shelf: drag its cover with the mouse, or hold it and move with a finger.
 
+Sheaf Preview's text boxes take styled words as Sheaf's do. **Superscript** and **Subscript** in the Style panel (or
+Ctrl+Shift+= and Ctrl+=) raise or lower the chosen words, or the whole box when it is chosen and not being typed in.
+**Symbol** opens the symbols beside the panel, the last you used at the top, and typing carries on while they are open;
+**Equation** types an equation the quick way with a live preview, fractions stacked as the page will show them. Both
+are in a text box's right-click or long-press menu too. Home's **Open** opens PNG and JPEG pictures as well as PDFs,
+and **New Image** (by Recent) starts a blank one at a common size or any size, on white, see-through or a colour. A
+picture you opened is never saved over: Save asks where the first time (PNG or JPEG), then saves there, and closing
+with changes asks first. More → **Export** saves an image as PNG, JPEG or PDF, and a PDF's or notebook's pages as PNG
+or JPEG pictures (several pages go into a folder you pick, numbered).
+
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
 choose otherwise. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an
 exact copy of the layout and for older .doc, .xls and .ppt files. PDF to OneNote needs the OneNote desktop app (free
@@ -572,6 +582,11 @@ The file list, primary button, progress, cancel, result line and Recent files co
   buttons, minimise, maximise and close), not yet by dragging and snapping with a real mouse.
 - While you type in a text box, a fraction shows as a raised top and a lowered bottom; it stacks on the page once you
   finish typing.
+- On Android, symbols and equations are written in Roboto (Android has no Segoe UI Symbol). Signs Roboto lacks (some
+  set, logic and arrow signs) show on screen from Android's symbol fonts but are missing from a PDF saved on Android.
+  The equation sheet, Export and Android's own file pickers for pictures haven't been tried on an Android emulator yet.
+- Sheaf Preview doesn't save an image document by itself (it asks where, the first time): on Android, a picture with
+  changes not yet saved is lost if Android closes the app in the background.
 
 ## Where files live and uninstalling
 

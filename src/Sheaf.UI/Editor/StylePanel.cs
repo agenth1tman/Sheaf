@@ -39,7 +39,7 @@ public sealed class StylePanel : UserControl
         (now, step) => Math.Clamp(Math.Round(now / 2) * 2 + step * 2, 0, StyleChoices.LargestCorner));
     readonly StyleSlider _size = new("Size", StyleChoices.SmallestFont, 144, 1, Points, (now, step) => StyleChoices.Step((float)now, step, StyleChoices.FontSizes));
     readonly ComboBox _font = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
-    readonly Button _bold, _italic, _underline, _left, _centre, _right, _justify;
+    readonly Button _bold, _italic, _underline, _super, _sub, _left, _centre, _right, _justify, _symbol, _equation;
     readonly StackPanel _text;
     readonly Button _solid, _dashed, _dotted;
     readonly StackPanel _dashes;
@@ -72,6 +72,11 @@ public sealed class StylePanel : UserControl
         _bold = Toggle("bold", "Bold", button => Edit(item => StyleChoices.SetBold(item, !On(button))));
         _italic = Toggle("italic", "Italic", button => Edit(item => StyleChoices.SetItalic(item, !On(button))));
         _underline = Toggle("underline", "Underline", button => Edit(item => StyleChoices.SetUnderline(item, !On(button))));
+        // Raising and lowering go through the editor: while typing they style the chosen words, else the whole box.
+        _super = Toggle("superscript", "Superscript", _ => { if (!_syncing) ScriptRequested?.Invoke(this, TextScript.Super); });
+        _sub = Toggle("subscript", "Subscript", _ => { if (!_syncing) ScriptRequested?.Invoke(this, TextScript.Sub); });
+        _symbol = Labelled("symbol", "Symbol", "Insert Symbol", button => SymbolRequested?.Invoke(this, button));
+        _equation = Labelled("equation", "Equation", "Insert Equation", _ => EquationRequested?.Invoke(this, EventArgs.Empty));
         _left = Toggle("align-left", "Align Left", _ => Edit(item => item.Align = TextAlign.Left));
         _centre = Toggle("align-center", "Centre", _ => Edit(item => item.Align = TextAlign.Center));
         _right = Toggle("align-right", "Align Right", _ => Edit(item => item.Align = TextAlign.Right));
@@ -82,7 +87,9 @@ public sealed class StylePanel : UserControl
             Children =
             {
                 Caption("Font"), _font, _size,
-                new WrapPanel { ItemSpacing = 2, LineSpacing = 2, Children = { _bold, _italic, _underline, Divider(), _left, _centre, _right, _justify } },
+                new WrapPanel { ItemSpacing = 2, LineSpacing = 2, Children = { _bold, _italic, _underline, Divider(), _super, _sub } },
+                new WrapPanel { ItemSpacing = 2, LineSpacing = 2, Children = { _left, _centre, _right, _justify } },
+                new WrapPanel { ItemSpacing = 6, LineSpacing = 6, Children = { _symbol, _equation } },
             },
         };
 
@@ -161,6 +168,20 @@ public sealed class StylePanel : UserControl
     /// <summary>The chosen picture is to be cropped.</summary>
     public event EventHandler? CropRequested;
 
+    /// <summary>The words chosen (or the box) are to be raised or lowered, or put back on the line.</summary>
+    public event EventHandler<TextScript>? ScriptRequested;
+
+    /// <summary>The symbols are to be shown, from this button.</summary>
+    public event EventHandler<Button>? SymbolRequested;
+
+    public event EventHandler? EquationRequested;
+
+    /// <summary>Whether there is a text box to put a symbol or an equation in (one being typed in, or one chosen).</summary>
+    public bool CanInsert
+    {
+        set => _symbol.IsEnabled = _equation.IsEnabled = value;
+    }
+
     /// <summary>Shows the parts that apply and the settings of <paramref name="source"/> (the object or tool style shown).</summary>
     public void Show(StyleSections sections, PageObject? source)
     {
@@ -210,6 +231,8 @@ public sealed class StylePanel : UserControl
             Choose(_bold, source.Bold);
             Choose(_italic, source.Italic);
             Choose(_underline, StyleChoices.IsUnderlined(source));
+            Choose(_super, StyleChoices.ScriptOf(source) == TextScript.Super);
+            Choose(_sub, StyleChoices.ScriptOf(source) == TextScript.Sub);
             Choose(_left, source.Align == TextAlign.Left);
             Choose(_centre, source.Align == TextAlign.Center);
             Choose(_right, source.Align == TextAlign.Right);
@@ -263,9 +286,26 @@ public sealed class StylePanel : UserControl
     static Button Toggle(string icon, string name, Action<Button> act) =>
         Toggle(new Icon { Shape = icon, Width = 18, Height = 18, [!Icon.ForegroundProperty] = new DynamicResourceExtension("Text2") }, name, act);
 
+    /// <summary>A button with its icon and a word, for what opens something rather than switching.</summary>
+    static Button Labelled(string icon, string label, string name, Action<Button> act) =>
+        Toggle(new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            Children =
+            {
+                new Icon { Shape = icon, Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center, [!Icon.ForegroundProperty] = new DynamicResourceExtension("Text2") },
+                new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center },
+            },
+        }, name, act, null);
+
     static Button Toggle(Control content, string name, Action<Button> act)
+        => Toggle(content, name, act, "tool");
+
+    static Button Toggle(Control content, string name, Action<Button> act, string? kind)
     {
-        var button = new Button { Classes = { "tool" }, Content = content };
+        var button = new Button { Content = content };
+        if (kind is not null) button.Classes.Add(kind);
         ToolTip.SetTip(button, name);
         AutomationProperties.SetName(button, name);
         button.Click += (_, _) => act(button);

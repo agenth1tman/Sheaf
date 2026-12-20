@@ -23,6 +23,7 @@ public sealed class SheafApplication : AvaloniaAndroidApplication<App>
     {
         PlatformServices.Pdf = new AndroidPdfRenderer();
         PlatformServices.Motion = new AndroidMotionPreference(this);
+        PlatformServices.Fonts = new AndroidSystemFonts();
         MainActivity.UseTextSettings(Resources?.Configuration);
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Shared.ActivityLog.Error("unhandled", e.ExceptionObject as Exception ?? new Exception("Unknown error"));
         base.OnCreate();

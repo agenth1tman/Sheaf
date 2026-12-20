@@ -57,6 +57,7 @@ public static class OpenedFiles
     {
         foreach (char bad in Path.GetInvalidFileNameChars()) name = name.Replace(bad, '_');
         if (name.Length == 0) name = "Document";
-        return name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) ? name : name + ".pdf";
+        // A picture keeps its own ending, so it opens as an image; anything else is a PDF.
+        return name.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || Sheaf.Shared.Editing.ImageDocuments.IsPicture(name) ? name : name + ".pdf";
     }
 }

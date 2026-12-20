@@ -46,6 +46,7 @@ public partial class HomeView : UserControl
         PillNew.Click += (_, _) => NewNotebookRequested?.Invoke(this, EventArgs.Empty);
         FirstNotebook.Click += (_, _) => NewNotebookRequested?.Invoke(this, EventArgs.Empty);
         OpenButton.Click += async (_, _) => await PickPdfAsync();
+        NewImageButton.Click += (_, _) => NewImageRequested?.Invoke(this, EventArgs.Empty);
         PillOpen.Click += async (_, _) => await PickPdfAsync();
         ShelfBack.Click += (_, _) => Show(Showing.Home);
         NewShelfButton.Click += async (_, _) => await NewShelfAsync();
@@ -74,6 +75,9 @@ public partial class HomeView : UserControl
 
     /// <summary>New Notebook was pressed.</summary>
     public event EventHandler? NewNotebookRequested;
+
+    /// <summary>New Image was pressed.</summary>
+    public event EventHandler? NewImageRequested;
 
     /// <summary>Settings was pressed.</summary>
     public event EventHandler? SettingsRequested;
@@ -283,7 +287,8 @@ public partial class HomeView : UserControl
         Recent.IsVisible = recentShown && recent.Count > 0;
         NoRecent.IsVisible = recentShown && recent.Count == 0 && _showing != Showing.Search && !NoNotebooks.IsVisible;
         // With no notebooks either, the empty shelf says what to do; a heading over nothing would only add a blank.
-        RecentHead.IsVisible = recentShown && _showing != Showing.Recent && (recent.Count > 0 || (_showing == Showing.Home && NoRecent.IsVisible));
+        // On Home it always shows, for New Image; elsewhere only over something.
+        RecentHead.IsVisible = _showing == Showing.Home || (recentShown && _showing != Showing.Recent && recent.Count > 0);
         ShowAllRecent.IsVisible = _showing == Showing.Home && history.Count > RecentOnHome;
 
         foreach (var (nav, which) in new[] { (NavHome, Showing.Home), (NavNotebooks, Showing.AllNotebooks), (NavRecent, Showing.Recent) })
@@ -331,6 +336,8 @@ public partial class HomeView : UserControl
     /// <summary>Where a notebook's cover stands now, in this view's coordinates, and its pigment; null when it isn't in view.</summary>
     public (Rect Bounds, int Cover)? CoverOf(string path)
     {
+        // A blank image never saved anywhere has no file, so no cover.
+        if (string.IsNullOrEmpty(path)) return null;
         foreach (Button tile in Notebooks.GetVisualDescendants().OfType<Button>())
             if (tile.Tag is LibraryItem { Kind: LibraryItem.Kinds.Notebook } item && PathsEqual(item.Path, path) &&
                 tile.GetVisualDescendants().OfType<Controls.NotebookCover>().FirstOrDefault() is { } board &&
@@ -480,11 +487,16 @@ public partial class HomeView : UserControl
     async Task PickPdfAsync()
     {
         if (TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return;
-        var files = await storage.OpenFilePickerAsync(new FilePickerOpenOptions
+        var files = await Pickers.OpenFilesAsync(storage, new FilePickerOpenOptions
         {
-            Title = "Open PDF",
+            Title = "Open",
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("PDF") { Patterns = ["*.pdf"], MimeTypes = ["application/pdf"] }],
+            FileTypeFilter =
+            [
+                new FilePickerFileType("PDFs and pictures") { Patterns = ["*.pdf", "*.png", "*.jpg", "*.jpeg"], MimeTypes = ["application/pdf", "image/png", "image/jpeg"] },
+                new FilePickerFileType("PDF") { Patterns = ["*.pdf"], MimeTypes = ["application/pdf"] },
+                new FilePickerFileType("Pictures") { Patterns = ["*.png", "*.jpg", "*.jpeg"], MimeTypes = ["image/png", "image/jpeg"] },
+            ],
         });
         if (files.Count == 0) return;
         OpenedFrom = null;

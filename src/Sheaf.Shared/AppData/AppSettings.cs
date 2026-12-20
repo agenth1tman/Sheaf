@@ -63,6 +63,9 @@ public sealed class AppSettings
     /// <summary>Sheaf Preview has said its first-run welcome.</summary>
     public bool Welcomed { get; set; }
 
+    /// <summary>The symbols last put in text boxes, the latest first, shown at the top of Sheaf Preview's symbols.</summary>
+    public List<string> RecentSymbols { get; set; } = [];
+
     public bool HasWindowBounds => WindowWidth > 0 && WindowHeight > 0;
 
     public void Clamp()
@@ -74,6 +77,7 @@ public sealed class AppSettings
         LastOpenFolder ??= "";
         NotebookFolder ??= "";
         RecentTools = [.. (RecentTools ?? []).Where(id => !string.IsNullOrWhiteSpace(id)).Distinct().Take(SettingsStore.RecentToolLimit)];
+        RecentSymbols = [.. (RecentSymbols ?? []).Where(symbol => !string.IsNullOrEmpty(symbol)).Distinct().Take(8)];
         if (!SaveNextToOriginal && !Directory.Exists(OutputFolder)) SaveNextToOriginal = true;
     }
 }

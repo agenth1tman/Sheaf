@@ -34,6 +34,19 @@ public static class MathText
         ["cong"] = "≅", ["sim"] = "∼", ["R"] = "ℝ", ["N"] = "ℕ", ["Z"] = "ℤ", ["Q"] = "ℚ", ["C"] = "ℂ",
     };
 
+    /// <summary>
+    /// The symbols maths and science text needs, under a heading per kind, as the symbol pickers offer them: Greek
+    /// letters, operators, sets and logic, arrows, and units. All are in <see cref="SymbolFont"/>.
+    /// </summary>
+    public static readonly IReadOnlyList<(string Heading, string Symbols)> SymbolGroups =
+    [
+        ("Greek", "αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ"),
+        ("Operators", "±∓×÷·≈≠≡≤≥≪≫∝∞√∛∑∏∫∮∂∇∆"),
+        ("Sets and logic", "∈∉⊂⊃⊆∪∩∀∃∴∵ℝℕℤℚℂ"),
+        ("Arrows", "→←↔↑↓⇒⇐⇔"),
+        ("Units and geometry", "°′″ℏÅµΩ∠⊥∥≅∼½¼¾"),
+    ];
+
     /// <summary>Pairs of keys that stand for a sign, longest first.</summary>
     static readonly (string Typed, string Sign)[] Pairs =
     [

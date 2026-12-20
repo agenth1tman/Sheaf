@@ -462,7 +462,7 @@ public static class PageDrawing
         TextLayout.Lay(item, width, (text, style) =>
         {
             using SKFont font = FontFor(item, style);
-            return font.MeasureText(text);
+            return Typefaces.Measure(font, text);
         },
         // A line is as tall as the box's own font makes it, whatever symbols or small raised letters are on it.
         style =>
@@ -501,7 +501,7 @@ public static class PageDrawing
                 }
                 using SKFont font = FontFor(item, piece.Style);
                 float y = top + TextLayout.Drop(item, piece.Style);
-                if (piece.Text.Trim().Length > 0) canvas.DrawText(piece.Text, x, y - font.Metrics.Ascent, font, paint);
+                if (piece.Text.Trim().Length > 0) Typefaces.Draw(canvas, piece.Text, x, y - font.Metrics.Ascent, font, paint);
                 if (!piece.Style.Underline) continue;
                 float thickness = Math.Max(0.5f, item.FontSize * 0.06f), under = y + line.Height * 0.8f + thickness * 1.5f;
                 paint.Style = SKPaintStyle.Stroke;

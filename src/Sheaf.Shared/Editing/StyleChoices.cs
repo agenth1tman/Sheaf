@@ -146,6 +146,27 @@ public static class StyleChoices
             item.Spans = [];
     }
 
+    /// <summary>Where a whole text box sits on its line: raised or lowered when all its text is, else on the line.</summary>
+    public static TextScript ScriptOf(PageObject item) =>
+        item.Spans.Count > 0 && item.Spans.All(span => span.Script == item.Spans[0].Script) ? item.Spans[0].Script : TextScript.Normal;
+
+    /// <summary>Raises or lowers a whole text box, or puts it back on the line; back to one plain style, it needs no stretches.</summary>
+    public static void SetScript(PageObject item, TextScript script)
+    {
+        if (item.Kind != MarkKind.Text || item.Text.Length == 0) return;
+        if (item.Spans.Count == 0)
+        {
+            if (script == TextScript.Normal) return;
+            item.Spans = [new TextSpan { Length = item.Text.Length, Bold = item.Bold, Italic = item.Italic, Color = item.StrokeColor }];
+        }
+        // Text typed past the last stretch (an older box) is raised with the rest.
+        else item.Spans = TextStyling.Stretches(item);
+        foreach (TextSpan span in item.Spans) span.Script = script;
+        if (script == TextScript.Normal && item.Spans.All(span => !span.Underline && span.Font.Length == 0)
+            && item.Spans.Select(span => (span.Bold, span.Italic, span.Color)).Distinct().Count() == 1)
+            item.Spans = [];
+    }
+
     /// <summary>Bold or italic for a whole text box, its stretches of style included.</summary>
     public static void SetBold(PageObject item, bool bold)
     {

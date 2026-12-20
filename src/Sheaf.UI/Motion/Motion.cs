@@ -16,7 +16,25 @@ public static class Motion
     static bool? _forced;
 
     /// <summary>The system asks for less motion, or a sandbox run said so with "--reduce-motion".</summary>
-    public static bool Reduced => _forced ?? PlatformServices.Motion.ReduceMotion;
+    public static bool Reduced => _forced ?? SystemReduced();
+
+    static bool _systemReduced;
+    static long _askedAt = long.MinValue;
+
+    /// <summary>
+    /// The system's setting, asked at most twice a second: asking Windows took about a millisecond on the UI thread,
+    /// and every spring set going asks (a popover's open asked dozens of times). A change still shows within half a second.
+    /// </summary>
+    static bool SystemReduced()
+    {
+        long now = Environment.TickCount64;
+        if (now - _askedAt > 500)
+        {
+            _systemReduced = PlatformServices.Motion.ReduceMotion;
+            _askedAt = now;
+        }
+        return _systemReduced;
+    }
 
     /// <summary>For test runs: motion off (true), on (false), or as the system says (null).</summary>
     public static void Force(bool? reduced) => _forced = reduced;

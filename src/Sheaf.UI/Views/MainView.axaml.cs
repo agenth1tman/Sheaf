@@ -25,6 +25,8 @@ public partial class MainView : UserControl
         Home.SettingsRequested += (_, _) => Settings.Open();
         Home.Prompt = Prompt;
         Home.NewNotebookRequested += (_, _) => NewNotebook.Open();
+        Home.NewImageRequested += (_, _) => NewImage.Open();
+        NewImage.Made += async (_, size) => await OpenBlankImageAsync(size);
         Home.OpenRequested += async (_, path) => await OpenAsync(path);
         Welcome.Started += (_, _) => NewNotebook.Open();
         NewNotebook.Made += async (_, path) =>
@@ -82,6 +84,8 @@ public partial class MainView : UserControl
     async void GoBack(object? sender, RoutedEventArgs e)
     {
         if (Prompt.IsOpen) Prompt.Cancel();
+        else if (Equation.IsOpen) Equation.Cancel();
+        else if (NewImage.IsOpen) NewImage.Close();
         else if (Welcome.IsOpen) Welcome.Close();
         else if (Settings.IsOpen) Settings.Close();
         else if (NewNotebook.IsOpen) NewNotebook.Close();
@@ -107,6 +111,8 @@ public partial class MainView : UserControl
         foreach (WidthClass each in Enum.GetValues<WidthClass>()) Classes.Set(ClassName(each), each == now);
         Home.Fit(now);
         NewNotebook.Fit(now);
+        NewImage.Fit(now);
+        Equation.Fit(now);
         Settings.Fit(now);
         Welcome.Fit(now);
         Prompt.Fit(now);
@@ -148,6 +154,7 @@ public partial class MainView : UserControl
         _spare = null;
         editor.Fit(Room);
         editor.Prompt = Prompt;
+        editor.Equation = Equation;
         editor.Closed += (_, _) => ShowHome(editor);
         _editor = editor;
         // One still flying back into its cover goes at once.
@@ -209,6 +216,28 @@ public partial class MainView : UserControl
         }
         Home.IsVisible = false;
         await editor.OpenAsync(path);
+    }
+
+    /// <summary>Starts a blank image in place of Home.</summary>
+    async Task OpenBlankImageAsync((int Width, int Height, int Background) size)
+    {
+        if (_editor is not null) await _editor.CloseAsync();
+        if (_editor is not null) return;
+        EditorView editor = _spare ?? new EditorView();
+        _spare = null;
+        editor.Fit(Room);
+        editor.Prompt = Prompt;
+        editor.Equation = Equation;
+        editor.Closed += (_, _) => ShowHome(editor);
+        _editor = editor;
+        if (editor.Parent is null) Place.Children.Add(editor);
+        editor.Focusable = true;
+        editor.Opacity = 1;
+        editor.IsHitTestVisible = true;
+        Classes.Set("editing", true);
+        if (Classes.Contains("windowed")) editor.FrostBehind(WindowPill);
+        Home.IsVisible = false;
+        await editor.OpenImageAsync(null, size);
     }
 
     /// <summary>The document closed: Home comes back, and a notebook goes back into its cover on the shelf.</summary>

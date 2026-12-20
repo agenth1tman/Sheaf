@@ -11,7 +11,7 @@ using SkiaSharp;
 namespace Sheaf.UI.Controls;
 
 /// <summary>
-/// A file's first page, small, as Home's Recent cards show it: a white sheet with a hairline edge, the page drawn
+/// A file's first page (or a picture), small, as Home's Recent cards show it: a white sheet with a hairline edge, the page drawn
 /// into it from the top once the platform's PDF engine has drawn it (off the UI thread, one file at a time, kept for
 /// as long as the file isn't changed). Until then, and for files that can't be drawn, the sheet stays plain.
 /// </summary>
@@ -63,6 +63,14 @@ public sealed class PageThumb : Control
         {
             return await Task.Run(async () =>
             {
+                // A picture (an image document) is its own thumbnail.
+                if (Sheaf.Shared.Editing.ImageDocuments.IsPicture(path))
+                {
+                    // Made small as it is read (and turned the way its camera says), so a big photo never sits whole in memory.
+                    byte[] small = Sheaf.Core.Editing.ImageLook.Fit(await File.ReadAllBytesAsync(path), 240);
+                    using SKBitmap picture = Sheaf.Core.Rendering.Pictures.Decode(small);
+                    return ToBitmap(picture);
+                }
                 using IPdfPages pages = await PlatformServices.Pdf.OpenAsync(path, null);
                 if (pages.PageCount == 0) return null;
                 using SKBitmap drawn = await pages.RenderAsync(0, 240, CancellationToken.None);
@@ -80,7 +88,8 @@ public sealed class PageThumb : Control
         }
     }
 
-    static Bitmap ToBitmap(SKBitmap source)
+    /// <summary>A Skia picture as an Avalonia bitmap (copied, so the Skia one can go).</summary>
+    internal static Bitmap ToBitmap(SKBitmap source)
     {
         using SKBitmap bgra = source.ColorType == SKColorType.Bgra8888 ? source.Copy() : source.Copy(SKColorType.Bgra8888);
         var bitmap = new WriteableBitmap(new PixelSize(bgra.Width, bgra.Height), new Vector(96, 96), PixelFormats.Bgra8888, AlphaFormat.Premul);

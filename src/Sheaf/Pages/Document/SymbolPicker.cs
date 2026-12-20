@@ -14,14 +14,7 @@ internal sealed class SymbolPicker : Control, IItemHost
 {
     const int Columns = 12, Cell = 30, Inset = 8, LabelHeight = 22;
 
-    static readonly (string Heading, string Symbols)[] Groups =
-    [
-        ("Greek", "αβγδεζηθικλμνξπρστυφχψωΓΔΘΛΞΠΣΦΨΩ"),
-        ("Operators", "±∓×÷·≈≠≡≤≥≪≫∝∞√∛∑∏∫∮∂∇∆"),
-        ("Sets and logic", "∈∉⊂⊃⊆∪∩∀∃∴∵ℝℕℤℚℂ"),
-        ("Arrows", "→←↔↑↓⇒⇐⇔"),
-        ("Units and geometry", "°′″ℏÅµΩ∠⊥∥≅∼½¼¾"),
-    ];
+    static IReadOnlyList<(string Heading, string Symbols)> Groups => MathText.SymbolGroups;
 
     static readonly string[] Names = Groups.SelectMany(group => group.Symbols.Select(c => c.ToString())).ToArray();
 

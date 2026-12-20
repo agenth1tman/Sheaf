@@ -235,10 +235,10 @@
                       Foreground="{DynamicResource Text2}" IsHitTestVisible="False" />
             </Panel>
             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-              <Button x:Name="OpenButton" Classes="glass" AutomationProperties.Name="Open PDF">
+              <Button x:Name="OpenButton" Classes="glass" AutomationProperties.Name="Open" ToolTip.Tip="Open a PDF or a picture (PNG, JPEG)">
                 <StackPanel Orientation="Horizontal" Spacing="7">
                   <c:Icon Shape="file" Width="16" Height="16" Foreground="{DynamicResource Text}" />
-                  <TextBlock Text="Open PDF" />
+                  <TextBlock Text="Open" />
                 </StackPanel>
               </Button>
               <Button x:Name="NewButton" Classes="primary" AutomationProperties.Name="New Notebook">
@@ -346,7 +346,15 @@
 
             <Grid x:Name="RecentHead" ColumnDefinitions="Auto,*,Auto" Margin="0,0,0,16">
               <TextBlock Text="Recent" Classes="heading" FontSize="30" VerticalAlignment="Bottom" />
-              <Button x:Name="ShowAllRecent" Grid.Column="2" Classes="link" Content="Show All" VerticalAlignment="Bottom" />
+              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Bottom">
+                <Button x:Name="NewImageButton" Classes="link" AutomationProperties.Name="New Image" ToolTip.Tip="Start a blank picture to draw on">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:Icon Shape="image" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Classes="linktext" Text="New Image" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="ShowAllRecent" Classes="link" Content="Show All" VerticalAlignment="Bottom" />
+              </StackPanel>
             </Grid>
             <ItemsControl x:Name="Recent">
               <ItemsControl.ItemsPanel>
@@ -403,7 +411,7 @@
                     CornerRadius="30" Elevation="3" Background="{DynamicResource GlassDense}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
                     IsVisible="False">
       <StackPanel Orientation="Horizontal" Spacing="8">
-        <Button x:Name="PillOpen" MinHeight="46" Padding="20,0" Classes="glass" Content="Open PDF" />
+        <Button x:Name="PillOpen" MinHeight="46" Padding="20,0" Classes="glass" Content="Open" AutomationProperties.Name="Open" />
         <Button x:Name="PillNew" MinHeight="46" Padding="20,0" Classes="primary" Content="New Notebook" />
       </StackPanel>
     </c:SmoothBorder>

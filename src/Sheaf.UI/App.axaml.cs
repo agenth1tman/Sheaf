@@ -33,8 +33,8 @@ public partial class App : Application
             Ready((MainView)window.Content!);
             // The system's motion setting may have changed while Sheaf was behind other windows.
             window.Activated += (_, _) => ((MainView)window.Content!).FollowMotionSetting();
-            // A PDF given when starting (double-clicked, or "Open with") opens straight away.
-            if (desktop.Args?.FirstOrDefault(arg => arg.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) && File.Exists(arg)) is { } file) Open(file);
+            // A PDF or a picture given when starting (double-clicked, or "Open with") opens straight away.
+            if (desktop.Args?.FirstOrDefault(arg => (arg.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase) || Sheaf.Shared.Editing.ImageDocuments.IsPicture(arg)) && File.Exists(arg)) is { } file) Open(file);
         }
         else if (ApplicationLifetime is ISingleViewApplicationLifetime single)
         {

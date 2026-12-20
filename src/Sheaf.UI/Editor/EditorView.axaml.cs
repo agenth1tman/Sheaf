@@ -79,7 +79,7 @@ public partial class EditorView : UserControl
         LetPanelsResize();
         Canvas.EraserSize = Math.Clamp(App.Settings.EraserSize, 2, 96);
         LetStripPillDrag();
-        Frost.Attach(Canvas, TitlePill, PagePill, ToolsPill, StripPanel, StyleDock, QuickStrip, Dock, SelectionBar, FindBar);
+        Frost.Attach(Canvas, TitlePill, PagePill, ToolsPill, StripPanel, StyleDock, QuickStrip, Dock, SelectionBar, FindBar, Notice);
         // The page keeps clear of the floating cards: room for whichever show, at their width.
         StripPanel.SizeChanged += (_, _) => KeepPageClear();
         StyleDock.SizeChanged += (_, _) => KeepPageClear();
@@ -160,7 +160,7 @@ public partial class EditorView : UserControl
         TextEditor.LostFocus += (_, _) =>
         {
             // Styling the text from the panel keeps it open for typing.
-            if (!FocusInStylePanel()) HideTextEditor();
+            if (!FocusInStylePanel() && !_inserting) HideTextEditor();
         };
         TextEditor.KeyDown += (_, e) =>
         {
@@ -178,9 +178,16 @@ public partial class EditorView : UserControl
                 e.Handled = true;
                 return;
             }
+            if (ScriptKey(e))
+            {
+                e.Handled = true;
+                return;
+            }
             if (e.Key != Key.Escape) return;
             e.Handled = true;
-            HideTextEditor();
+            // The symbols go first; the typing stays.
+            if (_symbolsOpen is not null) _symbolsOpen.Hide();
+            else HideTextEditor();
         };
         DuplicateButton.Click += (_, _) => Canvas.DuplicateSelection();
         CopyButton.Click += async (_, _) => await CopyAsync();
@@ -243,6 +250,7 @@ public partial class EditorView : UserControl
         };
         Canvas.Scrolled += (_, _) => ShowPage();
         InitNotebook();
+        InitText();
         Shared.Ink.OwnBrushes.Load();
         UsePreset(0);
         Choose(EditTool.Draw);
@@ -252,7 +260,7 @@ public partial class EditorView : UserControl
     /// <summary>The document closed; Home shows again.</summary>
     public event EventHandler? Closed;
 
-    public string? FilePath => _path;
+    public string? FilePath => _path ?? _picture;
 
     bool _narrow;
 
@@ -304,6 +312,13 @@ public partial class EditorView : UserControl
 
     public async Task OpenAsync(string path)
     {
+        // A PNG or JPEG opens as an image document (EditorView.Images).
+        if (ImageDocuments.IsPicture(path))
+        {
+            await OpenImageAsync(path);
+            return;
+        }
+        _isImage = false;
         _path = path;
         _notebook = NotebookLibrary.Contains(App.Settings, path);
         TitleText.Text = Path.GetFileNameWithoutExtension(path);
@@ -525,7 +540,11 @@ public partial class EditorView : UserControl
         look.Italic = chosen ? TextStyling.All(typing, start, end, span => span.Italic) : here.Italic;
         look.StrokeColor = here.Color;
         bool underlined = chosen ? TextStyling.All(typing, start, end, span => span.Underline) : here.Underline;
-        look.Spans = underlined ? [TextStyling.Plain(look, look.Text.Length) with { Underline = true }] : [];
+        TextScript script = !chosen ? here.Script
+            : TextStyling.All(typing, start, end, span => span.Script == TextScript.Super) ? TextScript.Super
+            : TextStyling.All(typing, start, end, span => span.Script == TextScript.Sub) ? TextScript.Sub
+            : TextScript.Normal;
+        look.Spans = underlined || script != TextScript.Normal ? [TextStyling.Plain(look, look.Text.Length) with { Underline = underlined, Script = script }] : [];
         return look;
     }
 
@@ -533,6 +552,8 @@ public partial class EditorView : UserControl
     {
         if (_typing is null) return;
         _typing = null;
+        _inserting = false;
+        _symbolsOpen?.Hide();
         if (_rich is not null) _rich.Item = null;
         TextEditor.IsVisible = false;
         Canvas.FinishEditingText(removeIfEmpty: true);
@@ -813,6 +834,7 @@ public partial class EditorView : UserControl
         PenKind toolPen = _styles.TemplateOf(ToolStyles.FamilyOf(Canvas.Tool))?.Pen ?? PenKind.Pen;
         _sections = StyleChoices.Sections(selection, Canvas.Tool, _typing, toolPen);
         StyleBox.Show(_sections, StyleChoices.SourceOf(selection, Canvas.Tool, _typing is { } typing ? TypingLook(typing) : null, _styles));
+        StyleBox.CanInsert = CanInsertText;
     }
 
     /// <summary>
@@ -1072,6 +1094,13 @@ public partial class EditorView : UserControl
     {
         base.OnKeyDown(e);
         if (e.Handled) return;
+        // The symbols open with the keys elsewhere (a phone's keyboard put away): Esc and Android's Back close them first.
+        if (e.Key == Key.Escape && _symbolsOpen is not null)
+        {
+            _symbolsOpen.Hide();
+            e.Handled = true;
+            return;
+        }
         bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
         if (control)
         {
@@ -1141,7 +1170,7 @@ public partial class EditorView : UserControl
         UndoButton.IsEnabled = ready && _versions.CanUndo && !_saving;
         RedoButton.IsEnabled = ready && _versions.CanRedo && !_saving;
         SaveButton.IsEnabled = ready && !_saving;
-        SaveButton.Content = _saving ? "Saving…" : Autosaves && !_versions.IsDirty ? "Saved" : "Save";
+        SaveButton.Content = _saving ? "Saving…" : (Autosaves || (_isImage && _imageFile is not null)) && !_versions.IsDirty ? "Saved" : "Save";
         if (ready && Core.Notes.HandwritingReader.Available)
         {
             _reading.Stop();
@@ -1305,6 +1334,8 @@ public partial class EditorView : UserControl
 
     async Task<bool> SaveAsync(bool quiet)
     {
+        // An image saves as a picture, asking where the first time; it never saves by itself.
+        if (_isImage) return !quiet && await SaveImageAsync(ask: false);
         if (_document is null || _path is null || _saving) return false;
         long state = _versions.State;
         EditDocument snapshot = _document.Clone();
@@ -1344,6 +1375,7 @@ public partial class EditorView : UserControl
     public bool PutAwayOne()
     {
         if (Crop.IsOpen) Crop.Cancel();
+        else if (_symbolsOpen is not null) _symbolsOpen.Hide();
         else if (_typing is not null) HideTextEditor();
         else if (_room == WidthClass.Compact && StyleOpen) ShowStyle(false);
         else if (FindBar.IsVisible) CloseFind();
@@ -1360,6 +1392,11 @@ public partial class EditorView : UserControl
         // dot after the last save, and its autosave then failed every few seconds, the work folder gone.
         IsHitTestVisible = false;
         if (_writing is not null) await _writing;
+        if (!await SettleImageAsync())
+        {
+            IsHitTestVisible = true;
+            return;
+        }
         if (_document is not null && _versions.IsDirty && _path is not null && !await SaveAsync(quiet: false))
         {
             IsHitTestVisible = true;
