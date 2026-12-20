@@ -192,6 +192,7 @@ public sealed class PageObject
         copy.Erased = [.. Erased.Select(path => path.ToList())];
         copy.ErasedWidths = [.. ErasedWidths];
         copy.Brush = Brush?.Clone();
+        BrushPainter.ShareKept(this, copy);
         return copy;
     }
 
@@ -313,7 +314,7 @@ public sealed class PageEntry
     /// <summary>The words read from the page's handwriting, with boxes in page points; searchable, and saved as hidden text.</summary>
     public List<PageWord> Handwriting { get; set; } = [];
 
-    /// <summary>Which writing <see cref="Handwriting"/> was read from (<see cref="Notes.HandwritingReader.Signature"/>); empty when never read.</summary>
+    /// <summary>Which writing <see cref="Handwriting"/> was read from (<see cref="Notes.HandwritingReader.Signature(PageEntry)"/>); empty when never read.</summary>
     public string HandwritingSignature { get; set; } = "";
 
     public bool IsBlank => SourcePage < 0;
@@ -356,8 +357,12 @@ public sealed class EditDocument
 
     public EditDocument Clone() => Clone(page => page.Clone());
 
-    /// <summary>A copy that shares its pages with this document, but for page <paramref name="index"/>, which is <paramref name="copy"/>.</summary>
-    public EditDocument CloneSharing(int index, PageEntry copy) => Clone(page => ReferenceEquals(page, Pages[index]) ? copy : page);
+    /// <summary>A copy that shares its pages with this document, but for the pages at <paramref name="indexes"/>, which are copied.</summary>
+    public EditDocument CloneSharing(IReadOnlyCollection<int> indexes)
+    {
+        var copied = new HashSet<PageEntry>(indexes.Where(i => i >= 0 && i < Pages.Count).Select(i => Pages[i]), ReferenceEqualityComparer.Instance);
+        return Clone(page => copied.Contains(page) ? page.Clone() : page);
+    }
 
     /// <summary>A copy whose list of pages is its own but whose pages are the same ones, for a change to the list alone.</summary>
     public EditDocument CloneSharingPages() => Clone(page => page);

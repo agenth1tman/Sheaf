@@ -22,7 +22,7 @@ namespace Sheaf.UI.Editor;
 sealed record MenuChoice(string Name, string? Icon = null, bool Chosen = false, Action? Act = null, IReadOnlyList<MenuChoice>? Sub = null, string? Keys = null, bool Off = false);
 
 /// <summary>
-/// The dock, its quick-options strip, the top bar's menus and the pen case (phase 9l, the layout Umer chose from the
+/// The dock, its quick-options strip, the top bar's menus and the pen case (phase 9l, the layout chosen from the
 /// mock-ups): the dock holds only the hand's tools, and a tool's first tap picks it while a second opens all its
 /// options; actions open their menu at once; menus close with Esc, the same button, or a tap elsewhere, which only
 /// closes them.
@@ -657,6 +657,7 @@ public partial class EditorView
         KeptPens.Apply(_styles.Ink, preset);
         Canvas.PenFeel = KeptPens.FeelOf(preset);
         Choose(Canvas.Tool);
+        PenSettings.Warm(preset, TopLevel.GetTopLevel(this)?.RenderScaling ?? 1);
     }
 
     void KeepPensNow()
@@ -908,6 +909,8 @@ public partial class EditorView
 
     // The quick-options strip ----------------------------------------------------------------------------------
 
+    (PenPreset? Pen, WidthClass Room, bool Narrow) _builtPen;
+
     /// <summary>The tool's quick options above the dock: what is changed all the time.</summary>
     void BuildQuickStrip()
     {
@@ -924,6 +927,11 @@ public partial class EditorView
             PlacePills();
             return;
         }
+        // The same pen's strip again (its settings opened, the case tapped) is left as it is: made afresh, it took
+        // about 11 ms of the settings' opening.
+        (PenPreset? Pen, WidthClass Room, bool Narrow) penStrip = tool == EditTool.Draw && _presets.Count > 0 ? (_presets[_preset], _room, Bounds.Width > 0 && Bounds.Width < 400) : default;
+        if (tool == EditTool.Draw && kind == _builtKind && items.Count > 0 && _builtPen == penStrip) return;
+        _builtPen = penStrip;
         _builtKind = kind;
         items.Clear();
         if (tool == EditTool.Draw && _presets.Count > 0)

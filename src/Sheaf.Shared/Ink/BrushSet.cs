@@ -24,7 +24,7 @@ public sealed record BrushInfo(string Id, string Name, string Set, PenKind Kind,
 }
 
 /// <summary>
-/// The built-in pens and brushes (chosen by Umer from the mock-ups, 2026-12-12): writing pens as GoodNotes has them and
+/// The built-in pens and brushes (chosen from the mock-ups, 2026-12-12): writing pens as GoodNotes has them and
 /// art brushes as Procreate does. Writing pens are steadied only against jitter and thin a little with speed; brushes
 /// trail on a short string and answer speed and pressure strongly.
 /// </summary>

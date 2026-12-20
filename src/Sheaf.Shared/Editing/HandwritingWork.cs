@@ -67,10 +67,16 @@ public sealed class HandwritingWork
     public async Task<bool> ReadAsync(EditDocument document, Func<bool> stillCurrent)
     {
         bool changed = false;
-        foreach (PageEntry page in document.Pages.ToList())
+        // Every page's fingerprint is worked out on a worker, from a copy of its list of objects: on the screen's
+        // thread, the pass over a dense notebook held it 10 to 28 ms a moment after every change.
+        List<PageEntry> pages = [.. document.Pages];
+        List<PageObject[]> lists = [.. pages.Select(page => page.Objects.ToArray())];
+        string?[] signatures = await Task.Run(() => lists.Select(HandwritingReader.TrySignature).ToArray());
+        if (!stillCurrent()) return false;
+        for (int i = 0; i < pages.Count; i++)
         {
-            string signature = HandwritingReader.Signature(page);
-            if (signature == page.HandwritingSignature) continue;
+            PageEntry page = pages[i];
+            if (signatures[i] is not { } signature || signature == page.HandwritingSignature) continue;
             var current = HandwritingReader.Writing(page).ToList();
             // Only the lines that changed are read again: a page full of writing takes the recogniser seconds of
             // every core. The first reading of a page reads all of it.

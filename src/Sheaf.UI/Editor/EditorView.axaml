@@ -266,7 +266,7 @@
   </UserControl.Styles>
 
   <Grid RowDefinitions="Auto,*,Auto">
-    <!-- The top bar holds what is about the document (Umer's pick, phase 9l): back, its name and page, undo, the page
+    <!-- The top bar holds what is about the document (the layout picked in phase 9l): back, its name and page, undo, the page
          strip, pages, finding, zoom, style, more, and saving. The hand's tools are in the dock at the bottom. -->
 
     <!-- The page runs full-bleed under everything; the strip, the Style panel and the bars float over it as frosted

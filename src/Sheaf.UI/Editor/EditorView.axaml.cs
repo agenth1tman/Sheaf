@@ -197,7 +197,12 @@ public partial class EditorView : UserControl
         Canvas.ContextFingerLifted += (_, _) => RefocusContextMenu();
         Canvas.SelectionChanged += (_, _) =>
         {
+            // A button of the bar pressed last keeps the keys until the bar hides; then the page takes them back (undo
+            // after Tidy Handwriting, say, let the choice go and left the keys with nothing, so Ctrl+Z worked once).
+            bool barHadKeys = SelectionBar.IsVisible && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is Avalonia.Visual focused
+                && Avalonia.VisualTree.VisualExtensions.IsVisualAncestorOf(SelectionBar, focused);
             SelectionBar.IsVisible = Canvas.Selection.Count > 0 && !FindBar.IsVisible;
+            if (barHadKeys && !SelectionBar.IsVisible) Canvas.Focus();
             TidyButton.IsVisible = ChoiceHasWriting;
             SyncStyle();
             _layers?.Refresh();
@@ -310,18 +315,21 @@ public partial class EditorView : UserControl
             string folder = _workFolder;
             // Read on a worker, with the pages whose words were saved with them and still match what is there now
             // (working that out took 30 ms on the UI thread for a dense notebook, in the middle of the opening flight).
-            var (document, read) = await Task.Run(() =>
+            // Which strokes count as tidied and were read is noted there too (20 ms on the UI thread for a dense notebook).
+            var (document, handwriting) = await Task.Run(() =>
             {
                 EditDocument opened = DocumentStore.Open(path, folder, null);
-                List<PageEntry> matching = [.. opened.Pages.Where(entry => entry.HandwritingSignature.Length > 0 && entry.HandwritingSignature == Core.Notes.HandwritingReader.Signature(entry))];
-                return (opened, matching);
+                var work = new HandwritingWork();
+                work.MarkTidied(opened);
+                foreach (PageEntry entry in opened.Pages)
+                    if (entry.HandwritingSignature.Length > 0 && entry.HandwritingSignature == Core.Notes.HandwritingReader.Signature(entry)) work.NoteRead(entry);
+                return (opened, work);
             });
             _document = document;
             _images = new PageImages(source => _document!.Sources[source]);
             Canvas.Load(document, _images);
             Canvas.ShowNextSheet = _notebook;
-            _handwriting.MarkTidied(document);
-            foreach (PageEntry entry in read) _handwriting.NoteRead(entry);
+            _handwriting = handwriting;
             _finder.ReadAhead(document);
             if (document.Notebook is { } notebook && notebook.LastPage > 0) Dispatcher.UIThread.Post(() => Canvas.GoToPage(notebook.LastPage), DispatcherPriority.Background);
             Message.IsVisible = false;
@@ -347,7 +355,7 @@ public partial class EditorView : UserControl
     void Rule(int page, PaperStyle style)
     {
         if (_document is null) return;
-        _versions.Push(_document);
+        _versions.Push(_document, page);
         PageOperations.Rule(_document.Pages[page], style);
         Canvas.PageChanged(page);
         UpdateState();
@@ -357,13 +365,14 @@ public partial class EditorView : UserControl
     {
         if (_document is null) return;
         PageEntry model = _document.Pages[page];
-        _versions.Push(_document);
-        for (int i = 0; i < _document.Pages.Count; i++)
-            if (_document.Pages[i].IsBlank && i != page)
-            {
-                PageOperations.CopyPaper(model, _document.Pages[i]);
-                Canvas.PageChanged(i);
-            }
+        List<int> ruled = [.. Enumerable.Range(0, _document.Pages.Count).Where(i => _document.Pages[i].IsBlank && i != page)];
+        // Only the pages ruled are copied for undo; the step shares the rest.
+        _versions.Push(_document, ruled);
+        foreach (int i in ruled)
+        {
+            PageOperations.CopyPaper(model, _document.Pages[i]);
+            Canvas.PageChanged(i);
+        }
         UpdateState();
     }
 
@@ -574,7 +583,9 @@ public partial class EditorView : UserControl
     void RestyleSelection(Action<PageObject> change, object? session = null, bool live = false)
     {
         if (_document is null || Canvas.Selection.Count == 0) return;
-        if (session is null || _styleSession.Starts(session, Environment.TickCount64)) _versions.Push(_document);
+        // Only the chosen objects' page is copied for undo: copying a dense notebook whole held up the first step of
+        // every slider drag.
+        if (session is null || _styleSession.Starts(session, Environment.TickCount64)) _versions.Push(_document, Canvas.SelectionPage);
         if (session is null) _styleSession.End();
         foreach (PageObject item in Canvas.Selection)
         {
@@ -1126,7 +1137,7 @@ public partial class EditorView : UserControl
 
     void UpdateState()
     {
-        bool ready = _document is not null;
+        bool ready = _document is not null && !_closed;
         UndoButton.IsEnabled = ready && _versions.CanUndo && !_saving;
         RedoButton.IsEnabled = ready && _versions.CanRedo && !_saving;
         SaveButton.IsEnabled = ready && !_saving;
@@ -1159,7 +1170,8 @@ public partial class EditorView : UserControl
 
     // Handwriting ---------------------------------------------------------------------------------------------
 
-    readonly HandwritingWork _handwriting = new();
+    // Made afresh, on the worker reading it, for each document opened.
+    HandwritingWork _handwriting = new();
     readonly DispatcherTimer _reading = new() { Interval = TimeSpan.FromSeconds(4) };
     readonly DispatcherTimer _tidying = new() { Interval = TimeSpan.FromMilliseconds(1200) };
     bool _readingNow;
@@ -1205,7 +1217,8 @@ public partial class EditorView : UserControl
         }
         var pages = _handwriting.UntidiedPages(document);
         if (pages.Count == 0) return;
-        _versions.Push(document);
+        // Only the pages tidied are copied for undo (copying a whole dense notebook took about 40 ms).
+        _versions.Push(document, [.. pages.Select(page => document.Pages.IndexOf(page))]);
         _handwriting.TidyFresh(pages);
         foreach (PageEntry page in pages) Canvas.PageChanged(document.Pages.IndexOf(page));
         UpdateState();
@@ -1286,7 +1299,7 @@ public partial class EditorView : UserControl
     async Task AutosaveAsync()
     {
         _autosave.Stop();
-        if (!Autosaves || !_versions.IsDirty) return;
+        if (_closed || !Autosaves || !_versions.IsDirty) return;
         await SaveAsync(quiet: true);
     }
 
@@ -1343,11 +1356,21 @@ public partial class EditorView : UserControl
     {
         KeepPensNow();
         _autosave.Stop();
+        // Nothing reaches the page while it saves and flies back into its cover: a tap there (aiming at Home) drew a
+        // dot after the last save, and its autosave then failed every few seconds, the work folder gone.
+        IsHitTestVisible = false;
         if (_writing is not null) await _writing;
-        if (_document is not null && _versions.IsDirty && _path is not null && !await SaveAsync(quiet: false)) return;
+        if (_document is not null && _versions.IsDirty && _path is not null && !await SaveAsync(quiet: false))
+        {
+            IsHitTestVisible = true;
+            return;
+        }
         Shutdown();
         Closed?.Invoke(this, EventArgs.Empty);
     }
+
+    // Set once closed: nothing is read, tidied or saved any more.
+    bool _closed;
 
     /// <summary>Saves at once, for an app going into the background (Android may end it there without warning).</summary>
     public async Task SaveNowAsync()
@@ -1360,9 +1383,11 @@ public partial class EditorView : UserControl
 
     void Shutdown()
     {
+        _closed = true;
         TextLook.Changed -= OnTextLookChanged;
         _reading.Stop();
         _tidying.Stop();
+        _autosave.Stop();
         _images?.Dispose();
         _images = null;
         try { if (Directory.Exists(_workFolder)) Directory.Delete(_workFolder, recursive: true); }

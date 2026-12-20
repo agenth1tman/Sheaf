@@ -4,7 +4,7 @@ using Avalonia.Media;
 namespace Sheaf.UI.Editor;
 
 /// <summary>
-/// The kept pens drawn as pens (the mock-ups' look, chosen by Umer): each kind its own shape, standing tip up in a 26 by
+/// The kept pens drawn as pens (the look chosen from the mock-ups): each kind its own shape, standing tip up in a 26 by
 /// 104 box. The body takes the ink's colour; fountain pens and brushes keep their own handles and show the ink at the
 /// nib and a band. A light from the left rounds every body.
 /// </summary>

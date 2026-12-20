@@ -24,6 +24,7 @@ public partial class App : Application
         ActivityLog.Write($"Started the Avalonia app{(AppPaths.IsSandbox ? " in sandbox " + AppPaths.DataFolder : "")}");
         UseTestSwitches();
         Task.Run(AppPaths.CleanOldWork);
+        Core.Notes.HandwritingReader.WarmUp();
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {

@@ -139,7 +139,7 @@ public partial class EditorView
         // Still on the page (by reference: objects compare by value).
         List<PageObject> live = [.. writing.Where(item => document.Pages[page].Objects.Any(other => ReferenceEquals(other, item)))];
         if (live.Count == 0) return;
-        List<Gdi.RectangleF> before = [.. live.Select(ShapeGeometry.VisibleBounds)];
+        List<Gdi.RectangleF> before = [.. live.Select(item => item.Bounds)];
         _versions.Push(document, page);
         int tidied = HandwritingTidy.Tidy(live, words, HandwritingTidy.Ruling(document.Pages[page]));
         _handwriting.MarkTidied(live);

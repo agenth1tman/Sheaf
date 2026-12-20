@@ -651,6 +651,17 @@ public static class ShapeGeometry
     /// </summary>
     static void Bristles(List<InkPiece> pieces, List<PointF> points, IReadOnlyList<float> scales, int seed, float width, int count = 9)
     {
+        foreach (InkPiece run in BristleRuns(points, scales, seed, width, count))
+            if (run.Points.Length >= 2) pieces.Add(run);
+    }
+
+    /// <summary>
+    /// Each bristle's run, one for every bristle (some may be shorter than two points), its points index for index
+    /// with <paramref name="points"/> as far as it reaches before it runs dry.
+    /// </summary>
+    static List<InkPiece> BristleRuns(List<PointF> points, IReadOnlyList<float> scales, int seed, float width, int count)
+    {
+        var runs = new List<InkPiece>(count);
         var along = new float[points.Count];
         for (int i = 1; i < points.Count; i++) along[i] = along[i - 1] + Distance(points[i - 1], points[i]);
         float total = along[^1], reach = width * 1.3f;
@@ -667,8 +678,39 @@ public static class ShapeGeometry
                 float ends = Math.Min(1, Math.Min(along[i], total - along[i]) / Math.Max(0.01f, width * 3));
                 run.Add(Across(points, i, place * reach * scale * (0.55f + 0.45f * ends)));
             }
-            if (run.Count >= 2) pieces.Add(new InkPiece([.. run], thickness, alpha, Square: false));
+            runs.Add(new InkPiece([.. run], thickness, alpha, Square: false));
         }
+        return runs;
+    }
+
+    /// <summary>
+    /// A paint brush's bristles for a stroke being written (one run each, as <see cref="InkPieces(PageObject)"/> paints them), so
+    /// it can be drawn a stretch at a time. Empty for a drawing without bristles.
+    /// </summary>
+    public static List<InkPiece> BristleRuns(PageObject item, List<PointF> points, List<float>? pressures)
+    {
+        if (points.Count < 2 || item.Brush is not { Bristles: > 0 } look) return [];
+        float width = Math.Max(0.1f, item.StrokeWidth);
+        IReadOnlyList<float> scales = pressures is not null && pressures.Count == points.Count ? pressures : Speeds(points, width);
+        return BristleRuns(points, scales, Mix(item.Id.GetHashCode(), 0), width, look.Bristles);
+    }
+
+    /// <summary>
+    /// How far a bristle stroke being written is settled: the last point whose bristles stay as they are however it
+    /// goes on (the speed smoothing reaches four points on; the lift's narrowing reaches three widths back).
+    /// </summary>
+    public static int BristlesSettled(PageObject item, List<PointF> points)
+    {
+        float width = Math.Max(0.1f, item.StrokeWidth), along = 0, total = 0;
+        for (int i = 1; i < points.Count; i++) total += Distance(points[i - 1], points[i]);
+        int settled = -1;
+        for (int i = 0; i < points.Count - 5; i++)
+        {
+            if (i > 0) along += Distance(points[i - 1], points[i]);
+            if (total - along < width * 3) break;
+            settled = i;
+        }
+        return settled;
     }
 
     /// <summary>

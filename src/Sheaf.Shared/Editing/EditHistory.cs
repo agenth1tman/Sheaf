@@ -43,9 +43,16 @@ public sealed class EditHistory
     /// the earlier steps still sharing it, in its place, as it was until now, before the page changes.
     /// (Reading handwriting updates the words kept for search without a step; steps sharing the page see them too.)
     /// </summary>
-    public void Push(EditDocument current, int page = -1)
+    public void Push(EditDocument current, int page = -1) =>
+        Push(current, page >= 0 && page < current.Pages.Count ? [page] : null);
+
+    /// <summary>
+    /// Keeps <paramref name="current"/> as an undo step before the pages at <paramref name="pages"/> change, copying
+    /// only those (every page when null), as <see cref="Push(EditDocument, int)"/> does for one.
+    /// </summary>
+    public void Push(EditDocument current, IReadOnlyCollection<int>? pages)
     {
-        EditDocument kept = page >= 0 && page < current.Pages.Count ? current.CloneSharing(page, current.Pages[page].Clone()) : current.Clone();
+        EditDocument kept = pages is null ? current.Clone() : current.CloneSharing(pages);
         var copies = new Dictionary<PageEntry, PageEntry>(ReferenceEqualityComparer.Instance);
         for (int i = 0; i < current.Pages.Count; i++)
             if (!ReferenceEquals(current.Pages[i], kept.Pages[i])) copies[current.Pages[i]] = kept.Pages[i];
@@ -82,11 +89,16 @@ public sealed class EditHistory
     /// <summary>Moves the version on without an undo step, for a change nobody would undo (handwriting read for search).</summary>
     public void MarkChanged() => State = ++_nextState;
 
-    /// <summary>The version before <paramref name="current"/>, to show instead; null when there is none.</summary>
+    /// <summary>
+    /// The version before <paramref name="current"/>, to show instead; null when there is none. The version left is
+    /// kept for redo as it is, not copied: it is no longer shown, so nothing changes it, and the pages it shares with
+    /// the one shown stay safe because a change there pushes a step first, which lets go of redo. Copying a dense
+    /// notebook at every undo held the screen up for about 40 ms.
+    /// </summary>
     public EditDocument? Undo(EditDocument current)
     {
         if (_undo.Count == 0) return null;
-        _redo.Add((current.Clone(), State));
+        _redo.Add((current, State));
         var (document, state) = _undo[^1];
         _undo.RemoveAt(_undo.Count - 1);
         return Restore(current, document, state);
@@ -96,7 +108,8 @@ public sealed class EditHistory
     public EditDocument? Redo(EditDocument current)
     {
         if (_redo.Count == 0) return null;
-        _undo.Add((current.Clone(), State));
+        // Not copied either: a later change copies each page it touches into the steps still sharing it (Push).
+        _undo.Add((current, State));
         var (document, state) = _redo[^1];
         _redo.RemoveAt(_redo.Count - 1);
         return Restore(current, document, state);
@@ -113,7 +126,7 @@ public sealed class EditHistory
     public EditDocument? GoTo(EditDocument current, int target)
     {
         if (target == _undo.Count) return null;
-        EditDocument document = current.Clone();
+        EditDocument document = current;
         long state = State;
         while (_undo.Count > target)
         {

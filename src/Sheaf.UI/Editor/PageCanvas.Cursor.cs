@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media.Imaging;
+using Sheaf.Core.Editing;
 using Sheaf.Shared.Editing;
 using SkiaSharp;
 
@@ -23,6 +24,13 @@ public partial class PageCanvas
         base.OnAttachedToVisualTree(e);
         // The tool chosen before the page showed (the pen, usually) shows from the start.
         ShowToolCursor();
+        BrushPainter.KeptMade += OnKeptMade;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        BrushPainter.KeptMade -= OnKeptMade;
     }
 
     /// <summary>Which pointer shows over the page ("dot", "ring", "text", "hand", "arrow" or "cross"), for the inspector.</summary>

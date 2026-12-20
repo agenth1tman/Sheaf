@@ -148,7 +148,7 @@ public static class PenPresets
 {
     public const int Count = 5;
 
-    // Sheaf 2's case (Umer's pick from the mock-ups): a ballpoint, a fountain pen, a pencil, a highlighter and an ink
+    // Sheaf 2's case (picked from the mock-ups): a ballpoint, a fountain pen, a pencil, a highlighter and an ink
     // brush. Sheaf 1.2 sees their kinds: pen, pen, pencil, highlighter, brush.
     public static IReadOnlyList<PenPreset> Usual { get; } =
     [

@@ -10,8 +10,8 @@ namespace Sheaf.Shared.Ink;
 /// of their own) and draws only the rest. Each stretch is drawn knowing where it sits in the whole stroke
 /// (<see cref="InkSlice"/>), so a pencil's grain and a brush's taper run on across stretches. A solid see-through pen
 /// is drawn at full strength inside one layer of its transparency, so where stretches meet (or the line crosses
-/// itself) it doesn't darken, as on the page. Watercolour and the paint brush shape the whole stroke at once, so they
-/// are drawn afresh, once a frame. All in page points.
+/// itself) it doesn't darken, as on the page. A paint brush's bristles are kept each as far as it has settled (its
+/// outer ones run dry along the whole stroke, so they settle later). All in page points.
 /// </summary>
 public sealed class WetInk(PageObject item) : IDisposable
 {
@@ -24,11 +24,19 @@ public sealed class WetInk(PageObject item) : IDisposable
     float _frozenAlong;
 
     /// <summary>Whether this pen's stroke is kept in chunks.</summary>
-    // A textured brush is chunked too (its grain is fixed to the page, so stretches meet without a seam), except one
-    // with bristles, which run dry along the whole stroke.
+    // A textured brush is chunked too: its grain is fixed to the page, so stretches meet without a seam. One with
+    // bristles was drawn whole every frame, its cost growing with the stroke: a long Gouache stroke held the render
+    // thread 6 ms a frame at the median and 16 at the 99th.
     public bool Chunked { get; } = BrushPainter.Paints(item)
-        ? item.Brush!.Bristles == 0
-        : item.Pen is PenKind.Pen or PenKind.Marker or PenKind.Highlighter or PenKind.Pencil or PenKind.Crayon or PenKind.Brush;
+        || item.Pen is PenKind.Pen or PenKind.Marker or PenKind.Highlighter or PenKind.Pencil or PenKind.Crayon or PenKind.Brush;
+
+    /// <summary>A brush with bristles: each bristle is kept as far as it has settled (see FreezeBristles).</summary>
+    bool Bristly => Textured && item.Brush!.Bristles > 0;
+
+    // For a bristle brush: how far each bristle's kept stretches reach (the next carries on from that point), and how
+    // far the stroke had settled when the last was kept.
+    int[]? _bristleKept;
+    int _bristlesSettled;
 
     /// <summary>A textured brush, painted at full strength stretch by stretch inside one layer of its opacity.</summary>
     bool Textured => BrushPainter.Paints(item);
@@ -82,6 +90,11 @@ public sealed class WetInk(PageObject item) : IDisposable
 
     void DrawRest(SKCanvas canvas, IReadOnlyList<PointF> points, IReadOnlyList<float>? pressures, IReadOnlyList<PointF> tail, IReadOnlyList<float>? tailPressures)
     {
+        if (Bristly)
+        {
+            DrawBristlesRest(canvas, points, pressures, tail, tailPressures);
+            return;
+        }
         var run = Join(points, _frozen, pressures, tail, tailPressures);
         // The rest ends where the stroke ends now, so a brush tapers to the pen as it will when it lifts.
         Draw(canvas, run, new InkSlice(_frozen, _frozenAlong, _frozenAlong + Length(run.Points)));
@@ -89,6 +102,11 @@ public sealed class WetInk(PageObject item) : IDisposable
 
     void Freeze(IReadOnlyList<PointF> points, IReadOnlyList<float>? pressures, SKRect bounds)
     {
+        if (Bristly)
+        {
+            FreezeBristles(points, pressures, bounds);
+            return;
+        }
         while (Chunked && points.Count - 1 - _frozen >= ChunkPoints)
         {
             int end = _frozen + ChunkPoints;
@@ -104,6 +122,78 @@ public sealed class WetInk(PageObject item) : IDisposable
             _frozen = end;
             _frozenAlong += Length(stretch);
         }
+    }
+
+    /// <summary>
+    /// Keeps the bristles' newly settled stretches as a chunk once the stroke has settled another
+    /// <see cref="ChunkPoints"/> points: each bristle up to the settled point, or to where it runs dry so far (it
+    /// reaches further as the stroke grows, and carries on from there in a later chunk). Every stretch is cut square
+    /// where it meets the next, so the see-through bristles don't darken there.
+    /// </summary>
+    void FreezeBristles(IReadOnlyList<PointF> points, IReadOnlyList<float>? pressures, SKRect bounds)
+    {
+        List<PointF> all = Slice(points, 0, points.Count - 1);
+        int settled = ShapeGeometry.BristlesSettled(item, all);
+        if (settled - _bristlesSettled < ChunkPoints) return;
+        List<InkPiece> runs = ShapeGeometry.BristleRuns(item, all, pressures is null ? null : Slice(pressures, 0, pressures.Count - 1));
+        _bristleKept ??= new int[runs.Count];
+        var pieces = new List<InkPiece>();
+        var cuts = new List<BrushPainter.PieceCut[]?>();
+        for (int b = 0; b < runs.Count && b < _bristleKept.Length; b++)
+        {
+            int from = _bristleKept[b], to = Math.Min(settled, runs[b].Points.Length - 1);
+            if (to - from < 1) continue;
+            pieces.Add(runs[b] with { Points = runs[b].Points[from..(to + 1)] });
+            cuts.Add(from > 0 ? [Cut(all, runs[b], from, after: true), Cut(all, runs[b], to, after: false)] : [Cut(all, runs[b], to, after: false)]);
+            _bristleKept[b] = to;
+        }
+        _bristlesSettled = settled;
+        if (pieces.Count == 0) return;
+        using var chunk = new SKPictureRecorder();
+        BrushPainter.PaintPieces(chunk.BeginRecording(bounds), item, pieces, cuts, 1);
+        _chunks.Add(chunk.EndRecording());
+    }
+
+    /// <summary>The bristles from where each one's kept stretches end to where it reaches now, painted this frame only.</summary>
+    void DrawBristlesRest(SKCanvas canvas, IReadOnlyList<PointF> points, IReadOnlyList<float>? pressures, IReadOnlyList<PointF> tail, IReadOnlyList<float>? tailPressures)
+    {
+        var (all, weights) = Join(points, 0, pressures, tail, tailPressures);
+        if (all.Count == 0) return;
+        if (all.Count == 1)
+        {
+            // A touch that hasn't moved yet shows as a dot.
+            all = [all[0], new PointF(all[0].X + 0.05f, all[0].Y)];
+            weights = null;
+        }
+        List<InkPiece> runs = ShapeGeometry.BristleRuns(item, all, weights);
+        var pieces = new List<InkPiece>();
+        var cuts = new List<BrushPainter.PieceCut[]?>();
+        for (int b = 0; b < runs.Count; b++)
+        {
+            int from = _bristleKept is { } kept && b < kept.Length ? kept[b] : 0;
+            if (from > 0 && from < runs[b].Points.Length && runs[b].Points.Length - from < 2)
+            {
+                // A bristle kept as far as it reaches now: its kept stretch was cut square there, so its round end is
+                // drawn here (a speck of a line on, cut back to the same line).
+                BrushPainter.PieceCut end = Cut(all, runs[b], from, after: true);
+                PointF at = runs[b].Points[from];
+                float length = MathF.Max(1e-4f, MathF.Sqrt(end.Along.X * end.Along.X + end.Along.Y * end.Along.Y));
+                pieces.Add(runs[b] with { Points = [at, new PointF(at.X + end.Along.X / length * 0.01f, at.Y + end.Along.Y / length * 0.01f)] });
+                cuts.Add([end]);
+                continue;
+            }
+            if (runs[b].Points.Length - from < 2) continue;
+            pieces.Add(runs[b] with { Points = runs[b].Points[from..] });
+            cuts.Add(from > 0 ? [Cut(all, runs[b], from, after: true)] : null);
+        }
+        BrushPainter.PaintPieces(canvas, item, pieces, cuts, 1);
+    }
+
+    /// <summary>Where a bristle's stretch meets the next: across the stroke's way at that point.</summary>
+    static BrushPainter.PieceCut Cut(List<PointF> line, InkPiece run, int at, bool after)
+    {
+        PointF before = line[Math.Max(0, at - 1)], next = line[Math.Min(line.Count - 1, at + 1)];
+        return new BrushPainter.PieceCut(run.Points[at], new PointF(next.X - before.X, next.Y - before.Y), after);
     }
 
     /// <summary>How far back from its end a pen's stroke changes as it grows: a brush's taper (see ShapeGeometry's Varying).</summary>

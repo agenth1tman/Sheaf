@@ -43,12 +43,17 @@ public sealed class PageStrip : Control
     public void Follow(PageCanvas canvas)
     {
         _canvas = canvas;
-        canvas.Scrolled += (_, _) => InvalidateVisual();
+        canvas.Scrolled += (_, _) =>
+        {
+            FollowPage();
+            InvalidateVisual();
+        };
         canvas.Changed += (_, _) => InvalidateVisual();
         canvas.PicturesMade += (_, _) => InvalidateVisual();
         canvas.Laid += (_, _) =>
         {
             Lay();
+            FollowPage();
             InvalidateVisual();
         };
         Lay();
@@ -184,7 +189,7 @@ public sealed class PageStrip : Control
 
     Point _pressAt;
     double _pressOffset;
-    bool _dragging, _caught, _pressMouse, _rightPress;
+    bool _dragging, _caught, _pressMouse, _rightPress, _pressed;
     int _pressPage = -1;
     double _lastMove;
     readonly VelocityTracker _speed = new();
@@ -197,6 +202,47 @@ public sealed class PageStrip : Control
         _glide = null;
         _settle?.Catch();
         _settle = null;
+        _follow?.Catch();
+        _follow = null;
+    }
+
+    // Following the page in view: when the page shown changes to one whose tile is out of sight, the strip glides to
+    // it (to the middle when it was nowhere in sight, else just far enough), unless it is in someone's hands or moving
+    // by itself. A document just opened jumps there.
+    int _followed = -1;
+    EditDocument? _followedIn;
+    SpringMotion? _follow;
+
+    void FollowPage()
+    {
+        if (_canvas?.Document is not { } document || _tiles.Count != document.Pages.Count || Bounds.Height <= 0) return;
+        int current = _canvas.CurrentPage;
+        bool opened = !ReferenceEquals(document, _followedIn) && _followedIn?.Pages.FirstOrDefault()?.Id != document.Pages.FirstOrDefault()?.Id;
+        if (current == _followed && !opened) return;
+        _followed = current;
+        _followedIn = document;
+        if (current < 0 || current >= _tiles.Count) return;
+        if (!opened && (_lift is not null || _dragging || _pressed || _glide is { IsRunning: true } || _settle is not null)) return;
+        Rect tile = _tiles[current];
+        double top = tile.Top - Pad, bottom = tile.Bottom + Label + Pad, view = Bounds.Height, target = _offset;
+        if (bottom < _offset || top > _offset + view) target = (top + bottom - view) / 2;
+        else if (top < _offset) target = top;
+        else if (bottom > _offset + view) target = bottom - view;
+        target = Math.Clamp(target, 0, End);
+        if (Math.Abs(target - _offset) < 0.5) return;
+        _follow?.Catch();
+        if (opened || Motion.Reduced)
+        {
+            _follow = null;
+            _offset = target;
+            return;
+        }
+        _follow = new SpringMotion(this, MotionTokens.Settle, value =>
+        {
+            _offset = value;
+            InvalidateVisual();
+        }, _offset);
+        _follow.Target = target;
     }
 
     int TileAt(Point at)
@@ -218,6 +264,7 @@ public sealed class PageStrip : Control
         _pressOffset = _offset;
         _pressMouse = e.Pointer.Type == PointerType.Mouse;
         _pressPage = TileAt(_pressAt);
+        _pressed = true;
         _dragging = false;
         _speed.Clear();
         _speed.Add(e.Timestamp / 1000.0, _offset);
@@ -259,6 +306,7 @@ public sealed class PageStrip : Control
     {
         base.OnPointerReleased(e);
         _hold.Stop();
+        _pressed = false;
         // Decided before the capture goes: releasing it raises capture lost, which would end the drag a second time.
         bool dragged = _dragging;
         if (_lift is { } lift)
@@ -290,6 +338,7 @@ public sealed class PageStrip : Control
     {
         base.OnPointerCaptureLost(e);
         _hold.Stop();
+        _pressed = false;
         // A page held when the pointer is taken away lands where it is.
         if (_lift is { } lift)
         {

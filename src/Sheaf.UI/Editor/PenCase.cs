@@ -9,7 +9,7 @@ using Sheaf.UI.Theme;
 namespace Sheaf.UI.Editor;
 
 /// <summary>
-/// The pen case set into the dock (Umer's pick, phase 9l): the kept pens standing as pens in their colour and kind,
+/// The pen case set into the dock (the layout picked in phase 9l): the kept pens standing as pens in their colour and kind,
 /// only their tips showing, the chosen one risen above the dock's edge while the pen is the tool. Tap a pen to pick
 /// it; tap the chosen pen again to edit it in place; drag a pen sideways to move it in the case. Each pen rises and
 /// settles on a spring, and the others make room on one while a pen is dragged.

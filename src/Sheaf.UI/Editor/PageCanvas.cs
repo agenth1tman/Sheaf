@@ -58,6 +58,14 @@ public sealed partial class PageCanvas : Control
     /// </summary>
     Kept Remake(PageEntry entry, long version, SKImage? image, Kept? earlier)
     {
+        // Textured drawings not yet kept as pictures are painted on a worker meanwhile (see Unkept).
+        BrushPainter.PaintLater = true;
+        try { return RemakeNow(entry, version, image, earlier); }
+        finally { BrushPainter.PaintLater = false; }
+    }
+
+    Kept RemakeNow(PageEntry entry, long version, SKImage? image, Kept? earlier)
+    {
         PageObject[] objects = [.. entry.Objects.Where(item => !item.Hidden && !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item))];
         // Only added to: everything that was there is still there, first, and the same.
         if (earlier is { } old && old.Image == image && objects.Length > old.Objects.Length && old.Objects.Length > 0 && SameStart(objects, old.Objects))
@@ -131,7 +139,7 @@ public sealed partial class PageCanvas : Control
 
     /// <summary>
     /// An edit is about to start: the owner keeps an undo step. It gives the one page the edit will change, so the
-    /// step need only copy that page (see <see cref="EditHistory.Push"/>); anything the edit changes is on it.
+    /// step need only copy that page (see <see cref="EditHistory.Push(EditDocument, int)"/>); anything the edit changes is on it.
     /// </summary>
     public event EventHandler<int>? BeforeChange;
 
@@ -215,6 +223,20 @@ public sealed partial class PageCanvas : Control
         return null;
     }
 
+    // Pages whose picture painted a textured drawing as it is, its kept picture not yet made: recorded again on a
+    // worker once it is (BrushPainter.KeptMade), so the page draws from the kept picture from then on.
+    readonly HashSet<PageEntry> _unkept = new(ReferenceEqualityComparer.Instance);
+
+    void OnKeptMade(PageObject item) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+    {
+        foreach (var (entry, kept) in _pictures)
+            if (Array.Exists(kept.Objects, other => ReferenceEquals(other, item)))
+            {
+                _unkept.Add(entry);
+                InvalidateVisual();
+            }
+    });
+
     /// <summary>The page's paper (and PDF picture) alone, while its own picture is made: kept, so its pixels are too.</summary>
     SKPicture Paper(PageEntry entry, SKImage? image)
     {
@@ -257,6 +279,7 @@ public sealed partial class PageCanvas : Control
         _images = images;
         _images.Ready += OnImageReady;
         _pictures.Clear();
+        _unkept.Clear();
         _raster.Clear();
         _selection.Clear();
         _anchors.Clear();
@@ -275,7 +298,10 @@ public sealed partial class PageCanvas : Control
     {
         EndObjectGlide();
         _document = document;
-        _pictures.Clear();
+        // Pages the versions share (all but the ones the step copied) keep their pictures, which follow each page's own
+        // version: making every page in view again took 20 ms or more on a dense notebook at every undo.
+        var shown = new HashSet<PageEntry>(document.Pages, ReferenceEqualityComparer.Instance);
+        foreach (PageEntry gone in _pictures.Keys.Where(entry => !shown.Contains(entry)).ToList()) _pictures.Remove(gone);
         _syncNext = true;
         _selection.Clear();
         _anchors.Clear();
@@ -564,6 +590,11 @@ public sealed partial class PageCanvas : Control
                     }
                     else if (MadeSoon(entry, version, image) is { } made) kept = made;
                     else if (!known) kept = new Kept(version, image, Paper(entry, image), []);
+                }
+                else if (_unkept.Count > 0 && _unkept.Contains(entry) && MadeSoon(entry, version, image) is { } made)
+                {
+                    kept = made;
+                    _unkept.Remove(entry);
                 }
                 placed.Add(new PlacedPicture(kept.Picture, PageToCanvas(i), new SKRect((float)shown.Left, (float)shown.Top, (float)shown.Right, (float)shown.Bottom), kept.Before));
             }

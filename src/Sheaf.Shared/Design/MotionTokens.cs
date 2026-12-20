@@ -35,7 +35,7 @@ public static class MotionTokens
 
     /// <summary>
     /// A held pill let go (the strip's choice, dragged): it lands on its option with one small swing past and back, as
-    /// Apple's sliding selections do (Umer asked for that give, 2026-12-12). The one spring that swings visibly, about
+    /// Apple's sliding selections do (that give was asked for, 2026-12-12). The one spring that swings visibly, about
     /// 5 %, so it isn't in <see cref="All"/>.
     /// </summary>
     public static readonly SpringSpec Release = new(0.42, 0.68);

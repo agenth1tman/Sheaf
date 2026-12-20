@@ -56,11 +56,13 @@ public static class BrushPreview
         item.Strokes = [[.. builder.Curve.Select(p => new System.Drawing.PointF((float)p.X, (float)p.Y))]];
         item.Pressures = builder.HasWidths ? [[.. builder.Curve.Select(p => p.Pressure)]] : [];
         item.FitToStrokes();
-        PageDrawing.DrawObject(canvas, item);
-        using SKImage image = surface.Snapshot();
-        using SKData data = image.Encode(SKEncodedImageFormat.Png, 100);
-        using var stream = new MemoryStream(data.ToArray());
-        return new Bitmap(stream);
+        // A textured brush is painted straight at this size: the page's way keeps a picture of it at three pixels a
+        // point, nine times the work for a picture used once.
+        if (BrushPainter.Paints(item)) BrushPainter.Paint(canvas, item);
+        else PageDrawing.DrawObject(canvas, item);
+        // Handed over as pixels (a PNG made and read back cost a few ms more), at 96 dpi so it is drawn whole.
+        using SKPixmap pixels = surface.PeekPixels();
+        return new Bitmap(Avalonia.Platform.PixelFormat.Bgra8888, Avalonia.Platform.AlphaFormat.Premul, pixels.GetPixels(), new PixelSize(w, h), new Vector(96, 96), pixels.RowBytes);
     }
 
     /// <summary>A preview of a kept pen, with its own feel, colour, width and opacity.</summary>

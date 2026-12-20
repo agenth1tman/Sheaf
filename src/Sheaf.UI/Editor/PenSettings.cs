@@ -23,7 +23,8 @@ public sealed class PenSettings : UserControl
     static readonly string[] Kinds = ["fountain", "ball", "fineliner", "pencil", "highlighter", "marker"];
 
     readonly TextBlock _title = new() { Classes = { "title" }, VerticalAlignment = VerticalAlignment.Center };
-    readonly Image _preview = new() { Height = 66, Width = Wide - 24, Stretch = Stretch.Uniform };
+    const double PreviewWidth = Wide - 24, PreviewHeight = 66;
+    readonly Image _preview = new() { Height = PreviewHeight, Width = PreviewWidth, Stretch = Stretch.Uniform };
     readonly StackPanel _kinds = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     readonly StackPanel _widths = new() { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _widthText = Label(""), _opacityText = Label(""), _speedText = Label(""), _taperText = Label(""), _pressureText = Label(""),
@@ -160,21 +161,25 @@ public sealed class PenSettings : UserControl
     int _previewTicket;
 
     /// <summary>
-    /// Draws the preview stroke: at once when the panel shows a pen, else on a worker thread (it takes 4 to 8 ms, which
-    /// would hold up a slider being dragged), keeping only the latest.
+    /// Draws the preview stroke on a worker thread (it takes 4 to 20 ms, which would hold up a slider being dragged or
+    /// the panel rising), keeping only the latest. The preview of a pen as the panel opens on it is kept (see
+    /// <see cref="Warm"/>), so it is there from the first frame.
     /// </summary>
-    async void Preview(PenPreset pen, bool now = false)
+    async void Preview(PenPreset pen, bool opening = false)
     {
         int ticket = ++_previewTicket;
-        double scale = Math.Max(1, TopLevel.GetTopLevel(this)?.RenderScaling ?? 2), width = _preview.Width, height = _preview.Height;
-        if (now)
-        {
-            _preview.Source = BrushPreview.Render(pen, width, height, scale);
-            return;
-        }
+        double scale = Math.Max(1, TopLevel.GetTopLevel(this)?.RenderScaling ?? 2);
         try
         {
-            Avalonia.Media.Imaging.Bitmap picture = await Task.Run(() => BrushPreview.Render(pen, width, height, scale));
+            if (opening)
+            {
+                Task<Avalonia.Media.Imaging.Bitmap> kept = Kept(pen, scale);
+                if (!kept.IsCompleted) _preview.Source = null;
+                Avalonia.Media.Imaging.Bitmap shown = await kept;
+                if (ticket == _previewTicket) _preview.Source = shown;
+                return;
+            }
+            Avalonia.Media.Imaging.Bitmap picture = await Task.Run(() => BrushPreview.Render(pen, PreviewWidth, PreviewHeight, scale));
             if (ticket == _previewTicket) _preview.Source = picture;
             else picture.Dispose();
         }
@@ -183,6 +188,31 @@ public sealed class PenSettings : UserControl
             ActivityLog.Error("pen preview", ex);
         }
     }
+
+    // Each kept pen's preview as its settings open, made on a worker: drawn on the screen's thread as the panel
+    // opened (a textured brush's at three pixels a point), it held the rise up 150 ms or more. A handful of pens, so
+    // a few pictures; the oldest go past a dozen (not disposed: one may still be showing).
+    static readonly Dictionary<(PenPreset Pen, double Scale), Task<Avalonia.Media.Imaging.Bitmap>> Previews = [];
+    static readonly List<(PenPreset, double)> PreviewOrder = [];
+
+    static Task<Avalonia.Media.Imaging.Bitmap> Kept(PenPreset pen, double scale)
+    {
+        var key = (pen, scale);
+        if (Previews.TryGetValue(key, out var kept) && !kept.IsFaulted) return kept;
+        kept = Task.Run(() => BrushPreview.Render(pen, PreviewWidth, PreviewHeight, scale));
+        Previews[key] = kept;
+        PreviewOrder.Remove(key);
+        PreviewOrder.Add(key);
+        if (PreviewOrder.Count > 12)
+        {
+            Previews.Remove(PreviewOrder[0]);
+            PreviewOrder.RemoveAt(0);
+        }
+        return kept;
+    }
+
+    /// <summary>Makes a pen's preview ahead on a worker, as the pen is chosen, so its settings open with it drawn.</summary>
+    public static void Warm(PenPreset pen, double scale) => Kept(pen, Math.Max(1, scale));
 
     /// <summary>The numbers beside the sliders.</summary>
     void ShowValues(PenPreset pen)
@@ -206,7 +236,7 @@ public sealed class PenSettings : UserControl
         InkFeel feel = KeptPens.FeelOf(pen);
         _title.Text = brush.Name;
         _previewing.Stop();
-        Preview(pen, now: true);
+        Preview(pen, opening: true);
         if (kindChanged) BuildKinds(brush.BasedOn, pen);
         BuildWidths(pen);
         if (kindChanged || _colours.Children.Count == 0) BuildColours(pen.Color);

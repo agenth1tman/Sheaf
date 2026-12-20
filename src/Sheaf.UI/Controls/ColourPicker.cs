@@ -64,6 +64,10 @@ public sealed class ColourPicker : UserControl
         _hex.TextChanged += (_, _) =>
         {
             if (_syncing || ColourCode.Parse(_hex.Text) is not { } colour) return;
+            // The code of the colour already shown is no change. The box reports its text again after it is set (as
+            // the pen's settings open, say), which went on as a new colour: the pen was changed, saved and drawn
+            // again, about 240 ms each time the settings opened.
+            if (colour.ToArgb() == Value.ToArgb()) return;
             _typed = true;
             Show(Hsv.From(colour), updateHex: false);
             Changed?.Invoke(this, colour);
