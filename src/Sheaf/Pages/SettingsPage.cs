@@ -143,7 +143,7 @@ internal sealed class SettingsPage : TabContent
             Make.Hint("Text set in Geist and Geist Mono by the Geist Project Authors, and Sacramento by Astigmatic, under the SIL Open Font License 1.1."),
             Make.Hint("PDF editing by PDFsharp and MigraDoc (empira Software GmbH), and Office files read and written by the Open XML SDK (.NET Foundation), MIT License. Finding text by PdfPig and QR codes by ZXing.Net, Apache License 2.0. Pages are drawn, text is recognised and cameras and scanners are reached through Windows itself."),
             Make.Hint("The licences are in the Licenses folder next to Sheaf.exe."),
-            Make.Hint("Sheaf itself is released under the MIT License. Everything runs on this PC; nothing is uploaded and no account is needed."));
+            Make.Hint("Sheaf itself is free software under the GNU Affero General Public License, version 3 or later. Everything runs on this PC; nothing is uploaded and no account is needed."));
     }
 
     void LoadValues()

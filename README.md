@@ -11,7 +11,7 @@ batches. No account, nothing uploaded, one exe.
 
 - **Your files stay on your PC.** Web PDF services upload every document to their servers; Sheaf never sends
   anything anywhere. Redact a contract, sign a lease or edit a scan of your passport without it leaving the machine.
-- **No subscription, no daily limits, no watermark.** Everything is free and open source under the MIT License.
+- **No subscription, no daily limits, no watermark.** Everything is free and open source under the GNU AGPL.
 - **An editor, not just a viewer.** Most free PDF apps stop at highlighting and a signature. Sheaf has the tools of a
   drawing app: a vector pen, point-by-point editing of any shape, nine kinds of pen and brush, erasers, layers and
   groups, turning, flipping and cropping, align and distribute, and pictures you can crop, round, fade and recolour.
@@ -580,7 +580,11 @@ were saved.
 
 ## License
 
-Sheaf is released under the [MIT License](LICENSE).
+Sheaf is free software: you can redistribute it and/or modify it under the terms of the
+[GNU Affero General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version. It is distributed in the hope that it will be useful, but without any
+warranty; see the license for details. Earlier releases came out under the MIT License, and copies of those stay under
+it.
 
 Third-party parts, with their licences shipped in the `Licenses` folder next to `Sheaf.exe`
 (see [THIRD-PARTY-NOTICES](src/Sheaf.Core/Assets/Licenses/THIRD-PARTY-NOTICES.txt)):
@@ -588,8 +592,8 @@ Third-party parts, with their licences shipped in the `Licenses` folder next to 
 - **Geist** and **Geist Mono** by the Geist Project Authors, **Sacramento** by Astigmatic, and **Instrument Serif**
   by the Instrument Serif Project Authors (Sheaf Preview's titles), under the SIL Open Font License 1.1. The embedded Geist copies carry a "Sheaf " prefix in their internal names so an installed Geist
   is never used instead; Sacramento is unmodified.
-- **PDFsharp** 6.2.4 (empira Software GmbH), MIT License. Versions 6.5.0 and later are AGPL-3.0, so the package is
-  pinned; don't upgrade it without accepting that licence.
+- **PDFsharp** 6.2.4 (empira Software GmbH), MIT License. Versions 6.5.0 and later are AGPL-3.0; the package stays
+  pinned at 6.2.4 for now.
 - **MigraDoc** 6.2.4 (empira Software GmbH, page layout for the built-in Word and Excel converters) and the
   **Open XML SDK** 3.5.1 (.NET Foundation, reading and writing Office files), MIT License.
 - **PdfPig** (text positions, for finding and marking text and for PDF to Word), Apache License 2.0.
