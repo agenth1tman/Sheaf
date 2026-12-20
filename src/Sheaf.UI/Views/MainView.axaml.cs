@@ -24,7 +24,7 @@ public partial class MainView : UserControl
         Sheet.Behind = Place;
         Home.SettingsRequested += (_, _) => Settings.Open();
         Home.Prompt = Prompt;
-        Home.NewNotebookRequested += (_, _) => NewNotebook.Open();
+        Home.NewNotebookRequested += (_, folder) => NewNotebook.Open(folder);
         Home.NewImageRequested += (_, _) => NewImage.Open();
         NewImage.Made += async (_, size) => await OpenBlankImageAsync(size);
         Home.OpenRequested += async (_, path) => await OpenAsync(path);
@@ -132,6 +132,26 @@ public partial class MainView : UserControl
         _spare = new EditorView { Opacity = 0, IsHitTestVisible = false, Focusable = false };
         _spare.Fit(Room);
         Place.Children.Add(_spare);
+        Avalonia.Threading.DispatcherTimer.RunOnce(
+            () => Avalonia.Threading.Dispatcher.UIThread.Post(WarmPopups, Avalonia.Threading.DispatcherPriority.ApplicationIdle), TimeSpan.FromSeconds(1));
+    }
+
+    bool _warmed;
+
+    /// <summary>
+    /// Opens a menu unseen and closes it again while Home sits idle after starting: the first menu or popover of a
+    /// session held the screen's thread about 150 ms (Avalonia making its popup layer and a menu's templates for the
+    /// first time), at the first right-click, More or symbol popover. After this, the first costs what any other does.
+    /// </summary>
+    void WarmPopups()
+    {
+        if (_warmed || _editor is not null || !Home.IsVisible || Home.Bounds.Width <= 0) return;
+        _warmed = true;
+        var menu = new MenuFlyout { Placement = Avalonia.Controls.PlacementMode.TopEdgeAlignedLeft };
+        menu.FlyoutPresenterClasses.Add("unseen");
+        menu.Items.Add(new MenuItem { Header = "Sheaf" });
+        menu.Opened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(menu.Hide, Avalonia.Threading.DispatcherPriority.Background);
+        menu.ShowAt(Home);
     }
 
     /// <summary>The document open now, if any.</summary>

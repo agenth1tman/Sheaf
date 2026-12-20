@@ -108,10 +108,10 @@ public sealed class EquationSheet : Sheet
                     _chips,
                     _paper,
                     hints,
-                    _buttons,
                 },
             },
         };
+        Footer = _buttons;
         CardWidth = 500;
     }
 

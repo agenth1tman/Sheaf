@@ -245,7 +245,8 @@ public partial class EditorView
             else
             {
                 await Task.Run(() => DocumentStore.Save(snapshot, temp, keepEditable: false));
-                await ImageDocuments.ExportPagesAsync(temp, jpeg, (index, total, bytes) => Dispatcher.UIThread.InvokeAsync(() => Write(index, total, bytes)));
+                // From a worker: opening the PDF to draw it held the screen's thread about 12 ms before its first wait.
+                await Task.Run(() => ImageDocuments.ExportPagesAsync(temp, jpeg, (index, total, bytes) => Dispatcher.UIThread.InvokeAsync(() => Write(index, total, bytes))));
             }
             ActivityLog.Write($"Exported {Words.Count(written, "picture", "pictures")} ({(jpeg ? "JPEG" : "PNG")})");
             Tell(written == 1 ? $"Exported {single?.Name}." : $"Exported {written} pictures to {folder?.Name}.");

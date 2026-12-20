@@ -10,8 +10,8 @@
     <ApplicationTitle>Sheaf</ApplicationTitle>
     <ApplicationVersion>4</ApplicationVersion>
     <!-- A preview of the next version, beside the WinForms 1.2 releases. -->
-    <Version>2.0.0-preview.4</Version>
-    <ApplicationDisplayVersion>2.0.0-preview.4</ApplicationDisplayVersion>
+    <Version>$(PreviewVersion)</Version>
+    <ApplicationDisplayVersion>$(PreviewVersion)</ApplicationDisplayVersion>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
     <!-- Marshal methods leave Java callbacks unbound after an incremental build (the app dies at start with
          UnsatisfiedLinkError), so callbacks are registered at run time instead. -->

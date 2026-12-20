@@ -63,7 +63,7 @@ public partial class HomeView
     {
         if (_choosing) Choose(false);
         else if (!string.IsNullOrEmpty(Search.Text)) Search.Text = "";
-        else if (_showing != Showing.Home) Show(Showing.Home);
+        else if (_showing != Showing.Home) GoUp();
         else return false;
         return true;
     }
@@ -151,9 +151,9 @@ public partial class HomeView
         string root = NotebookLibrary.Root(App.Settings);
         List<string> chosen = [.. _chosen];
         void MoveAll(string folder) => Try("moving notebooks", () => { foreach (string path in chosen) NotebookLibrary.Move(path, folder); });
-        List<MenuChoice> items = [new("No Shelf", "home", false, () => { MoveAll(root); Choose(false); })];
-        foreach (string shelf in NotebookLibrary.Shelves(root))
-            items.Add(new(Path.GetFileName(shelf), "folder", false, () => { MoveAll(shelf); Choose(false); }));
+        List<MenuChoice> items = [];
+        foreach (string folder in NotebookLibrary.Folders(root))
+            items.Add(new(LibraryShelf.FolderName(root, folder), PathsEqual(folder, root) ? "home" : "folder", false, () => { MoveAll(folder); Choose(false); }));
         items.Add(new("-"));
         items.Add(new("New Shelf…", "plus", false, async () =>
         {
@@ -268,6 +268,7 @@ public partial class HomeView
         DragLayer.Children.Add(picture);
         carry.Picture = picture;
         carry.Tile.Opacity = 0.25;
+        ShowDropBar(carry);
         Haptics.Tick();
         _lift = new SpringMotion(this, MotionTokens.Snappy, value =>
         {
@@ -322,14 +323,18 @@ public partial class HomeView
     (Control Target, string Folder)? TargetUnder(Carry carry, Point at)
     {
         string root = NotebookLibrary.Root(App.Settings), here = Path.GetDirectoryName(carry.Item.Path) ?? root;
-        IEnumerable<(Control, string)> targets = Notebooks.GetVisualDescendants().OfType<Button>()
-            .Where(tile => tile.Tag is LibraryItem { Kind: LibraryItem.Kinds.Shelf })
-            .Select(tile => ((Control)tile, ((LibraryItem)tile.Tag!).Path));
+        // The bar of places first: it floats over the tiles.
+        IEnumerable<(Control, string)> targets = DropBar.IsVisible
+            ? DropTargets.Children.OfType<Button>().Where(pill => pill.Tag is string).Select(pill => ((Control)pill, (string)pill.Tag!))
+            : [];
+        targets = targets.Concat(Notebooks.GetVisualDescendants().OfType<Button>()
+            .Where(tile => tile.Tag is LibraryItem { Kind: LibraryItem.Kinds.Shelf } && tile.Bounds.Width > 0)
+            .Select(tile => ((Control)tile, ((LibraryItem)tile.Tag!).Path)));
         if (Sidebar.IsVisible)
             targets = targets.Concat(ShelfList.GetVisualDescendants().OfType<Button>().Where(row => row.Tag is LibraryItem).Select(row => ((Control)row, ((LibraryItem)row.Tag!).Path)));
         if (!PathsEqual(here, root))
         {
-            targets = targets.Append((ShelfBack, root));
+            targets = targets.Append((ShelfBack, Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(here)) ?? root));
             if (Sidebar.IsVisible) targets = targets.Append((NavHome, root)).Append((NavNotebooks, root));
         }
         foreach (var (target, folder) in targets)
@@ -339,6 +344,76 @@ public partial class HomeView
         }
         return null;
     }
+
+    // The bar of places that rises while a cover is carried: out of the shelf or folder it is in, and onto any shelf,
+    // wherever the page is scrolled and on a phone too (where there is no sidebar, and the way back was only a link).
+
+    const int ShelvesInBar = 8;
+    SpringMotion? _dropBarMotion;
+    readonly TranslateTransform _dropBarMove = new();
+
+    void ShowDropBar(Carry carry)
+    {
+        string root = NotebookLibrary.Root(App.Settings), here = Path.GetDirectoryName(carry.Item.Path) ?? root;
+        string up = PathsEqual(here, root) ? root : Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(here)) ?? root;
+        DropTargets.Children.Clear();
+        if (!PathsEqual(here, root))
+        {
+            if (PathsEqual(up, root)) DropTargets.Children.Add(DropPill("Off the Shelf", "home", root));
+            else
+            {
+                DropTargets.Children.Add(DropPill("Out to " + Path.GetFileName(up), "chevron-left", up));
+                DropTargets.Children.Add(DropPill("Off the Shelf", "home", root));
+            }
+        }
+        foreach (string shelf in NotebookLibrary.Shelves(root).Where(shelf => !PathsEqual(shelf, here) && !PathsEqual(shelf, up)).Take(ShelvesInBar))
+            DropTargets.Children.Add(DropPill(Path.GetFileName(shelf), "folder", shelf));
+        if (DropTargets.Children.Count == 0) return;
+        DropBar.MaxWidth = Math.Max(200, Bounds.Width - 32);
+        DropBar.RenderTransform = _dropBarMove;
+        DropBar.IsVisible = true;
+        ActionPill.IsVisible = false;
+        _dropBarMotion ??= new SpringMotion(this, MotionTokens.Settle, value =>
+        {
+            DropBar.Opacity = Math.Clamp(value, 0, 1);
+            _dropBarMove.Y = (1 - value) * 36;
+            if (value <= 0.001 && _carry is null) DropBar.IsVisible = false;
+        }, 0);
+        if (Motion.Reduced) _dropBarMotion.Jump(1);
+        else _dropBarMotion.Target = 1;
+    }
+
+    void HideDropBar()
+    {
+        if (!DropBar.IsVisible) return;
+        ActionPill.IsVisible = _width == WidthClass.Compact && !_choosing;
+        if (_dropBarMotion is null || Motion.Reduced)
+        {
+            _dropBarMotion?.Jump(0);
+            DropBar.IsVisible = false;
+            return;
+        }
+        _dropBarMotion.Target = 0;
+    }
+
+    static Button DropPill(string text, string icon, string folder) => new()
+    {
+        Classes = { "glass", "drop" },
+        Tag = folder,
+        MinHeight = 44,
+        Padding = new Thickness(16, 0),
+        Content = new StackPanel
+        {
+            Orientation = Avalonia.Layout.Orientation.Horizontal,
+            Spacing = 7,
+            Children =
+            {
+                new Icon { Shape = icon, Width = 16, Height = 16 },
+                new TextBlock { Text = text, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, MaxWidth = 180, TextTrimming = TextTrimming.CharacterEllipsis },
+            },
+        },
+        [Avalonia.Automation.AutomationProperties.NameProperty] = text,
+    };
 
     FrameLoop? _scrolling;
 
@@ -370,6 +445,7 @@ public partial class HomeView
         _scrolling?.Stop();
         _lift?.Catch();
         carry.Over?.Target.Classes.Set("droptarget", false);
+        HideDropBar();
         if (!carry.Lifted || carry.Picture is null) return;
         Point from = new(carry.At.X - carry.Grab.X + carry.Size.Width / 2, carry.At.Y - carry.Grab.Y + carry.Size.Height / 2);
         double tilt = carry.Tilt, grown = _liftScale;

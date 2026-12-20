@@ -125,10 +125,10 @@ public sealed class NewImageSheet : Sheet
                 {
                     new TextBlock { Text = "New Image", Classes = { "heading" }, FontSize = 30 },
                     new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Children = { preview, fields } },
-                    _buttons,
                 },
             },
         };
+        Footer = _buttons;
         CardWidth = 540;
         FillSize();
     }

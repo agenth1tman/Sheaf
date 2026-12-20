@@ -26,6 +26,9 @@ public sealed class NewNotebookSheet : Sheet
     readonly Button _make = new() { Classes = { "primary" }, Content = "Make Notebook" };
     readonly Button _cancel = new() { Content = "Cancel" };
     readonly Grid _buttons = new() { ColumnSpacing = 8 };
+    // Where it goes, under the heading, when that is a shelf or a folder rather than the library's top.
+    readonly TextBlock _where = new() { Classes = { "caps" }, IsVisible = false, Margin = new Thickness(0, -10, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+    string? _folder;
 
     public NewNotebookSheet()
     {
@@ -85,11 +88,12 @@ public sealed class NewNotebookSheet : Sheet
                 Children =
                 {
                     new TextBlock { Text = "New Notebook", Classes = { "heading" }, FontSize = 30 },
+                    _where,
                     new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), Children = { preview, fields } },
-                    _buttons,
                 },
             },
         };
+        Footer = _buttons;
         CardWidth = 520;
     }
 
@@ -118,8 +122,13 @@ public sealed class NewNotebookSheet : Sheet
         }
     }
 
-    public void Open()
+    /// <summary>Opens the sheet for a notebook in <paramref name="folder"/> (a shelf or a folder in one), or at the library's top.</summary>
+    public void Open(string? folder = null)
     {
+        string root = NotebookLibrary.Root(App.Settings);
+        _folder = folder is not null && Directory.Exists(folder) ? folder : null;
+        _where.Text = _folder is null || LibraryShelf.Depth(root, _folder) == 0 ? "" : "ON " + LibraryShelf.FolderName(root, _folder).ToUpper(System.Globalization.CultureInfo.CurrentCulture);
+        _where.IsVisible = _where.Text.Length > 0;
         _title.Text = "";
         Present();
         Avalonia.Threading.Dispatcher.UIThread.Post(() => _title.Focus(), Avalonia.Threading.DispatcherPriority.Loaded);
@@ -132,9 +141,9 @@ public sealed class NewNotebookSheet : Sheet
         PaperStyle paper = PaperPattern.Styles[Math.Max(0, _paper.SelectedIndex)].Style;
         try
         {
-            string root = NotebookLibrary.Root(App.Settings);
-            Directory.CreateDirectory(root);
-            string path = NotebookLibrary.Create(root, title, cover, A4, White, paper);
+            string folder = _folder ?? NotebookLibrary.Root(App.Settings);
+            Directory.CreateDirectory(folder);
+            string path = NotebookLibrary.Create(folder, title, cover, A4, White, paper);
             Close();
             Made?.Invoke(this, path);
         }

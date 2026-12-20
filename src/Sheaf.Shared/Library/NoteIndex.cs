@@ -73,7 +73,7 @@ public static partial class NoteIndex
     static HashSet<string> NotebookFiles(string root)
     {
         var files = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (string folder in new[] { root }.Concat(NotebookLibrary.Shelves(root)))
+        foreach (string folder in NotebookLibrary.Folders(root))
         {
             try { if (Directory.Exists(folder)) files.UnionWith(Directory.GetFiles(folder, "*.pdf")); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

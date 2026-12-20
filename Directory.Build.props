@@ -9,6 +9,8 @@
     <Product>Sheaf</Product>
     <Copyright>© 2026 agenth1tman</Copyright>
     <Version>1.2.2</Version>
+    <!-- Sheaf Preview's version, in one place for its three projects (the screens report it in Settings). -->
+    <PreviewVersion>2.0.0-preview.4</PreviewVersion>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <!-- No .pdb files next to the released exe. -->
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>

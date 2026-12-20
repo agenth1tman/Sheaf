@@ -14,26 +14,46 @@ public sealed record LibraryItem(LibraryItem.Kinds Kind, string Path, string Tit
     {
         Kinds.Notebook => $"{Words.Pages(Pages)} · {LibraryShelf.When(Modified)}",
         Kinds.Shelf => Words.Count(Count, "notebook", "notebooks"),
-        _ => "Back to all notebooks",
+        _ => Title == "All Notebooks" ? "Back to all notebooks" : $"Back to {Title}",
     };
 }
 
 /// <summary>What Home shows of the library and of the files opened lately, the same on every platform.</summary>
 public static class LibraryShelf
 {
-    /// <summary>The tiles of a folder of the library: its shelves (at the top only), then its notebooks, newest first.</summary>
+    /// <summary>
+    /// The tiles of a folder of the library: inside a shelf or folder first the way back out (to the folder it is in),
+    /// then its shelves or folders, then its notebooks, newest first.
+    /// </summary>
     public static List<LibraryItem> Items(AppSettings settings, string? shelf = null)
     {
         string root = NotebookLibrary.Root(settings);
+        string here = shelf ?? root;
         var items = new List<LibraryItem>();
-        if (shelf is null)
-            items.AddRange(NotebookLibrary.Shelves(root).Select(folder =>
-                new LibraryItem(LibraryItem.Kinds.Shelf, folder, Path.GetFileName(folder), Count: NotebookLibrary.CountIn(folder))));
-        else items.Add(new LibraryItem(LibraryItem.Kinds.Up, root, "All Notebooks"));
-        items.AddRange(NotebookLibrary.Notebooks(shelf ?? root).Select(info =>
+        if (!Same(here, root))
+        {
+            string up = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(here)) ?? root;
+            items.Add(new LibraryItem(LibraryItem.Kinds.Up, up, Same(up, root) ? "All Notebooks" : Path.GetFileName(up)));
+        }
+        items.AddRange(NotebookLibrary.Shelves(here).Select(folder =>
+            new LibraryItem(LibraryItem.Kinds.Shelf, folder, Path.GetFileName(folder), Count: NotebookLibrary.CountIn(folder))));
+        items.AddRange(NotebookLibrary.Notebooks(here).Select(info =>
             new LibraryItem(LibraryItem.Kinds.Notebook, info.Path, info.Title, info.Cover, info.Pages, info.Modified)));
         return items;
     }
+
+    /// <summary>A folder of the library in words, for lists of where a notebook can go: "No Shelf" for the top, else
+    /// the shelf and the folders down to it ("Semester 1 › Calculus").</summary>
+    public static string FolderName(string root, string folder)
+    {
+        if (Same(folder, root)) return "No Shelf";
+        string relative = Path.GetRelativePath(root, folder);
+        return relative.StartsWith("..", StringComparison.Ordinal) ? Path.GetFileName(folder) : string.Join(" › ", relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+    }
+
+    /// <summary>How far down the library a folder is: 0 the top, 1 a shelf, 2 or more a folder inside a shelf.</summary>
+    public static int Depth(string root, string folder) =>
+        Same(folder, root) ? 0 : Path.GetRelativePath(root, folder).Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Length;
 
     /// <summary>When a notebook was last written in: the time today, "Yesterday", or the day.</summary>
     public static string When(DateTime made)
@@ -62,7 +82,8 @@ public static class LibraryShelf
         string folder = Path.GetDirectoryName(path) ?? "";
         if (Same(folder, openedFolder)) return "Opened from another app";
         if (Same(folder, notebookRoot)) return "Notebooks";
-        if (Same(Path.GetDirectoryName(folder) ?? "", notebookRoot)) return "Notebooks › " + Path.GetFileName(folder);
+        string relative = Path.GetRelativePath(notebookRoot, folder);
+        if (!Path.IsPathRooted(relative) && !relative.StartsWith("..", StringComparison.Ordinal)) return "Notebooks › " + FolderName(notebookRoot, folder);
         return folder;
     }
 

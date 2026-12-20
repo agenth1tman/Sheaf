@@ -48,9 +48,9 @@ internal sealed class LibraryActions(Control owner, IShell shell)
             menu.Items.Add(cover);
             var move = new ToolStripMenuItem("Move To") { Padding = new Padding(4, 6, 4, 6) };
             string here = Path.GetDirectoryName(item.Path)!;
-            foreach (string folder in new[] { LibraryRoot }.Concat(NotebookLibrary.Shelves(LibraryRoot)))
+            foreach (string folder in NotebookLibrary.Folders(LibraryRoot))
             {
-                string name = folder == LibraryRoot ? "No Shelf" : Path.GetFileName(folder);
+                string name = LibraryShelf.FolderName(LibraryRoot, folder);
                 var target = Menus.Item(name, () => MoveTo(item, folder));
                 target.Enabled = !string.Equals(folder, here, StringComparison.OrdinalIgnoreCase);
                 move.DropDownItems.Add(target);

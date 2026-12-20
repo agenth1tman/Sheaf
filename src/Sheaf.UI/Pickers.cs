@@ -17,6 +17,11 @@ public static class Pickers
             if (!File.Exists(path)) await File.WriteAllBytesAsync(path, []);
             return await storage.TryGetFileFromPathAsync(path);
         }
+        // Android's picker puts the default ending on the name itself: a name that has it already read
+        // "Untitled notebook.png.png" there.
+        if (OperatingSystem.IsAndroid() && options.DefaultExtension is { Length: > 0 } ending && options.SuggestedFileName is { } name
+            && name.EndsWith("." + ending, StringComparison.OrdinalIgnoreCase))
+            options.SuggestedFileName = name[..^(ending.Length + 1)];
         return await storage.SaveFilePickerAsync(options);
     }
 

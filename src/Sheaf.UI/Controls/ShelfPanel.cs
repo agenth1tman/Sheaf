@@ -7,7 +7,8 @@ namespace Sheaf.UI.Controls;
 /// <summary>
 /// Home's notebooks in rows, each row standing on a frosted ledge (<see cref="Ledge"/>) drawn behind the covers at
 /// <see cref="LedgeAt"/> below the row's top. Cells are <see cref="CellWidth"/> wide; with <see cref="Columns"/> set
-/// they share the width instead (a phone's three across).
+/// they share the width instead (a phone's three across). With <see cref="MaxRows"/> set, only that many rows show
+/// (Home's two, as 1.2's are); the cells past them get no room and <see cref="Hidden"/> says how many.
 /// </summary>
 public sealed class ShelfPanel : Panel
 {
@@ -16,12 +17,13 @@ public sealed class ShelfPanel : Panel
     public static readonly StyledProperty<double> LineGapProperty = AvaloniaProperty.Register<ShelfPanel, double>(nameof(LineGap), 28);
     public static readonly StyledProperty<int> ColumnsProperty = AvaloniaProperty.Register<ShelfPanel, int>(nameof(Columns));
     public static readonly StyledProperty<double> CoverRatioProperty = AvaloniaProperty.Register<ShelfPanel, double>(nameof(CoverRatio), 172.0 / 128);
+    public static readonly StyledProperty<int> MaxRowsProperty = AvaloniaProperty.Register<ShelfPanel, int>(nameof(MaxRows));
 
     readonly List<Rect> _rows = [];
 
     static ShelfPanel()
     {
-        AffectsMeasure<ShelfPanel>(CellWidthProperty, GapProperty, LineGapProperty, ColumnsProperty, CoverRatioProperty);
+        AffectsMeasure<ShelfPanel>(CellWidthProperty, GapProperty, LineGapProperty, ColumnsProperty, CoverRatioProperty, MaxRowsProperty);
     }
 
     public double CellWidth { get => GetValue(CellWidthProperty); set => SetValue(CellWidthProperty, value); }
@@ -32,6 +34,14 @@ public sealed class ShelfPanel : Panel
 
     /// <summary>When above 0, that many cells share each row's width.</summary>
     public int Columns { get => GetValue(ColumnsProperty); set => SetValue(ColumnsProperty, value); }
+
+    /// <summary>When above 0, the most rows shown; the cells past them are left out.</summary>
+    public int MaxRows { get => GetValue(MaxRowsProperty); set => SetValue(MaxRowsProperty, value); }
+
+    /// <summary>How many cells <see cref="MaxRows"/> left out at the last measure.</summary>
+    public int Hidden { get; private set; }
+
+    int Shown(int perRow) => MaxRows > 0 && perRow < int.MaxValue / MaxRows ? Math.Min(Children.Count, perRow * MaxRows) : Children.Count;
 
     /// <summary>A cover's height over its width; the ledge runs under the covers' feet.</summary>
     public double CoverRatio { get => GetValue(CoverRatioProperty); set => SetValue(CoverRatioProperty, value); }
@@ -48,8 +58,9 @@ public sealed class ShelfPanel : Panel
         double cell = Cell(available.Width);
         int perRow = PerRow(available.Width, cell);
         double height = 0, rowHeight = 0, widest = 0;
-        int inRow = 0;
-        foreach (Control child in Children)
+        int inRow = 0, shown = Shown(perRow);
+        Hidden = Children.Count - shown;
+        foreach (Control child in Children.Take(shown))
         {
             child.Measure(new Size(cell, double.PositiveInfinity));
             rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);
@@ -76,7 +87,7 @@ public sealed class ShelfPanel : Panel
         int perRow = PerRow(final.Width, cell);
         _rows.Clear();
         double y = 0, rowHeight = 0;
-        int inRow = 0;
+        int inRow = 0, shown = Shown(perRow);
         var row = new List<Control>();
         void Close()
         {
@@ -87,7 +98,8 @@ public sealed class ShelfPanel : Panel
             row.Clear();
             rowHeight = 0;
         }
-        foreach (Control child in Children)
+        foreach (Control child in Children.Skip(shown)) child.Arrange(default);
+        foreach (Control child in Children.Take(shown))
         {
             row.Add(child);
             rowHeight = Math.Max(rowHeight, child.DesiredSize.Height);

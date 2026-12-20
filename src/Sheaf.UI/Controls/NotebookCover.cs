@@ -118,13 +118,14 @@ public sealed class NotebookCover : Control
 public sealed class ShelfSpines : Control
 {
     public static readonly StyledProperty<string> TitleProperty = AvaloniaProperty.Register<ShelfSpines, string>(nameof(Title), "");
+    public static readonly StyledProperty<int> CountProperty = AvaloniaProperty.Register<ShelfSpines, int>(nameof(Count), 5);
 
     static readonly double[] Heights = [0.96, 0.88, 1, 0.92, 0.84];
     static readonly IPen Edge = new Pen(new SolidColorBrush(Color.FromArgb(64, 0, 0, 0)), 0.5);
 
     static ShelfSpines()
     {
-        AffectsRender<ShelfSpines>(TitleProperty);
+        AffectsRender<ShelfSpines>(TitleProperty, CountProperty);
     }
 
     /// <summary>The shelf's name: it picks which pigments its spines are, so each shelf keeps its own.</summary>
@@ -134,15 +135,30 @@ public sealed class ShelfSpines : Control
         set => SetValue(TitleProperty, value);
     }
 
+    /// <summary>How many notebooks it holds: one spine each, up to five; none shows an empty shelf's outline.</summary>
+    public int Count
+    {
+        get => GetValue(CountProperty);
+        set => SetValue(CountProperty, value);
+    }
+
     public override void Render(DrawingContext context)
     {
         var box = new Rect(Bounds.Size);
         if (box.Width < 20 || box.Height < 20) return;
         double unit = box.Width / 128, gap = 3 * unit, width = (box.Width - gap * 4) / 5;
+        if (Count <= 0)
+        {
+            // Empty: the outline of where spines would stand, as the empty ledge draws one.
+            if (!this.TryFindResource("Line", ActualThemeVariant, out object? found) || found is not IBrush line) return;
+            var dashed = new Pen(line, Math.Max(1, unit), new DashStyle([4, 3], 0));
+            context.DrawRectangle(null, dashed, new RoundedRect(new Rect(0, box.Height * 0.12, width * 2 + gap, box.Height * 0.88).Deflate(unit), 3 * unit));
+            return;
+        }
         int seed = 0;
         foreach (char c in Title) seed = seed * 31 + c;
         var covers = Atelier.Covers;
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < Math.Min(5, Count); i++)
         {
             int argb = covers[(int)((uint)(seed + i * 3) % (uint)covers.Count)].Argb;
             double height = box.Height * Heights[i];

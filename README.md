@@ -376,6 +376,11 @@ it). The length, angle or radius shows by the pen as you go; right-click or hold
 Level, Set Radius and putting it away. On Home, **Add a PDF** (or dropping PDFs on Home) makes notebooks of PDFs you
 have, **Show All** lists every notebook from every shelf, **Select** chooses several notebooks to move to a shelf or
 delete, and a notebook can be carried onto a shelf: drag its cover with the mouse, or hold it and move with a finger.
+While a cover is carried, a frosted bar at the bottom offers **Off the Shelf**, the folder above, and every shelf, so
+it can be taken out of a shelf from anywhere on the page. Home shows two rows of covers, with **Show More** under them
+for the rest. Inside a shelf, **New Notebook** makes one there (the top bar's New Notebook does too), and **New Folder**
+groups notebooks further, as deep as you like; a shelf's folders open like shelves, and **Move To** lists every shelf
+and folder.
 
 Sheaf Preview's text boxes take styled words as Sheaf's do. **Superscript** and **Subscript** in the Style panel (or
 Ctrl+Shift+= and Ctrl+=) raise or lower the chosen words, or the whole box when it is chosen and not being typed in.
@@ -584,7 +589,10 @@ The file list, primary button, progress, cancel, result line and Recent files co
   finish typing.
 - On Android, symbols and equations are written in Roboto (Android has no Segoe UI Symbol). Signs Roboto lacks (some
   set, logic and arrow signs) show on screen from Android's symbol fonts but are missing from a PDF saved on Android.
-  The equation sheet, Export and Android's own file pickers for pictures haven't been tried on an Android emulator yet.
+  The equation sheet, Export and Android's own file pickers (saving a picture, opening one) were tried on the phone
+  emulator, not on a real device.
+- Folders inside shelves are Sheaf Preview's. Sheaf 1.2 lists the notebooks in them in its All Notebooks tab, but
+  its Home shows a shelf's own notebooks only, not its folders.
 - Sheaf Preview doesn't save an image document by itself (it asks where, the first time): on Android, a picture with
   changes not yet saved is lost if Android closes the app in the background.
 

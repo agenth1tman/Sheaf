@@ -90,9 +90,9 @@ public class SmoothBorder : Decorator
     /// <summary>A focus ring drawn 3 pixels outside the edge, or none.</summary>
     public IBrush? Ring { get => GetValue(RingProperty); set => SetValue(RingProperty, value); }
 
-    Geometry? _shape;
-    Rect _shapeFor;
-    double _radiusFor;
+    Geometry? _shape, _edge;
+    Rect _shapeFor, _edgeFor;
+    double _radiusFor, _edgeRadiusFor;
 
     /// <summary>The outline for a rectangle, worked out again only when its size or radius changes.</summary>
     Geometry Shape(Rect rect, double radius)
@@ -161,7 +161,12 @@ public class SmoothBorder : Decorator
         if (BorderBrush is not null && edge > 0)
         {
             double half = edge / 2;
-            context.DrawGeometry(null, new Pen(BorderBrush, edge), Outline(rect.Deflate(half), Math.Max(0, radius - half)));
+            // Kept like the fill's outline: a button's hover fade draws it again every frame.
+            Rect inner = rect.Deflate(half);
+            double innerRadius = Math.Max(0, radius - half);
+            if (_edge is null || inner != _edgeFor || innerRadius != _edgeRadiusFor)
+                (_edge, _edgeFor, _edgeRadiusFor) = (Outline(inner, innerRadius), inner, innerRadius);
+            context.DrawGeometry(null, new Pen(BorderBrush, edge), _edge);
         }
         if (Ring is not null) context.DrawGeometry(null, new Pen(Ring, 2), Outline(rect.Inflate(3), radius + 3));
     }

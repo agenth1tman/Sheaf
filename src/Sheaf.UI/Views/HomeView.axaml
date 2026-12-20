@@ -127,6 +127,15 @@
     <Style Selector="Button.tile.droptarget">
       <Setter Property="RenderTransform" Value="translateY(-12px) scale(1.05)" />
     </Style>
+    <Style Selector="Button.drop.droptarget /template/ c|SmoothBorder#PART_Surface">
+      <Setter Property="Background" Value="{DynamicResource Accent}" />
+    </Style>
+    <Style Selector="Button.drop.droptarget TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+    </Style>
+    <Style Selector="Button.drop.droptarget c|Icon">
+      <Setter Property="Foreground" Value="{DynamicResource OnAccent}" />
+    </Style>
     <Style Selector="Button.nav.droptarget /template/ c|SmoothBorder#PART_Surface, Button.link.droptarget /template/ c|SmoothBorder#PART_Surface">
       <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
     </Style>
@@ -271,7 +280,13 @@
                 <Button x:Name="ShelfBack" Classes="link" IsVisible="False" AutomationProperties.Name="Back to All Notebooks">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <c:Icon Shape="chevron-left" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-                    <TextBlock Text="All Notebooks" />
+                    <TextBlock x:Name="ShelfBackText" Text="All Notebooks" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="NewHereButton" Classes="link" IsVisible="False" AutomationProperties.Name="New Notebook Here" ToolTip.Tip="A new notebook on this shelf">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Classes="linktext" Text="New Notebook" />
                   </StackPanel>
                 </Button>
                 <Button x:Name="ShowAllButton" Classes="link" AutomationProperties.Name="Show All Notebooks" ToolTip.Tip="Every notebook, from every shelf">
@@ -295,7 +310,7 @@
                 <Button x:Name="NewShelfButton" Classes="link" AutomationProperties.Name="New Shelf">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <c:Icon Shape="folder" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-                    <TextBlock Classes="linktext" Text="New Shelf" />
+                    <TextBlock x:Name="NewShelfText" Classes="linktext" Text="New Shelf" />
                   </StackPanel>
                 </Button>
               </StackPanel>
@@ -318,7 +333,7 @@
                         <Panel>
                           <c:NotebookCover Cover="{Binding Cover}" Title="{Binding Title}"
                                            IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotebook}}" />
-                          <c:ShelfSpines Title="{Binding Title}"
+                          <c:ShelfSpines Title="{Binding Title}" Count="{Binding Count}"
                                          IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotNotebook}}" />
                           <!-- Chosen while choosing several: a brass tick on the cover's corner. -->
                           <Border Classes="tick" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0" Width="26" Height="26"
@@ -335,6 +350,14 @@
               </ItemsControl.ItemTemplate>
             </ItemsControl>
             </Panel>
+            <!-- Home shows two rows of the shelf, as 1.2 does; the rest come in place. -->
+            <Button x:Name="MoreNotebooks" Classes="link" IsVisible="False" HorizontalAlignment="Left" Margin="0,-28,0,36"
+                    AutomationProperties.Name="Show More Notebooks">
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <c:Icon x:Name="MoreIcon" Shape="chevron-down" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+                <TextBlock x:Name="MoreText" Text="Show More" />
+              </StackPanel>
+            </Button>
 
             <!-- No notebooks yet: an empty ledge with the outline of one, and the way to make it. -->
             <StackPanel x:Name="NoNotebooks" IsVisible="False" Spacing="14" Margin="14,0,0,44" HorizontalAlignment="Left">
@@ -401,6 +424,13 @@
         <Button x:Name="ChoiceDelete" MinHeight="44" Padding="16,0" Classes="glass" Content="Delete" AutomationProperties.Name="Delete Chosen Notebooks" />
         <Button x:Name="ChoiceDone" MinHeight="44" Padding="20,0" Classes="primary" Content="Done" AutomationProperties.Name="Done Choosing" />
       </StackPanel>
+    </c:SmoothBorder>
+
+    <!-- While a cover is carried: where else it can go (off the shelf, up a folder, every shelf), always in reach. -->
+    <c:SmoothBorder x:Name="DropBar" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="16,0,16,28" Padding="6"
+                    CornerRadius="30" Elevation="3" Background="{DynamicResource GlassDense}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                    IsVisible="False" IsHitTestVisible="False" ZIndex="2">
+      <WrapPanel x:Name="DropTargets" ItemSpacing="6" LineSpacing="6" />
     </c:SmoothBorder>
 
     <!-- A cover being carried to a shelf, over everything. -->

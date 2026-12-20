@@ -27,7 +27,8 @@ public sealed class PromptSheet : Sheet
         _buttons.Children.Add(_other);
         _buttons.Children.Add(_cancel);
         _buttons.Children.Add(_ok);
-        Body = new ScrollViewer { Content = new StackPanel { Spacing = 14, Children = { _title, _detail, _answer, _buttons } } };
+        Body = new ScrollViewer { Content = new StackPanel { Spacing = 14, Children = { _title, _detail, _answer } } };
+        Footer = _buttons;
         CardWidth = 420;
         _ok.Click += (_, _) => Finish(_answer.IsVisible ? _answer.Text ?? "" : "yes");
         _cancel.Click += (_, _) => Finish(null);

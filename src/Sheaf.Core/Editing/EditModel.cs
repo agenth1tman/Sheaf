@@ -355,7 +355,18 @@ public sealed class EditDocument
     /// <summary>Set for a notebook: its cover, where it was left open, and its sections.</summary>
     public NotebookMeta? Notebook { get; set; }
 
-    public EditDocument Clone() => Clone(page => page.Clone());
+    /// <summary>
+    /// A full copy, for saving on a worker while editing goes on. Its pages are copied side by side on every core
+    /// (each page's copy reads only that page): saving a 50-page notebook of ink held the screen's thread 22 ms with
+    /// the pages copied one after another.
+    /// </summary>
+    public EditDocument Clone()
+    {
+        if (Pages.Count < 4) return Clone(page => page.Clone());
+        var pages = new PageEntry[Pages.Count];
+        Parallel.For(0, pages.Length, i => pages[i] = Pages[i].Clone());
+        return WithPages([.. pages]);
+    }
 
     /// <summary>A copy that shares its pages with this document, but for the pages at <paramref name="indexes"/>, which are copied.</summary>
     public EditDocument CloneSharing(IReadOnlyCollection<int> indexes)
@@ -367,11 +378,13 @@ public sealed class EditDocument
     /// <summary>A copy whose list of pages is its own but whose pages are the same ones, for a change to the list alone.</summary>
     public EditDocument CloneSharingPages() => Clone(page => page);
 
-    EditDocument Clone(Func<PageEntry, PageEntry> page) => new()
+    EditDocument Clone(Func<PageEntry, PageEntry> page) => WithPages([.. Pages.Select(page)]);
+
+    EditDocument WithPages(List<PageEntry> pages) => new()
     {
         Notebook = Notebook?.Clone(),
         Sources = [.. Sources],
-        Pages = [.. Pages.Select(page)],
+        Pages = pages,
         Password = Password,
         Title = Title,
         Fields = Fields,

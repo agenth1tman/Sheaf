@@ -28,6 +28,7 @@ public abstract class Sheet : UserControl
     readonly SpringMotion _shown;
     readonly VelocityTracker _speed = new();
     bool _phone, _closing, _dragging;
+    int _opened;
     double _shownValue, _drag, _dragStart;
     double _width = 440;
 
@@ -65,8 +66,30 @@ public abstract class Sheet : UserControl
     /// <summary>What the card holds; the grip is put above it on a phone.</summary>
     protected Control Body
     {
-        set => Card.Child = new DockPanel { Children = { _grip, value } };
+        set
+        {
+            _body = value;
+            if (Card.Child is DockPanel old) old.Children.Clear();
+            Card.Child = _footer is null ? new DockPanel { Children = { _grip, value } } : new DockPanel { Children = { _grip, _footer, value } };
+        }
     }
+
+    /// <summary>
+    /// The card's buttons, kept at its foot outside the body's scrolling: with a phone's keyboard up the card is
+    /// shorter than its body, and buttons inside the scroll ended under the keyboard, out of reach.
+    /// </summary>
+    protected Control Footer
+    {
+        set
+        {
+            _footer = value;
+            DockPanel.SetDock(value, Dock.Bottom);
+            value.Margin = new Thickness(0, 16, 0, 0);
+            if (_body is not null) Body = _body;
+        }
+    }
+
+    Control? _body, _footer;
 
     /// <summary>The card's width on a wide screen.</summary>
     protected double CardWidth
@@ -102,12 +125,31 @@ public abstract class Sheet : UserControl
         IsHitTestVisible = true;
         if (!wasOpen)
         {
-            _frost.Source = Behind is { } behind ? Backdrop.Frost(behind) : null;
+            _frost.Source = null;
+            if (Behind is { } behind) TakeFrost(behind, ++_opened);
             _drag = 0;
             if (!IsVisible) _shown.Jump(0);
         }
         IsVisible = true;
         _shown.Target = 1;
+    }
+
+    // The frost is taken by the compositor and blurred on a worker, so it comes a frame or two after the card starts
+    // rising, while its opacity is still near nothing; one that comes after the sheet closed (or opened again) is dropped.
+    async void TakeFrost(Visual behind, int opened)
+    {
+        Bitmap? frost;
+        try
+        {
+            frost = await Backdrop.FrostAsync(behind);
+        }
+        catch (Exception ex)
+        {
+            Shared.ActivityLog.Error("frosting the screen behind a sheet", ex);
+            frost = opened == _opened && IsVisible ? Backdrop.Frost(behind) : null;
+        }
+        if (opened == _opened && IsVisible && !_closing) _frost.Source = frost;
+        else frost?.Dispose();
     }
 
     /// <summary>Closes the sheet with its motion; it stops taking input at once.</summary>

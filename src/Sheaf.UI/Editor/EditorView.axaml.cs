@@ -734,6 +734,19 @@ public partial class EditorView : UserControl
     readonly Dictionary<Control, double> _slid = [];
 
     /// <summary>
+    /// On a phone the Style sheet comes up over the dock and its strip, but all the bars' glass is drawn in one layer
+    /// under every bar, so the dock's buttons showed through the sheet's glass: they fade as the sheet rises (t is 0
+    /// with the sheet up) and come back as it goes down. Elsewhere the panel never covers them.
+    /// </summary>
+    void CoverDock(double t)
+    {
+        double shown = _room == WidthClass.Compact ? Math.Clamp(t, 0, 1) : 1;
+        if (Dock.Opacity == shown) return;
+        Dock.Opacity = QuickStrip.Opacity = shown;
+        Dock.IsHitTestVisible = QuickStrip.IsHitTestVisible = shown > 0.5;
+    }
+
+    /// <summary>
     /// Shows or hides a side panel with motion: it slides in from its edge (<paramref name="from"/>, where it rests when
     /// hidden) fading in, and settles on the Settle spring; hidden, it slides back out and only then goes. It can be
     /// turned round mid-way. With reduced motion it only fades. Before the editor is on screen it is simply shown or not.
@@ -752,6 +765,7 @@ public partial class EditorView : UserControl
             _slid.Remove(panel);
             panel.Transitions = [new Avalonia.Animation.DoubleTransition { Property = OpacityProperty, Duration = Shared.Design.MotionTokens.ReducedFade }];
             panel.RenderTransform = null;
+            if (panel == StyleDock) CoverDock(show ? 0 : 1);
             if (show)
             {
                 panel.Opacity = 0;
@@ -773,6 +787,7 @@ public partial class EditorView : UserControl
             panel.RenderTransform = new TranslateTransform(from.X * t, from.Y * t);
             panel.Opacity = Math.Clamp(1 - t * 1.2, 0, 1);
             _slid[panel] = t;
+            if (panel == StyleDock) CoverDock(t);
             if (t >= 0.995 && _reveals.TryGetValue(panel, out var now) && !now.Shown) panel.IsVisible = false;
             KeepPageClear();
         }, panel.IsVisible ? 0 : 1);
@@ -811,6 +826,7 @@ public partial class EditorView : UserControl
         // A phone's sheet comes up over the dock and its strip, as sheets cover a toolbar; under them, they hid its
         // lower settings (Width and Opacity for the pen).
         StyleDock.ZIndex = compact ? 1 : 0;
+        if (!compact || !StyleOpen) CoverDock(compact && _slid.TryGetValue(StyleDock, out double slid) ? slid : 1);
         // A sheet takes at most a little over half the height, so the page still shows above it; the card on a wider
         // screen at most the height there is below the top bar, less its margins.
         StyleDock.MaxHeight = Bounds.Height <= 0 ? double.PositiveInfinity

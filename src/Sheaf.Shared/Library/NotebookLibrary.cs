@@ -4,8 +4,9 @@ using Sheaf.Core.Notes;
 namespace Sheaf.Shared;
 
 /// <summary>
-/// The notebook library: a folder of notebook PDFs, with one level of subfolders as shelves. Nothing is kept
-/// apart from the files, so notebooks copied in, moved or synced by OneDrive show up as they are.
+/// The notebook library: a folder of notebook PDFs, its subfolders the shelves, and folders inside a shelf (any depth)
+/// for finer groups. Nothing is kept apart from the files, so notebooks copied in, moved or synced by OneDrive show up
+/// as they are.
 /// </summary>
 public static class NotebookLibrary
 {
@@ -58,16 +59,43 @@ public static class NotebookLibrary
         }
     }
 
+    /// <summary>The shelves at the library's top, or the folders inside a shelf or folder, by name.</summary>
     public static IReadOnlyList<string> Shelves(string root)
     {
         try
         {
+            // Hidden folders and links are left out (a link could lead round in a loop).
             return Directory.Exists(root)
-                ? [.. Directory.EnumerateDirectories(root).Where(folder => !new DirectoryInfo(folder).Attributes.HasFlag(FileAttributes.Hidden)).Order(StringComparer.CurrentCultureIgnoreCase)]
+                ? [.. Directory.EnumerateDirectories(root)
+                    .Where(folder => (new DirectoryInfo(folder).Attributes & (FileAttributes.Hidden | FileAttributes.ReparsePoint)) == 0)
+                    .Order(StringComparer.CurrentCultureIgnoreCase)]
                 : [];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return []; }
     }
+
+    /// <summary>How deep folders are followed inside the library.</summary>
+    const int Deepest = 12;
+
+    /// <summary>
+    /// Every folder of the library: the top first, then each shelf followed by the folders inside it, depth first, as a
+    /// list of where notebooks can go.
+    /// </summary>
+    public static IReadOnlyList<string> Folders(string root)
+    {
+        var list = new List<string>();
+        void Walk(string folder, int depth)
+        {
+            list.Add(folder);
+            if (depth < Deepest) foreach (string inner in Shelves(folder)) Walk(inner, depth + 1);
+        }
+        if (Directory.Exists(root)) Walk(root, 0);
+        return list;
+    }
+
+    /// <summary>Every notebook in the library, on a shelf, in a folder or not, the one written to last first.</summary>
+    public static IReadOnlyList<NotebookInfo> AllNotebooks(string root) =>
+        [.. Folders(root).SelectMany(Notebooks).OrderByDescending(info => info.Modified)];
 
     /// <summary>The notebooks in a folder, the one written to last first.</summary>
     public static IReadOnlyList<NotebookInfo> Notebooks(string folder)
@@ -86,11 +114,16 @@ public static class NotebookLibrary
         return [.. list.OrderByDescending(info => info.Modified)];
     }
 
-    /// <summary>How many notebooks a shelf holds, for its label.</summary>
+    /// <summary>How many notebooks a shelf holds, for its label, those in its folders included.</summary>
     public static int CountIn(string folder)
     {
-        try { return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*.pdf").Count() : 0; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return 0; }
+        int count = 0;
+        foreach (string each in Folders(folder))
+        {
+            try { count += Directory.EnumerateFiles(each, "*.pdf").Count(); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return count;
     }
 
     public static string Create(string folder, string title, int cover, SizeF size, int paperColour, PaperStyle paper)

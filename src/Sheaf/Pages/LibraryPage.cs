@@ -147,7 +147,7 @@ internal sealed class LibraryPage : TabContent
         {
             // Every notebook, on a shelf or not, the one written to last first.
             string root = _actions.LibraryRoot;
-            var books = new[] { root }.Concat(NotebookLibrary.Shelves(root)).SelectMany(NotebookLibrary.Notebooks).OrderByDescending(book => book.Modified);
+            var books = NotebookLibrary.AllNotebooks(root);
             _notebooks.SetItems([.. books.Select(book => new ShelfItem(ShelfItem.Kinds.Notebook, book.Path, book.Title, book.Cover, book.Pages, book.Modified))]);
         }
         Filter();
@@ -191,9 +191,9 @@ internal sealed class LibraryPage : TabContent
         if (_notebooks is not { Selection: { Count: > 0 } chosen }) return;
         string root = _actions.LibraryRoot;
         var menu = Menus.Create();
-        foreach (string folder in new[] { root }.Concat(NotebookLibrary.Shelves(root)))
+        foreach (string folder in NotebookLibrary.Folders(root))
         {
-            string name = folder == root ? "No Shelf" : Path.GetFileName(folder);
+            string name = LibraryShelf.FolderName(root, folder);
             menu.Items.Add(Menus.Item(name, () =>
             {
                 foreach (ShelfItem item in chosen)

@@ -34,21 +34,33 @@ public partial class HomeView : UserControl
 
     const int RecentOnHome = 8, RecentAll = 40;
 
+    /// <summary>How many rows of the shelf Home shows until Show More, as 1.2 does.</summary>
+    const int RowsOnHome = 2;
+
     Showing _showing = Showing.Home;
     string? _shelf;
+    bool _expanded;
     WidthClass _width = WidthClass.Expanded;
     bool _windowed;
 
     public HomeView()
     {
         InitializeComponent();
-        NewButton.Click += (_, _) => NewNotebookRequested?.Invoke(this, EventArgs.Empty);
-        PillNew.Click += (_, _) => NewNotebookRequested?.Invoke(this, EventArgs.Empty);
-        FirstNotebook.Click += (_, _) => NewNotebookRequested?.Invoke(this, EventArgs.Empty);
+        // A new notebook goes onto the shelf or into the folder in view.
+        NewButton.Click += (_, _) => NewNotebookRequested?.Invoke(this, ShelfInView);
+        PillNew.Click += (_, _) => NewNotebookRequested?.Invoke(this, ShelfInView);
+        FirstNotebook.Click += (_, _) => NewNotebookRequested?.Invoke(this, ShelfInView);
+        NewHereButton.Click += (_, _) => NewNotebookRequested?.Invoke(this, ShelfInView);
         OpenButton.Click += async (_, _) => await PickPdfAsync();
         NewImageButton.Click += (_, _) => NewImageRequested?.Invoke(this, EventArgs.Empty);
         PillOpen.Click += async (_, _) => await PickPdfAsync();
-        ShelfBack.Click += (_, _) => Show(Showing.Home);
+        ShelfBack.Click += (_, _) => GoUp();
+        // Only the shelf's rows change: the cells past two rows are already made.
+        MoreNotebooks.Click += (_, _) =>
+        {
+            _expanded = !_expanded;
+            if (Notebooks.ItemsPanelRoot is Controls.ShelfPanel panel) panel.MaxRows = ShelfRows;
+        };
         NewShelfButton.Click += async (_, _) => await NewShelfAsync();
         NavHome.Click += (_, _) => Show(Showing.Home);
         NavNotebooks.Click += (_, _) => Show(Showing.AllNotebooks);
@@ -73,8 +85,8 @@ public partial class HomeView : UserControl
         Reload();
     }
 
-    /// <summary>New Notebook was pressed.</summary>
-    public event EventHandler? NewNotebookRequested;
+    /// <summary>New Notebook was pressed; the folder it goes into (the library's top, a shelf or a folder in one).</summary>
+    public event EventHandler<string>? NewNotebookRequested;
 
     /// <summary>New Image was pressed.</summary>
     public event EventHandler? NewImageRequested;
@@ -128,6 +140,11 @@ public partial class HomeView : UserControl
         PhoneSearch.IsVisible = phone && (_searchOpen || !string.IsNullOrEmpty(Search.Text));
         if (Notebooks.ItemsPanelRoot is Controls.ShelfPanel shelves)
         {
+            if (Ledges.Shelf != shelves)
+            {
+                shelves.MaxRows = ShelfRows;
+                shelves.Arranged += (_, _) => ShowMore(shelves);
+            }
             Ledges.Shelf = shelves;
             shelves.Columns = phone ? 3 : 0;
             shelves.Gap = phone ? 14 : 26;
@@ -203,8 +220,33 @@ public partial class HomeView : UserControl
         }
         _showing = showing;
         _shelf = showing == Showing.Shelf ? shelf : null;
+        _expanded = false;
         Reload();
         Scroll.Offset = new Vector(0, 0);
+    }
+
+    /// <summary>Out of a folder to the shelf or folder it is in, or out of a shelf (or a list) to Home.</summary>
+    void GoUp()
+    {
+        string root = NotebookLibrary.Root(App.Settings);
+        string? up = _showing == Showing.Shelf && _shelf is not null ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(_shelf)) : null;
+        if (up is not null && !PathsEqual(up, root)) Show(Showing.Shelf, up);
+        else Show(Showing.Home);
+    }
+
+    /// <summary>Rows of the shelf shown: two on Home until Show More, every one elsewhere.</summary>
+    int ShelfRows => _showing == Showing.Home && !_expanded ? RowsOnHome : 0;
+
+    /// <summary>Show More under Home's two rows, saying how many it would add; Show Less once they show.</summary>
+    void ShowMore(Controls.ShelfPanel shelves)
+    {
+        bool shown = _showing == Showing.Home && Shelf.IsVisible && (shelves.Hidden > 0 || _expanded);
+        if (MoreNotebooks.IsVisible != shown) MoreNotebooks.IsVisible = shown;
+        if (!shown) return;
+        string text = _expanded ? "Show Less" : $"Show {shelves.Hidden} More";
+        if (MoreText.Text != text) MoreText.Text = text;
+        MoreIcon.Shape = _expanded ? "chevron-up" : "chevron-down";
+        Avalonia.Automation.AutomationProperties.SetName(MoreNotebooks, _expanded ? "Show Fewer Notebooks" : $"Show {shelves.Hidden} More Notebooks");
     }
 
     /// <summary>Reads the library and the Recent list again and shows what Home is set to show.</summary>
@@ -214,9 +256,9 @@ public partial class HomeView : UserControl
         string root = NotebookLibrary.Root(App.Settings);
         List<LibraryItem> top = LibraryShelf.Items(App.Settings);
         List<LibraryItem> shelves = top.Where(item => item.Kind == LibraryItem.Kinds.Shelf).ToList();
-        List<LibraryItem> everyNotebook = [.. top.Where(item => item.Kind == LibraryItem.Kinds.Notebook),
-            .. shelves.SelectMany(shelf => LibraryShelf.Items(App.Settings, shelf.Path).Where(item => item.Kind == LibraryItem.Kinds.Notebook))];
-        everyNotebook.Sort((a, b) => b.Modified.CompareTo(a.Modified));
+        // Every notebook, those in folders inside shelves too.
+        List<LibraryItem> everyNotebook = [.. NotebookLibrary.AllNotebooks(root).Select(info =>
+            new LibraryItem(LibraryItem.Kinds.Notebook, info.Path, info.Title, info.Cover, info.Pages, info.Modified))];
         ShelfList.ItemsSource = shelves;
         ShelvesCaption.IsVisible = shelves.Count > 0;
         NotebookCount.Text = everyNotebook.Count.ToString(System.Globalization.CultureInfo.CurrentCulture);
@@ -254,10 +296,12 @@ public partial class HomeView : UserControl
                 meta = Count(recent.Count, "FILE", "FILES");
                 break;
             case Showing.Shelf:
-                notebooks = LibraryShelf.Items(App.Settings, _shelf).Where(item => item.Kind == LibraryItem.Kinds.Notebook).ToList();
+                // Its folders, then its notebooks (the way back out is the link by the title).
+                notebooks = LibraryShelf.Items(App.Settings, _shelf).Where(item => item.Kind != LibraryItem.Kinds.Up).ToList();
                 recent = [];
                 title = Path.GetFileName(_shelf!);
-                meta = Count(notebooks.Count, "NOTEBOOK", "NOTEBOOKS");
+                int folders = notebooks.Count(item => item.Kind == LibraryItem.Kinds.Shelf);
+                meta = Count(notebooks.Count - folders, "NOTEBOOK", "NOTEBOOKS") + (folders > 0 ? " · " + Count(folders, "FOLDER", "FOLDERS") : "");
                 break;
             default:
                 notebooks = top;
@@ -267,14 +311,28 @@ public partial class HomeView : UserControl
                 break;
         }
 
+        if (Notebooks.ItemsPanelRoot is Controls.ShelfPanel panel) panel.MaxRows = ShelfRows;
         Notebooks.ItemsSource = notebooks;
         bool notebooksShown = _showing != Showing.Recent;
         Shelf.IsVisible = notebooksShown && notebooks.Count > 0;
-        NoNotebooks.IsVisible = _showing == Showing.Home && notebooks.Count == 0;
+        if (!Shelf.IsVisible || _showing != Showing.Home) MoreNotebooks.IsVisible = false;
+        // An empty shelf or folder says what can go on it, as Home with no notebooks does.
+        bool inShelf = _showing == Showing.Shelf;
+        NoNotebooks.IsVisible = _showing is Showing.Home or Showing.Shelf && notebooks.Count == 0;
+        NoNotebooksText.Text = inShelf
+            ? "Nothing here yet. Make a notebook here, add a PDF, or carry a notebook onto it from Home."
+            : "No notebooks yet. Make one, write in it with a pen or a finger, and it saves itself as you go.";
         ShelfTitle.Text = title;
         ShelfMeta.Text = meta;
-        ShelfBack.IsVisible = _showing == Showing.Shelf;
-        NewShelfButton.IsVisible = _showing == Showing.Home;
+        ShelfBack.IsVisible = inShelf;
+        string up = inShelf ? Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(_shelf!)) ?? root : root;
+        ShelfBackText.Text = PathsEqual(up, root) ? "All Notebooks" : Path.GetFileName(up);
+        Avalonia.Automation.AutomationProperties.SetName(ShelfBack, "Back to " + ShelfBackText.Text);
+        NewHereButton.IsVisible = inShelf;
+        // Shelves at the top; inside a shelf, folders (as deep as wanted).
+        NewShelfButton.IsVisible = _showing is Showing.Home or Showing.Shelf;
+        NewShelfText.Text = inShelf ? "New Folder" : "New Shelf";
+        Avalonia.Automation.AutomationProperties.SetName(NewShelfButton, NewShelfText.Text);
         // Every notebook, from every shelf (the sidebar's Notebooks does the same on a wide screen).
         ShowAllButton.IsVisible = _showing == Showing.Home && shelves.Count > 0;
         AddPdfButton.IsVisible = _showing is Showing.Home or Showing.Shelf;
@@ -294,7 +352,7 @@ public partial class HomeView : UserControl
         foreach (var (nav, which) in new[] { (NavHome, Showing.Home), (NavNotebooks, Showing.AllNotebooks), (NavRecent, Showing.Recent) })
             nav.Classes.Set("on", _showing == which);
         foreach (Button row in ShelfList.GetRealizedContainers().OfType<ContentPresenter>().Select(p => p.Child).OfType<Button>())
-            row.Classes.Set("on", _showing == Showing.Shelf && row.Tag is LibraryItem item && PathsEqual(item.Path, _shelf ?? ""));
+            row.Classes.Set("on", _showing == Showing.Shelf && row.Tag is LibraryItem item && _shelf is not null && Inside(_shelf, item.Path));
     }
 
     /// <summary>Whether this click is the lift of a long press that opened a menu (and so does nothing more).</summary>
@@ -313,7 +371,7 @@ public partial class HomeView : UserControl
         switch (item.Kind)
         {
             case LibraryItem.Kinds.Shelf: Show(Showing.Shelf, item.Path); break;
-            case LibraryItem.Kinds.Up: Show(Showing.Home); break;
+            case LibraryItem.Kinds.Up: GoUp(); break;
             default: Open(item.Path, sender as Control, item.Cover); break;
         }
     }
@@ -363,16 +421,16 @@ public partial class HomeView : UserControl
         if (item.Kind == LibraryItem.Kinds.Notebook)
         {
             string root = NotebookLibrary.Root(App.Settings), here = Path.GetDirectoryName(item.Path) ?? root;
-            List<MenuChoice> shelves = [new("No Shelf", null, PathsEqual(here, root), () => Try("moving a notebook", () => NotebookLibrary.Move(item.Path, root)))];
-            foreach (string shelf in NotebookLibrary.Shelves(root))
-                shelves.Add(new(Path.GetFileName(shelf), null, PathsEqual(here, shelf), () => Try("moving a notebook", () => NotebookLibrary.Move(item.Path, shelf))));
+            // Every shelf and every folder inside one, the one it is in ticked.
+            List<MenuChoice> shelves = [.. NotebookLibrary.Folders(root).Select(folder => new MenuChoice(LibraryShelf.FolderName(root, folder), null,
+                PathsEqual(here, folder), () => Try("moving a notebook", () => NotebookLibrary.Move(item.Path, folder))))];
             items =
             [
                 new("Open", "book", false, () => Open(item.Path, sender as Control, item.Cover)),
                 new("Rename…", "edit-text", false, () => _ = RenameNotebookAsync(item)),
                 new("Cover Colour", "paint", Sub: [.. LibraryShelf.Covers.Select(c => new MenuChoice(c.Name, null, c.Argb == item.Cover,
                     () => Try("changing a cover", () => NotebookLibrary.SetCover(item.Path, c.Argb))))]),
-                new("Move to Shelf", "folder", Sub: shelves),
+                new("Move To", "folder", Sub: shelves),
                 new("-"),
                 new("Delete…", "trash", false, () => _ = DeleteAsync(item)),
             ];
@@ -382,6 +440,7 @@ public partial class HomeView : UserControl
             [
                 new("Open", "folder", false, () => Show(Showing.Shelf, item.Path)),
                 new("Rename…", "edit-text", false, () => _ = RenameShelfAsync(item)),
+                new("New Notebook Here…", "plus", false, () => NewNotebookRequested?.Invoke(this, item.Path)),
                 new("-"),
                 new("Delete…", "trash", false, () => _ = DeleteAsync(item)),
             ];
@@ -446,9 +505,25 @@ public partial class HomeView : UserControl
 
     async Task NewShelfAsync()
     {
-        if (Prompt is null || await Prompt.AskAsync("New Shelf", "A shelf holds notebooks that belong together, like one subject.", "Make Shelf", "") is not { } name) return;
+        if (Prompt is null) return;
+        string into = ShelfInView;
+        bool folder = _showing == Showing.Shelf;
+        string? name = folder
+            ? await Prompt.AskAsync("New Folder", $"A folder in {Path.GetFileName(into)} for notebooks that belong together, like one topic.", "Make Folder", "")
+            : await Prompt.AskAsync("New Shelf", "A shelf holds notebooks that belong together, like one subject.", "Make Shelf", "");
         if (string.IsNullOrWhiteSpace(name)) return;
-        Try("making a shelf", () => NotebookLibrary.NewShelf(NotebookLibrary.Root(App.Settings), name.Trim()));
+        Try(folder ? "making a folder" : "making a shelf", () => NotebookLibrary.NewShelf(into, name.Trim()));
+    }
+
+    /// <summary>A shelf at the library's top, or a folder inside one, in words for menus and questions.</summary>
+    static string ShelfWord(string path) => LibraryShelf.Depth(NotebookLibrary.Root(App.Settings), path) <= 1 ? "Shelf" : "Folder";
+
+    /// <summary>Whether a path is a folder, or inside it.</summary>
+    static bool Inside(string path, string folder)
+    {
+        string a = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string b = Path.GetFullPath(folder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        return a.StartsWith(b, StringComparison.OrdinalIgnoreCase);
     }
 
     async Task RenameNotebookAsync(LibraryItem item)
@@ -460,19 +535,21 @@ public partial class HomeView : UserControl
 
     async Task RenameShelfAsync(LibraryItem item)
     {
-        if (Prompt is null || await Prompt.AskAsync("Rename Shelf", null, "Rename", item.Title) is not { } name) return;
+        string word = ShelfWord(item.Path);
+        if (Prompt is null || await Prompt.AskAsync("Rename " + word, null, "Rename", item.Title) is not { } name) return;
         if (string.IsNullOrWhiteSpace(name) || name.Trim() == item.Title) return;
-        Try("renaming a shelf", () => NotebookLibrary.RenameShelf(item.Path, name.Trim()));
+        Try("renaming a " + word.ToLowerInvariant(), () => NotebookLibrary.RenameShelf(item.Path, name.Trim()));
     }
 
     async Task DeleteAsync(LibraryItem item)
     {
         if (Prompt is null) return;
+        string word = item.Kind == LibraryItem.Kinds.Shelf ? ShelfWord(item.Path).ToLowerInvariant() : "notebook";
         string what = item.Kind == LibraryItem.Kinds.Shelf
-            ? $"The shelf and the {Core.Words.Count(item.Count, "notebook", "notebooks")} on it go to {PlatformFiles.Current.BinName}, from where they can be put back."
+            ? $"The {word} and the {Core.Words.Count(item.Count, "notebook", "notebooks")} {(word == "shelf" ? "on" : "in")} it go to {PlatformFiles.Current.BinName}, from where they can be put back."
             : $"The notebook goes to {PlatformFiles.Current.BinName}, from where it can be put back.";
         if (!await Prompt.ConfirmAsync($"Delete {item.Title}?", what, "Delete", danger: true)) return;
-        Try(item.Kind == LibraryItem.Kinds.Shelf ? "deleting a shelf" : "deleting a notebook", () => NotebookLibrary.Recycle(item.Path));
+        Try("deleting a " + word, () => NotebookLibrary.Recycle(item.Path));
     }
 
     void OnRecentClick(object? sender, RoutedEventArgs e)
