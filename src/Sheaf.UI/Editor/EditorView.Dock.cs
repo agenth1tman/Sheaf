@@ -818,75 +818,15 @@ public partial class EditorView
     }
 
     /// <summary>
-    /// A popover's opening and closing: it rises from its bottom edge above the dock (or drops from its top edge under
-    /// the top bar) and settles; closed, it sinks back the way it came, a little quicker, and only then goes. With
-    /// reduced motion it only fades, both ways.
+    /// A popover's opening and closing (<see cref="PopoverMotion"/>): it rises from its bottom edge above the dock (or
+    /// drops from its top edge under the top bar) and settles, and sinks back the way it came. Frosted while open: the
+    /// page shows through it blurred, as through the bars (FrostLayer).
     /// </summary>
     void Rise(PopupFlyoutBase flyout, Func<Control?> surfaceOf, bool fromBottom)
     {
-        // Frosted while open: the page shows through it blurred, as through the bars (FrostLayer).
         if (flyout is Flyout popover) popover.FlyoutPresenterClasses.Add("glass");
         else if (flyout is MenuFlyout menu) menu.FlyoutPresenterClasses.Add("glass");
-        Control? surface = null;
-        flyout.Closed += (_, _) => { if (surface is not null) Frost.Remove(surface); };
-        SpringMotion? spring = null;
-        bool leaving = false, gone = false;
-        void Apply(double t)
-        {
-            if (surface is null) return;
-            // t runs 0 to 1: from slightly small, low and clear to in place. The spring may pass 1 a touch; only the
-            // size and lift follow it, the opacity stops at full.
-            surface.Opacity = Math.Clamp(t * 1.6, 0, 1);
-            double scale = 0.94 + 0.06 * t;
-            surface.RenderTransform = new TransformGroup
-            {
-                Children = { new ScaleTransform(scale, scale), new TranslateTransform(0, (fromBottom ? 14 : -10) * (1 - t)) },
-            };
-            // Nearly out of sight on the way out: now it really closes.
-            if (leaving && t < 0.04) Go();
-        }
-        void Go()
-        {
-            if (gone) return;
-            gone = true;
-            spring?.Catch();
-            flyout.Hide();
-        }
-        flyout.Opened += (_, _) =>
-        {
-            leaving = gone = false;
-            if ((surface = surfaceOf()) is null) return;
-            Frost.Add(surface);
-            surface.RenderTransformOrigin = new RelativePoint(0.5, fromBottom ? 1 : 0, RelativeUnit.Relative);
-            if (Motion.Reduced)
-            {
-                surface.Opacity = 0;
-                surface.Transitions = [new Avalonia.Animation.DoubleTransition { Property = OpacityProperty, Duration = Shared.Design.MotionTokens.ReducedFade }];
-                surface.Opacity = 1;
-                return;
-            }
-            Apply(0);
-            spring = new SpringMotion(surface, Shared.Design.MotionTokens.Settle, Apply);
-            spring.Target = 1;
-        };
-        flyout.Closing += (_, e) =>
-        {
-            if (gone || surface is null) return;
-            // Kept open while it sinks; it closes itself once out of sight.
-            e.Cancel = true;
-            if (leaving) return;
-            leaving = true;
-            if (Motion.Reduced || spring is null)
-            {
-                surface.Opacity = 0;
-                Avalonia.Threading.DispatcherTimer.RunOnce(Go, Shared.Design.MotionTokens.ReducedFade);
-                return;
-            }
-            // Out from wherever it is, even mid-way in, on the quicker spring.
-            spring.Catch();
-            spring = new SpringMotion(surface, Shared.Design.MotionTokens.Snappy, Apply, spring.Value);
-            spring.Target = 0;
-        };
+        PopoverMotion.Attach(flyout, surfaceOf, fromBottom, Frost.Add, Frost.Remove);
     }
 
     /// <summary>The chosen pen's settings, in place above it in the case.</summary>

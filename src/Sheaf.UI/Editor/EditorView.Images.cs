@@ -97,20 +97,26 @@ public partial class EditorView
     /// </summary>
     async Task<bool> SaveImageAsync(bool ask, bool? jpeg = null)
     {
-        if (_document is null || _saving || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return false;
+        if (_document is null || _saving || _picking || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage) return false;
         if (_document.Pages.Count > 1) return await ExportPagesAsync(jpeg ?? false);
         IStorageFile? file = ask ? null : _imageFile;
         if (file is null)
         {
             bool asJpeg = jpeg ?? (_picture is not null && ImageDocuments.IsJpeg(_picture));
-            file = await Pickers.SaveFileAsync(storage, new FilePickerSaveOptions
+            // One picker at a time (see SaveNewPdfAsync).
+            _picking = true;
+            try
             {
-                Title = asJpeg ? "Save as JPEG" : "Save as PNG",
-                SuggestedFileName = _imageName + (asJpeg ? ".jpg" : ".png"),
-                DefaultExtension = asJpeg ? "jpg" : "png",
-                FileTypeChoices = asJpeg ? [JpegType, PngType] : [PngType, JpegType],
-                ShowOverwritePrompt = true,
-            });
+                file = await Pickers.SaveFileAsync(storage, new FilePickerSaveOptions
+                {
+                    Title = asJpeg ? "Save as JPEG" : "Save as PNG",
+                    SuggestedFileName = _imageName + (asJpeg ? ".jpg" : ".png"),
+                    DefaultExtension = asJpeg ? "jpg" : "png",
+                    FileTypeChoices = asJpeg ? [JpegType, PngType] : [PngType, JpegType],
+                    ShowOverwritePrompt = true,
+                });
+            }
+            finally { _picking = false; }
             if (file is null) return false;
         }
         HideTextEditor();

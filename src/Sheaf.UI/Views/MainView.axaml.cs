@@ -26,7 +26,8 @@ public partial class MainView : UserControl
         Home.Prompt = Prompt;
         Home.NewNotebookRequested += (_, folder) => NewNotebook.Open(folder);
         Home.NewImageRequested += (_, _) => NewImage.Open();
-        NewImage.Made += async (_, size) => await OpenBlankImageAsync(size);
+        Home.NewPdfRequested += async (_, paper) => await OpenBlankAsync(editor => editor.OpenBlankPdfAsync(paper.Width, paper.Height));
+        NewImage.Made += async (_, size) => await OpenBlankAsync(editor => editor.OpenImageAsync(null, size));
         Home.OpenRequested += async (_, path) => await OpenAsync(path);
         Welcome.Started += (_, _) => NewNotebook.Open();
         NewNotebook.Made += async (_, path) =>
@@ -268,8 +269,8 @@ public partial class MainView : UserControl
         await editor.OpenAsync(path);
     }
 
-    /// <summary>Starts a blank image in place of Home.</summary>
-    async Task OpenBlankImageAsync((int Width, int Height, int Background) size)
+    /// <summary>Starts a blank document in place of Home: an image, or a new PDF.</summary>
+    async Task OpenBlankAsync(Func<EditorView, Task> start)
     {
         if (_editor is not null) await _editor.CloseAsync();
         if (_editor is not null) return;
@@ -288,7 +289,8 @@ public partial class MainView : UserControl
         Classes.Set("editing", true);
         if (Classes.Contains("windowed")) editor.FrostBehind(WindowPill);
         Home.IsVisible = false;
-        await editor.OpenImageAsync(null, size);
+        WarmSoon();
+        await start(editor);
     }
 
     /// <summary>The document closed: Home comes back, and a notebook goes back into its cover on the shelf.</summary>

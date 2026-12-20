@@ -328,6 +328,8 @@ public partial class EditorView : UserControl
             return;
         }
         _isImage = false;
+        _untitledPdf = false;
+        _pdfFile = null;
         _path = path;
         _notebook = NotebookLibrary.Contains(App.Settings, path);
         TitleText.Text = Path.GetFileNameWithoutExtension(path);
@@ -1222,7 +1224,7 @@ public partial class EditorView : UserControl
         UndoButton.IsEnabled = ready && _versions.CanUndo && !_saving;
         RedoButton.IsEnabled = ready && _versions.CanRedo && !_saving;
         SaveButton.IsEnabled = ready && !_saving;
-        SaveButton.Content = _saving ? "Saving…" : (Autosaves || (_isImage && _imageFile is not null)) && !_versions.IsDirty ? "Saved" : "Save";
+        SaveButton.Content = _saving ? "Saving…" : (Autosaves || (_isImage && _imageFile is not null) || (_pdfFile is not null && !_untitledPdf)) && !_versions.IsDirty ? "Saved" : "Save";
         if (ready && Core.Notes.HandwritingReader.Available)
         {
             _reading.Stop();
@@ -1388,6 +1390,8 @@ public partial class EditorView : UserControl
     {
         // An image saves as a picture, asking where the first time; it never saves by itself.
         if (_isImage) return !quiet && await SaveImageAsync(ask: false);
+        // A new PDF never saves by itself before it has a place; asked, the first save picks one.
+        if (SavesAsNewPdf) return !quiet && await SaveNewPdfAsync();
         if (_document is null || _path is null || _saving) return false;
         long state = _versions.State;
         EditDocument snapshot = _document.Clone();
@@ -1445,7 +1449,7 @@ public partial class EditorView : UserControl
         // dot after the last save, and its autosave then failed every few seconds, the work folder gone.
         IsHitTestVisible = false;
         if (_writing is not null) await _writing;
-        if (!await SettleImageAsync())
+        if (!await SettleImageAsync() || !await SettleNewPdfAsync())
         {
             IsHitTestVisible = true;
             return;

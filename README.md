@@ -327,7 +327,7 @@ softly. Home shows notebooks as matte boards in artists' pigments (lamp black, u
 bone, yellow ochre and others), their titles in italic, standing on a frosted ledge, with shelves as rows of spines and
 recent files as cards showing their first page. On a wide screen a frosted sidebar goes between Home, every notebook
 (from every shelf), Recent and each shelf, and search finds notebooks and files by name. On a phone the title is large,
-three covers stand on each ledge, and Open PDF and New Notebook float in a glass pill at the bottom. A notebook opens
+three covers stand on each ledge, and Open and New float in a glass pill at the bottom. A notebook opens
 by its cover growing to fill the window as the page comes in, and closing it puts it back on the shelf. Dialogs and
 sheets (New Notebook, which shows the cover as it will look, questions, Settings) come up as frosted glass over a
 blurred screen; on a phone they come from the bottom and can be pulled down to close. The first time Sheaf opens with
@@ -378,7 +378,9 @@ have, **Show All** lists every notebook from every shelf, **Select** chooses sev
 delete, and a notebook can be carried onto a shelf: drag its cover with the mouse, or hold it and move with a finger.
 While a cover is carried, a frosted bar at the bottom offers **Off the Shelf**, the folder above, and every shelf, so
 it can be taken out of a shelf from anywhere on the page. Home shows two rows of covers, with **Show More** under them
-for the rest. Inside a shelf, **New Notebook** makes one there (the top bar's New Notebook does too), and **New Folder**
+for the rest. **New** in the top bar drops a menu: **New Notebook**, **New PDF** (one blank page in A4, Letter, Legal,
+A3 or A5, the usual size where you live first; Save asks where the first time, and closing with changes asks first)
+and **New Image**. Inside a shelf, **New Notebook** makes one there (New's New Notebook does too), and **New Folder**
 groups notebooks further, as deep as you like; a shelf's folders open like shelves, and **Move To** lists every shelf
 and folder.
 

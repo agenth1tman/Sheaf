@@ -46,9 +46,9 @@ public partial class HomeView : UserControl
     public HomeView()
     {
         InitializeComponent();
-        // A new notebook goes onto the shelf or into the folder in view.
-        NewButton.Click += (_, _) => NewNotebookRequested?.Invoke(this, ShelfInView);
-        PillNew.Click += (_, _) => NewNotebookRequested?.Invoke(this, ShelfInView);
+        // New offers a notebook (onto the shelf or into the folder in view), a PDF or an image.
+        NewButton.Click += (_, _) => ShowNewMenu(NewButton, up: false);
+        PillNew.Click += (_, _) => ShowNewMenu(PillNew, up: true);
         FirstNotebook.Click += (_, _) => NewNotebookRequested?.Invoke(this, ShelfInView);
         NewHereButton.Click += (_, _) => NewNotebookRequested?.Invoke(this, ShelfInView);
         OpenButton.Click += async (_, _) => await PickPdfAsync();
@@ -90,6 +90,9 @@ public partial class HomeView : UserControl
 
     /// <summary>New Image was pressed.</summary>
     public event EventHandler? NewImageRequested;
+
+    /// <summary>New PDF was chosen, with the paper's name and size in points.</summary>
+    public event EventHandler<(string Name, float Width, float Height)>? NewPdfRequested;
 
     /// <summary>Settings was pressed.</summary>
     public event EventHandler? SettingsRequested;
@@ -485,6 +488,40 @@ public partial class HomeView : UserControl
         foreach (object item in EditorView.MenuItems(items)) menu.Items.Add(item);
         if (e.TryGetPosition(target, out _)) menu.ShowAt(target, showAtPointer: true);
         else menu.ShowAt(target);
+    }
+
+    /// <summary>
+    /// New's menu: a notebook, a PDF of a paper size (the usual one where you live first) or an image. It drops from the
+    /// bar's button (rises from the phone's pill) and settles, as the editor's menus do; on touch screens it is the
+    /// sliding menu.
+    /// </summary>
+    void ShowNewMenu(Control from, bool up)
+    {
+        IReadOnlyList<MenuChoice> items =
+        [
+            new("New Notebook…", "book", false, () => NewNotebookRequested?.Invoke(this, ShelfInView)),
+            new("New PDF", "file-plus", Sub: [.. Shared.Editing.BlankDocuments.Papers().Select(paper => new MenuChoice(paper.Name, null, false, () => NewPdfRequested?.Invoke(this, paper)))]),
+            new("New Image…", "image", false, () => NewImageRequested?.Invoke(this, EventArgs.Empty)),
+        ];
+        PlacementMode placement = up ? PlacementMode.Top : PlacementMode.BottomEdgeAlignedRight;
+        Avalonia.Controls.Primitives.PopupFlyoutBase menu;
+        Func<Control?> surface;
+        if (SlideMenu.InUse)
+        {
+            Flyout popover = SlideMenu.Popover(items, placement, up ? -8 : 8, Math.Max(220, Bounds.Width - 38), Math.Max(200, Bounds.Height - 24));
+            menu = popover;
+            surface = () => (popover.Content as Control)?.FindAncestorOfType<FlyoutPresenter>();
+        }
+        else
+        {
+            var flyout = new MenuFlyout { Placement = placement, VerticalOffset = up ? -8 : 8 };
+            foreach (object item in EditorView.MenuItems(items)) flyout.Items.Add(item);
+            menu = flyout;
+            surface = () => flyout.Items.OfType<Control>().FirstOrDefault()?.FindAncestorOfType<MenuFlyoutPresenter>();
+        }
+        PopoverMotion.Attach(menu, surface, fromBottom: up);
+        _tileMenu = menu;
+        menu.ShowAt(from);
     }
 
     static bool PathsEqual(string a, string b) =>

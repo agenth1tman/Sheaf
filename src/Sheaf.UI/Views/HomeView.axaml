@@ -250,10 +250,11 @@
                   <TextBlock Text="Open" />
                 </StackPanel>
               </Button>
-              <Button x:Name="NewButton" Classes="primary" AutomationProperties.Name="New Notebook">
+              <Button x:Name="NewButton" Classes="primary" AutomationProperties.Name="New" ToolTip.Tip="A new notebook, PDF or image">
                 <StackPanel Orientation="Horizontal" Spacing="7">
                   <c:Icon Shape="plus" Width="16" Height="16" Foreground="{DynamicResource OnAccent}" />
-                  <TextBlock Text="New Notebook" />
+                  <TextBlock Text="New" />
+                  <c:Icon Shape="chevron-down" Width="14" Height="14" Margin="1,1,0,0" Foreground="{DynamicResource OnAccent}" />
                 </StackPanel>
               </Button>
               <Button x:Name="SearchButton" Classes="glass round" ToolTip.Tip="Search" AutomationProperties.Name="Search Notebooks">
@@ -442,7 +443,12 @@
                     IsVisible="False">
       <StackPanel Orientation="Horizontal" Spacing="8">
         <Button x:Name="PillOpen" MinHeight="46" Padding="20,0" Classes="glass" Content="Open" AutomationProperties.Name="Open" />
-        <Button x:Name="PillNew" MinHeight="46" Padding="20,0" Classes="primary" Content="New Notebook" />
+        <Button x:Name="PillNew" MinHeight="46" Padding="20,0" Classes="primary" AutomationProperties.Name="New">
+          <StackPanel Orientation="Horizontal" Spacing="7">
+            <TextBlock Text="New" VerticalAlignment="Center" />
+            <c:Icon Shape="chevron-up" Width="14" Height="14" VerticalAlignment="Center" Foreground="{DynamicResource OnAccent}" />
+          </StackPanel>
+        </Button>
       </StackPanel>
     </c:SmoothBorder>
   </Panel>

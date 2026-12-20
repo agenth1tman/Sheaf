@@ -220,4 +220,24 @@ public class TextAndImageTests
         SKColor middle = second.GetPixel(100, 200);
         Assert.True(middle.Green > 140 && middle.Red < 40);
     }
+
+    [Fact]
+    public void ANewPdfIsOneBlankPageOfThePaperChosenAndSavesAsAPdf()
+    {
+        // Where measures are metric A4 comes first; in the United States, Letter (and Legal).
+        Assert.Equal("A4", BlankDocuments.Papers(new System.Globalization.RegionInfo("GB"))[0].Name);
+        Assert.Equal(["Letter", "Legal", "A4", "A3", "A5"], BlankDocuments.Papers(new System.Globalization.RegionInfo("US")).Select(paper => paper.Name));
+        var a4 = BlankDocuments.Papers(new System.Globalization.RegionInfo("DE"))[0];
+        Assert.Equal((595.28f, 841.89f), (a4.Width, a4.Height));
+
+        using var temp = new TempFolder();
+        EditDocument document = BlankDocuments.Pdf(612, 792, temp.File("work"));
+        PageEntry page = Assert.Single(document.Pages);
+        Assert.True(page.IsBlank);
+        Assert.Equal((612f, 792f), (page.Width, page.Height));
+        Assert.Equal(PaperStyle.Plain, page.Paper);
+        string saved = temp.File("new.pdf");
+        DocumentStore.Save(document, saved, keepEditable: true);
+        Assert.Equal([612.0], TestPdfs.PageWidths(saved));
+    }
 }
