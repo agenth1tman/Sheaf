@@ -317,6 +317,9 @@
           <Button x:Name="TurnRightButton" Classes="tool" ToolTip.Tip="Turn 90° clockwise" AutomationProperties.Name="Turn Right">
             <c:Icon Shape="rotate" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
           </Button>
+          <Button x:Name="TidyButton" Classes="tool" ToolTip.Tip="Tidy handwriting: smooths it, levels each line and sets the words on one baseline" AutomationProperties.Name="Tidy Handwriting" IsVisible="False">
+            <c:Icon Shape="tidy" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
+          </Button>
           <Button x:Name="ArrangeButton" Classes="tool" ToolTip.Tip="Arrange: order, align, group, lock" AutomationProperties.Name="Arrange">
             <c:Icon Shape="bring-front" Width="18" Height="18" Foreground="{DynamicResource Text2}" />
           </Button>
@@ -394,7 +397,10 @@
           </StackPanel>
         </Border>
         <Border x:Name="PagePill" Grid.Column="1" Classes="glass pill" HorizontalAlignment="Center">
-          <TextBlock x:Name="PageText" Classes="small secondary" VerticalAlignment="Center" Margin="10,0" />
+          <!-- The page in view (and its section); pressed, the notebook's sections to go to. -->
+          <Button x:Name="PageButton" Classes="tool" Padding="10,4" ToolTip.Tip="Sections" AutomationProperties.Name="Page and Sections">
+            <TextBlock x:Name="PageText" Classes="small secondary" VerticalAlignment="Center" />
+          </Button>
         </Border>
         <Border x:Name="ToolsPill" Grid.Column="2" Classes="glass pill">
           <StackPanel x:Name="DocTools" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">

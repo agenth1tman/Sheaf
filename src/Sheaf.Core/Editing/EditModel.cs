@@ -359,6 +359,9 @@ public sealed class EditDocument
     /// <summary>A copy that shares its pages with this document, but for page <paramref name="index"/>, which is <paramref name="copy"/>.</summary>
     public EditDocument CloneSharing(int index, PageEntry copy) => Clone(page => ReferenceEquals(page, Pages[index]) ? copy : page);
 
+    /// <summary>A copy whose list of pages is its own but whose pages are the same ones, for a change to the list alone.</summary>
+    public EditDocument CloneSharingPages() => Clone(page => page);
+
     EditDocument Clone(Func<PageEntry, PageEntry> page) => new()
     {
         Notebook = Notebook?.Clone(),

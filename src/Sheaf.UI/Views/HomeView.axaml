@@ -85,8 +85,18 @@
       <Setter Property="Padding" Value="8,4" />
       <Setter Property="MinHeight" Value="0" />
     </Style>
+    <Style Selector="Button.link.on">
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    </Style>
+    <Style Selector="Button#SelectButton c|Icon">
+      <Setter Property="Foreground" Value="{DynamicResource Text2}" />
+    </Style>
+    <Style Selector="Button.link.on c|Icon">
+      <Setter Property="Foreground" Value="{DynamicResource AccentText}" />
+    </Style>
     <Style Selector="v|HomeView.compact Button.link">
       <Setter Property="MinHeight" Value="44" />
+      <Setter Property="MinWidth" Value="44" />
     </Style>
 
     <!-- Covers stand on the ledge: under the pointer one lifts a little, pressed it sinks. -->
@@ -99,6 +109,29 @@
     </Style>
     <Style Selector="Button.tile:pressed">
       <Setter Property="RenderTransform" Value="scale(0.97)" />
+    </Style>
+    <!-- Choosing several: a tick on the chosen covers; the rest a little quieter. -->
+    <Style Selector="Button.tile Border.tick">
+      <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Button.tile.chosen Border.tick">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="Button.tile.choosing">
+      <Setter Property="Opacity" Value="0.62" />
+    </Style>
+    <Style Selector="Button.tile.choosing.chosen">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+    <!-- Carrying a cover: the shelf under it leans out to take it; a sidebar row lights. -->
+    <Style Selector="Button.tile.droptarget">
+      <Setter Property="RenderTransform" Value="translateY(-12px) scale(1.05)" />
+    </Style>
+    <Style Selector="Button.nav.droptarget /template/ c|SmoothBorder#PART_Surface, Button.link.droptarget /template/ c|SmoothBorder#PART_Surface">
+      <Setter Property="Background" Value="{DynamicResource AccentSoft}" />
+    </Style>
+    <Style Selector="v|HomeView.compact TextBlock.linktext">
+      <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector=".reduced Button.tile:pointerover">
       <Setter Property="RenderTransform" Value="none" />
@@ -241,10 +274,28 @@
                     <TextBlock Text="All Notebooks" />
                   </StackPanel>
                 </Button>
+                <Button x:Name="ShowAllButton" Classes="link" AutomationProperties.Name="Show All Notebooks" ToolTip.Tip="Every notebook, from every shelf">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:Icon Shape="book" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Text="Show All" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="SelectButton" Classes="link" AutomationProperties.Name="Select Notebooks" ToolTip.Tip="Choose several notebooks to move or delete">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:Icon Shape="check" Width="16" Height="16" />
+                    <TextBlock Classes="linktext" Text="Select" />
+                  </StackPanel>
+                </Button>
+                <Button x:Name="AddPdfButton" Classes="link" AutomationProperties.Name="Add a PDF" ToolTip.Tip="Make notebooks of PDFs you have (copies; the PDFs stay as they are). Or drop PDFs here">
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <c:Icon Shape="file-plus" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
+                    <TextBlock Classes="linktext" Text="Add a PDF" />
+                  </StackPanel>
+                </Button>
                 <Button x:Name="NewShelfButton" Classes="link" AutomationProperties.Name="New Shelf">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <c:Icon Shape="folder" Width="16" Height="16" Foreground="{DynamicResource Text2}" />
-                    <TextBlock Text="New Shelf" />
+                    <TextBlock Classes="linktext" Text="New Shelf" />
                   </StackPanel>
                 </Button>
               </StackPanel>
@@ -269,6 +320,11 @@
                                            IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotebook}}" />
                           <c:ShelfSpines Title="{Binding Title}"
                                          IsVisible="{Binding Kind, Converter={x:Static v:HomeView.IsNotNotebook}}" />
+                          <!-- Chosen while choosing several: a brass tick on the cover's corner. -->
+                          <Border Classes="tick" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,8,0" Width="26" Height="26"
+                                  CornerRadius="13" Background="{DynamicResource Accent}" BorderBrush="White" BorderThickness="1.5">
+                            <c:Icon Shape="check" Width="14" Height="14" Foreground="{DynamicResource OnAccent}" StrokeUnits="2.6" />
+                          </Border>
                         </Panel>
                       </c:AspectBox>
                       <TextBlock Text="{Binding Title}" Classes="nbtitle" Margin="0,22,0,2" />
@@ -326,6 +382,21 @@
         </ScrollViewer>
       </Grid>
     </Grid>
+
+    <!-- Choosing several notebooks: how many, and what can be done with them, floating over the bottom of the list. -->
+    <c:SmoothBorder x:Name="ChoiceBar" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="16,0,16,28" Padding="6"
+                    CornerRadius="30" Elevation="3" Background="{DynamicResource GlassDense}" BorderBrush="{DynamicResource Line}" BorderThickness="1"
+                    IsVisible="False" ZIndex="2">
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <TextBlock x:Name="ChoiceCount" VerticalAlignment="Center" Margin="14,0,8,0" Classes="caps" />
+        <Button x:Name="ChoiceMove" MinHeight="44" Padding="16,0" Classes="glass" Content="Move To" AutomationProperties.Name="Move Chosen Notebooks" />
+        <Button x:Name="ChoiceDelete" MinHeight="44" Padding="16,0" Classes="glass" Content="Delete" AutomationProperties.Name="Delete Chosen Notebooks" />
+        <Button x:Name="ChoiceDone" MinHeight="44" Padding="20,0" Classes="primary" Content="Done" AutomationProperties.Name="Done Choosing" />
+      </StackPanel>
+    </c:SmoothBorder>
+
+    <!-- A cover being carried to a shelf, over everything. -->
+    <Canvas x:Name="DragLayer" IsHitTestVisible="False" ZIndex="3" />
 
     <!-- A phone's two actions, floating in a glass pill over the bottom of the list. -->
     <c:SmoothBorder x:Name="ActionPill" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="16,0,16,28" Padding="6"

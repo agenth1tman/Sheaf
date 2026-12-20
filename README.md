@@ -361,6 +361,22 @@ out with Alt or the right button, and smoothly by dragging right or left. With V
 long-press menu adds a point where it was asked for on the outline, makes points smooth or corners, deletes them, and
 closes or opens the path (at the point picked).
 
+Sheaf Preview's notebooks work as Sheaf's do. After the last page lies the next sheet: tap it or start writing on it
+and it becomes a page, like the one before. In the page strip, drag a page with the mouse, or hold it a moment with a
+finger or pen, to pick it up: it follows the hand, the other pages step aside, and it settles into its new place.
+Right-click a page there (or hold it and let go) for its menu: turn it, duplicate it, add a blank page after it, move
+it up or down, start or rename a section, change its paper, or delete it. Sections show as brass tabs on their first
+page in the strip, the page pill at the top shows the section you're in, and pressing the pill lists the sections to
+go to. **Tidy Handwriting** in the selection bar (and the right-click or long-press menu) tidies the chosen writing,
+which glides to its place. The **ruler**, **protractor** and **compass** are in the Shapes menu, More and the page's
+menu: move one by its body (throw it and it glides), turn it by its knob or with two fingers (it settles on a whole
+degree, and onto 0°, 45° or 90° when near), and write along it with the pen: along the ruler's edge, out from the
+protractor's centre at whole degrees, round its rim, or round the compass (a pen on the compass's pencil draws with
+it). The length, angle or radius shows by the pen as you go; right-click or hold the instrument for Set Angle, Make
+Level, Set Radius and putting it away. On Home, **Add a PDF** (or dropping PDFs on Home) makes notebooks of PDFs you
+have, **Show All** lists every notebook from every shelf, **Select** chooses several notebooks to move to a shelf or
+delete, and a notebook can be carried onto a shelf: drag its cover with the mouse, or hold it and move with a finger.
+
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
 choose otherwise. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an
 exact copy of the layout and for older .doc, .xls and .ppt files. PDF to OneNote needs the OneNote desktop app (free
@@ -546,6 +562,10 @@ The file list, primary button, progress, cancel, result line and Recent files co
   turn them into the nearest of their own pens for good.
 - Sheaf Preview's Layers card closes when the page is touched (as a painting app's layers popover does), and lists
   one page at a time; choosing several layers there at once (Ctrl or Shift) isn't in it yet.
+- Sheaf Preview's page strip drag, carrying notebooks onto shelves and the ruler's two-finger turn were tried with
+  the test tool's simulated mouse, pen and fingers on Windows and Android emulators, not with a real hand. Tidying
+  reads the words of the handwriting on Windows only; on Android it tidies by the writing's shape alone. The page
+  strip moves one page at a time (several at once comes with Pages mode).
 - Sheaf Preview's long-press menus, haptic tick and splash screen were tried on Android emulators, and its Windows
   touch behaviour with the test tool's simulated finger, not on real touch hardware.
 - Sheaf Preview's own title bar on Windows was checked with Windows' hit-testing (which parts drag, which are

@@ -90,8 +90,9 @@ public partial class PageCanvas
     bool RightClicked(PointerReleasedEventArgs e)
     {
         if (e.Pointer.Type != PointerType.Mouse || e.InitialPressMouseButton != MouseButton.Right) return false;
-        // With the Zoom tool the right button zooms out, as in drawing apps.
+        // With the Zoom tool the right button zooms out, as in drawing apps; on the ruler and its kin, their own menu.
         if (Tool == EditTool.Zoom) ZoomStep(e.GetPosition(this), closer: false);
+        else if (DeskRightClicked(e.GetPosition(this))) { }
         else AskContext(e.GetPosition(this));
         return true;
     }

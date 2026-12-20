@@ -53,6 +53,7 @@ public partial class EditorView : UserControl
             UpdateState();
         };
         Canvas.NothingChanged += (_, _) => _versions.Drop();
+        Canvas.NextSheetAsked += (_, _) => TakeNextSheet();
         Canvas.Changed += (_, _) =>
         {
             UpdateState();
@@ -197,6 +198,7 @@ public partial class EditorView : UserControl
         Canvas.SelectionChanged += (_, _) =>
         {
             SelectionBar.IsVisible = Canvas.Selection.Count > 0 && !FindBar.IsVisible;
+            TidyButton.IsVisible = ChoiceHasWriting;
             SyncStyle();
             _layers?.Refresh();
         };
@@ -235,6 +237,7 @@ public partial class EditorView : UserControl
             e.Handled = true;
         };
         Canvas.Scrolled += (_, _) => ShowPage();
+        InitNotebook();
         Shared.Ink.OwnBrushes.Load();
         UsePreset(0);
         Choose(EditTool.Draw);
@@ -316,6 +319,7 @@ public partial class EditorView : UserControl
             _document = document;
             _images = new PageImages(source => _document!.Sources[source]);
             Canvas.Load(document, _images);
+            Canvas.ShowNextSheet = _notebook;
             _handwriting.MarkTidied(document);
             foreach (PageEntry entry in read) _handwriting.NoteRead(entry);
             _finder.ReadAhead(document);
@@ -912,6 +916,7 @@ public partial class EditorView : UserControl
         Canvas.Reload(document);
         UpdateState();
         SyncStyle();
+        ShowPage();
     }
 
     // Copy and paste ---------------------------------------------------------------------------------------
@@ -1031,11 +1036,25 @@ public partial class EditorView : UserControl
     void AddPage()
     {
         if (_document is null || _document.Pages.Count == 0) return;
-        _versions.Push(_document);
+        _versions.PushPageList(_document);
         _document.Pages.Add(PageOperations.NextSheet(_document.Pages[^1]));
-        Canvas.PagesChanged();
+        Canvas.PagesChanged(pagesChanged: false);
         Canvas.TurnToPage(_document.Pages.Count - 1);
         UpdateState();
+    }
+
+    /// <summary>
+    /// The next sheet below the last page was tapped or written on: it becomes a page, like the last, where it is
+    /// (the view doesn't move), and whatever the press began goes on it.
+    /// </summary>
+    void TakeNextSheet()
+    {
+        if (_document is null || _document.Pages.Count == 0) return;
+        _versions.PushPageList(_document);
+        _document.Pages.Add(PageOperations.NextSheet(_document.Pages[^1]));
+        Canvas.PageAppended();
+        UpdateState();
+        ShowPage();
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
@@ -1136,7 +1155,7 @@ public partial class EditorView : UserControl
         ShowPage();
     }
 
-    void ShowPage() => PageText.Text = _document is null ? "" : $"Page {Canvas.CurrentPage + 1} of {_document.Pages.Count}";
+    void ShowPage() => PageText.Text = PageLabel();
 
     // Handwriting ---------------------------------------------------------------------------------------------
 
@@ -1247,13 +1266,18 @@ public partial class EditorView : UserControl
 
     // Pages ------------------------------------------------------------------------------------------------
 
-    /// <summary>Changes the list of pages as one undo step, then shows <paramref name="show"/>.</summary>
-    void ChangePages(Action<List<PageEntry>> change, int show)
+    /// <summary>
+    /// Changes the list of pages as one undo step, then shows <paramref name="show"/>. <paramref name="turned"/> when
+    /// pages themselves change (turned), so their pictures are made again; added, moved or removed pages keep theirs.
+    /// </summary>
+    void ChangePages(Action<List<PageEntry>> change, int show, bool turned = false)
     {
         if (_document is null) return;
-        _versions.Push(_document);
+        // Turning changes the pages themselves, so they are copied; the rest changes only which pages there are, and where.
+        if (turned) _versions.Push(_document);
+        else _versions.PushPageList(_document);
         change(_document.Pages);
-        Canvas.PagesChanged();
+        Canvas.PagesChanged(turned);
         Canvas.TurnToPage(Math.Clamp(show, 0, _document.Pages.Count - 1));
         UpdateState();
         ShowPage();

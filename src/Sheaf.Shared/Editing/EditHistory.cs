@@ -58,6 +58,19 @@ public sealed class EditHistory
         State = ++_nextState;
     }
 
+    /// <summary>
+    /// Keeps <paramref name="current"/> as an undo step before a change to its list of pages alone (pages moved, added,
+    /// copied or removed; sections), sharing every page with it: nothing in a page changes, so none need copying.
+    /// Copying a dense notebook's every page for a page moved in the strip held the screen up for about 60 ms.
+    /// </summary>
+    public void PushPageList(EditDocument current)
+    {
+        _undo.Add((current.CloneSharingPages(), State));
+        if (_undo.Count > Limit) _undo.RemoveAt(0);
+        _redo.Clear();
+        State = ++_nextState;
+    }
+
     /// <summary>Takes back an undo step that ended up changing nothing.</summary>
     public void Drop()
     {

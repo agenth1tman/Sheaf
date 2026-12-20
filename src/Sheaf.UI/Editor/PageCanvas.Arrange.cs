@@ -208,6 +208,7 @@ public sealed partial class PageCanvas
     /// <summary>Over a handle the mouse pointer shows what dragging it does: resize along its way, or turn.</summary>
     void HoverHandles(Point at)
     {
+        if (HoverInstrument(at)) return;
         if (OperatingSystem.IsAndroid() || Tool is not (EditTool.Select or EditTool.Lasso) || _gesture != Gesture.None) return;
         string? name = null;
         if (TurnKnob() is { } knob && Math.Abs(at.X - knob.Knob.X) <= KnobRadius + 6 && Math.Abs(at.Y - knob.Knob.Y) <= KnobRadius + 6) name = "turn";

@@ -67,6 +67,10 @@ public sealed class PagesDrawing(Rect bounds, SKColor background, IReadOnlyList<
         }
         if (live is { } stroke)
         {
+            // Something lifted off the others (a page picked up in the strip) casts a deeper, softer shadow.
+            if (!stroke.Shadow.IsEmpty)
+                using (var lifted = new SKPaint { Color = new SKColor(0, 0, 0, 80), IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 9) })
+                    canvas.DrawRect(SKRect.Create(stroke.Shadow.Left, stroke.Shadow.Top + 5, stroke.Shadow.Width, stroke.Shadow.Height), lifted);
             if (liveAsPixels && pixels is not null) pixels.Draw(canvas, stroke.Picture, stroke.Place);
             else
             {

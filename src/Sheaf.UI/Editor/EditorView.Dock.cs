@@ -304,7 +304,9 @@ public partial class EditorView
             Choose(_shape);
             return;
         }
-        ShowMenu(ShapeTool, [.. Shapes.Select(s => new MenuChoice(s.Name, ShapeIconOf(s.Tool), s.Tool == _shape, () => Choose(s.Tool), Keys: s.Keys))], up: true);
+        // The ruler, protractor and compass are here too: what the dock holds is only the hand's tools.
+        ShowMenu(ShapeTool, [.. Shapes.Select(s => new MenuChoice(s.Name, ShapeIconOf(s.Tool), s.Tool == _shape, () => Choose(s.Tool), Keys: s.Keys)),
+            new("-"), .. InstrumentChoices().SkipLast(1)], up: true);
     }
 
     void ShowAddPage()
@@ -378,14 +380,7 @@ public partial class EditorView
     /// </summary>
     void ShowContextMenu(Point at)
     {
-        if (_document is null || Canvas.Parent is not Panel room) return;
-        if (_menuAnchor is null)
-        {
-            _menuAnchor = new Border { Width = 1, Height = 1, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-            room.Children.Add(_menuAnchor);
-        }
-        Point place = Canvas.TranslatePoint(at, room) ?? at;
-        _menuAnchor.Margin = new Thickness(place.X, place.Y, 0, 0);
+        if (_document is null) return;
         int page = Canvas.CurrentPage;
         bool locked = Canvas.SelectionLocked;
         List<MenuChoice> items = Canvas.Selection.Count > 0
@@ -403,6 +398,7 @@ public partial class EditorView
                 new("Align", "align-left-edge", Sub: AlignChoices()),
                 .. GroupChoices(),
                 new("-"),
+                .. (ChoiceHasWriting ? [new MenuChoice("Tidy Handwriting", "tidy", false, () => _ = TidySelectionAsync(), Off: locked)] : Array.Empty<MenuChoice>()),
                 new("Style", "paint", false, () => ShowStyle(true)),
                 new("Delete", "trash", false, Canvas.DeleteSelection, Keys: "Delete", Off: locked),
             ]
@@ -414,8 +410,26 @@ public partial class EditorView
                 new("Duplicate This Page", "duplicate", false, () => ChangePages(list => PageOperations.Duplicate(list, [page]), page + 1)),
                 new("Paper", "pages", Sub: PaperChoices()),
                 new("-"),
+                .. InstrumentChoices(),
                 new("Fit Width", null, false, Canvas.FitWidth, Keys: "Ctrl+D0"),
             ];
+        OpenMenuAt(Canvas, at, items);
+    }
+
+    /// <summary>
+    /// A menu at a point of a control (the pointer, or where a finger held): below and to the right of it, or above it
+    /// near the bottom; the sliding menu on touch screens.
+    /// </summary>
+    void OpenMenuAt(Control over, Point at, List<MenuChoice> items)
+    {
+        if (Canvas.Parent is not Panel room) return;
+        if (_menuAnchor is null)
+        {
+            _menuAnchor = new Border { Width = 1, Height = 1, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            room.Children.Add(_menuAnchor);
+        }
+        Point place = over.TranslatePoint(at, room) ?? at;
+        _menuAnchor.Margin = new Thickness(place.X, place.Y, 0, 0);
         // Below and to the right of the pointer, or above it when near the bottom (Avalonia keeps it on screen).
         bool up = place.Y > room.Bounds.Height * 0.6;
         PlacementMode placement = up ? PlacementMode.TopEdgeAlignedLeft : PlacementMode.BottomEdgeAlignedLeft;
@@ -589,19 +603,20 @@ public partial class EditorView
                 new("Paste on This Page", "copy", false, () => _ = PasteAsync()),
                 new("Move Up", "up", false, () => { if (page > 0) ChangePages(list => PageOperations.Move(list, [page], page - 1), page - 1); }),
                 new("Move Down", "down", false, () => { if (page < count - 1) ChangePages(list => PageOperations.Move(list, [page], page + 2), page + 1); }),
-                new("Turn Clockwise", "rotate", false, () => ChangePages(list => PageOperations.Rotate(list, [page], 90), page)),
+                new("Turn Clockwise", "rotate", false, () => ChangePages(list => PageOperations.Rotate(list, [page], 90), page, turned: true)),
                 new("Delete This Page", "trash", false, () => { if (count > 1) ChangePages(list => PageOperations.Remove(list, [page]), Math.Min(page, count - 2)); }),
             ]),
             new("Paper", "pages", Sub: PaperChoices()),
+            new("Ruler and Compass", "ruler", Sub: [.. InstrumentChoices().SkipLast(1)]),
             .. (!PagesButton.IsVisible ? Array.Empty<MenuChoice>() : [new("-"), new(_stripOpen ? "Hide Pages" : "Show Pages", "pages", false, () => ShowStrip(!_stripOpen))]),
         ]);
     }
 
-    /// <summary>The ruling of the page in view, for a blank page; or of every blank page at once.</summary>
-    List<MenuChoice> PaperChoices()
+    /// <summary>The ruling of the page in view (or <paramref name="at"/>), for a blank page; or of every blank page at once.</summary>
+    List<MenuChoice> PaperChoices(int? at = null)
     {
         if (_document is null) return [];
-        int page = Canvas.CurrentPage;
+        int page = at ?? Canvas.CurrentPage;
         if (page < 0 || page >= _document.Pages.Count) return [];
         PageEntry entry = _document.Pages[page];
         if (!entry.IsBlank) return [new("Pages from a PDF keep their own look")];

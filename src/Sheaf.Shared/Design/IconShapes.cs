@@ -18,6 +18,7 @@ public static class IconShapes
         ["ruler"] = "M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l2 2M13 6l2 2",
         ["protractor"] = "M3 18a9 9 0 0 1 18 0zM12 18l5-7M7 18a5 5 0 0 1 10 0",
         ["compass"] = "M12 3v3M12 6L6 21M12 6l6 15M8.5 15h7",
+        ["bookmark"] = "M7 3h10v18l-5-4-5 4z",
         ["tidy"] = "M4 17c2-3 3 1 5-2s3 1 5-2 3 1 6-2M4 21h16M17 3l1 2 2 1-2 1-1 2-1-2-2-1 2-1z",
         ["chevron-right"] = "M9 6l6 6-6 6",
         ["chevron-left"] = "M15 6l-6 6 6 6",

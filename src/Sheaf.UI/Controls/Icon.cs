@@ -52,12 +52,18 @@ public sealed class Icon : Control
 
     public override void Render(DrawingContext context)
     {
-        if (Shape is not { } name || !IconShapes.Paths.TryGetValue(name, out string? data)) return;
+        if (Shape is { } name) Draw(context, name, new Rect(Bounds.Size), Foreground ?? Brushes.Gray, StrokeUnits);
+    }
+
+    /// <summary>Draws an icon into a box, for controls that draw their own content (the page's next sheet, the ruler's knobs).</summary>
+    public static void Draw(DrawingContext context, string name, Rect box, IBrush brush, double strokeUnits = 1.75)
+    {
+        if (!IconShapes.Paths.TryGetValue(name, out string? data)) return;
         if (!Parsed.TryGetValue(name, out Geometry? geometry)) Parsed[name] = geometry = Geometry.Parse(data);
-        double scale = Math.Min(Bounds.Width, Bounds.Height) / 24;
+        double scale = Math.Min(box.Width, box.Height) / 24;
         if (scale <= 0) return;
-        var pen = new Pen(Foreground ?? Brushes.Gray, Math.Max(1 / scale, StrokeUnits), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
-        using (context.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation((Bounds.Width - 24 * scale) / 2, (Bounds.Height - 24 * scale) / 2)))
+        var pen = new Pen(brush, Math.Max(1 / scale, strokeUnits), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
+        using (context.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(box.X + (box.Width - 24 * scale) / 2, box.Y + (box.Height - 24 * scale) / 2)))
             context.DrawGeometry(null, pen, geometry);
     }
 }

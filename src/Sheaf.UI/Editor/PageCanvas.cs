@@ -58,16 +58,16 @@ public sealed partial class PageCanvas : Control
     /// </summary>
     Kept Remake(PageEntry entry, long version, SKImage? image, Kept? earlier)
     {
-        PageObject[] objects = [.. entry.Objects.Where(item => !item.Hidden && !_moving.Contains(item) && item != Editing)];
+        PageObject[] objects = [.. entry.Objects.Where(item => !item.Hidden && !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item))];
         // Only added to: everything that was there is still there, first, and the same.
         if (earlier is { } old && old.Image == image && objects.Length > old.Objects.Length && old.Objects.Length > 0 && SameStart(objects, old.Objects))
         {
             SKPicture added = PageDrawing.RecordObjects(entry, objects[old.Objects.Length..]);
             if (old.Depth < MostNested)
                 return new Kept(version, image, PageDrawing.Over(old.Picture, added), objects, (old.Picture, added), old.Depth + 1);
-            return new Kept(version, image, PageDrawing.Record(entry, image, item => !_moving.Contains(item) && item != Editing), objects, (old.Picture, added));
+            return new Kept(version, image, PageDrawing.Record(entry, image, item => !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item)), objects, (old.Picture, added));
         }
-        return new Kept(version, image, PageDrawing.Record(entry, image, item => !_moving.Contains(item) && item != Editing), objects);
+        return new Kept(version, image, PageDrawing.Record(entry, image, item => !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item)), objects);
     }
     readonly Dictionary<PageEntry, long> _versions = new(ReferenceEqualityComparer.Instance);
     long _nextVersion;
@@ -204,7 +204,7 @@ public sealed partial class PageCanvas : Control
             else _making.Remove(entry);
         }
         // What to draw is chosen here, on the UI thread; only the drawing goes to the worker.
-        PageObject[] objects = [.. entry.Objects.Where(item => !item.Hidden && !_moving.Contains(item) && item != Editing)];
+        PageObject[] objects = [.. entry.Objects.Where(item => !item.Hidden && !_moving.Contains(item) && item != Editing && !_glidingSet.Contains(item))];
         Task<Kept> task = Task.Run(() => new Kept(version, image, PageDrawing.Record(entry, image, objects), objects));
         task.ContinueWith(_ => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
         {
@@ -251,6 +251,7 @@ public sealed partial class PageCanvas : Control
 
     public void Load(EditDocument document, PageImages images)
     {
+        EndObjectGlide();
         if (_images is not null) _images.Ready -= OnImageReady;
         _document = document;
         _images = images;
@@ -262,6 +263,9 @@ public sealed partial class PageCanvas : Control
         _penPath.Cancel();
         _penPreview = null;
         _fitWidth = true;
+        // Another document: the ruler and its kin are put away.
+        _desk.Show(InstrumentKind.None);
+        _deskDrawn = InstrumentKind.None;
         Lay();
         InvalidateVisual();
     }
@@ -269,6 +273,7 @@ public sealed partial class PageCanvas : Control
     /// <summary>Shows another version of the document (undo, redo), keeping the place in it.</summary>
     public void Reload(EditDocument document)
     {
+        EndObjectGlide();
         _document = document;
         _pictures.Clear();
         _syncNext = true;
@@ -287,10 +292,14 @@ public sealed partial class PageCanvas : Control
         InvalidateVisual();
     }
 
-    /// <summary>The pages were added, removed or turned: they are laid out again.</summary>
-    public void PagesChanged()
+    /// <summary>
+    /// The pages were added, removed, moved or turned: they are laid out again. Only a change to pages themselves
+    /// (<paramref name="pagesChanged"/>: turned) makes their pictures again; added, moved or removed pages keep theirs,
+    /// as making every page in view again at once stalled a dense notebook.
+    /// </summary>
+    public void PagesChanged(bool pagesChanged = true)
     {
-        _pictures.Clear();
+        if (pagesChanged) _pictures.Clear();
         _syncNext = true;
         Lay();
         InvalidateVisual();
@@ -321,6 +330,8 @@ public sealed partial class PageCanvas : Control
         _offsetY = _pages[page].Top - Gutter;
         Clamp();
         InvalidateVisual();
+        // What shows the page in view (the page pill, the strip) follows; a notebook opening at its last page said page 1.
+        Scrolled?.Invoke(this, EventArgs.Empty);
     }
 
     SpringMotion? _turn;
@@ -335,7 +346,6 @@ public sealed partial class PageCanvas : Control
         if (Motion.Reduced)
         {
             GoToPage(page);
-            Scrolled?.Invoke(this, EventArgs.Empty);
             return;
         }
         StopGlide();
@@ -389,6 +399,7 @@ public sealed partial class PageCanvas : Control
         if (_document is null || _document.Pages.Count == 0)
         {
             _contentWidth = _contentHeight = 0;
+            _nextSheet = null;
             return;
         }
         double widest = _document.Pages.Max(page => PageOperations.DisplaySize(page).Width);
@@ -405,6 +416,7 @@ public sealed partial class PageCanvas : Control
             _pages.Add(new Rect(_insets.Left + (room - width) / 2, y, width, height));
             y += height + Gap;
         }
+        y = LayNextSheet(y);
         _contentHeight = y - Gap + Gutter + _insets.Bottom;
         Clamp();
         Laid?.Invoke(this, EventArgs.Empty);
@@ -558,6 +570,9 @@ public sealed partial class PageCanvas : Control
         PlacedPicture? live = null;
         // What is being drawn, the path the Path Pen is placing, or what is being moved, drawn over the pages.
         PageObject? drawn = _live ?? _penPreview;
+        // Objects gliding to new places (handwriting tidied), drawn over the page that leaves them out meanwhile.
+        if (drawn is null && _moving.Count == 0 && _glidePicture is not null && _glidePage >= 0 && _glidePage < _pages.Count)
+            live = new PlacedPicture(_glidePicture, PageToCanvas(_glidePage), SKRect.Empty);
         bool liveAsPixels = false;
         if (drawn is not null || _moving.Count > 0)
         {
@@ -600,11 +615,13 @@ public sealed partial class PageCanvas : Control
             _moveWork = 0;
         }
         context.Custom(new PagesDrawing(new Rect(Bounds.Size), background, placed, live, Wet(), inkInput, _raster, timed: true, liveAsPixels));
+        DrawNextSheet(context);
         DrawFound(context);
         if (Tool == EditTool.VertexSelect) DrawPoints(context);
         else DrawSelection(context);
         DrawPenPath(context);
         DrawLoop(context);
+        DrawInstrument(context);
         _syncNext = false;
         Drawn?.Invoke(this, EventArgs.Empty);
     }
@@ -685,7 +702,7 @@ public sealed partial class PageCanvas : Control
 
     void DrawSelection(DrawingContext context)
     {
-        if (SelectionBox() is not { } rect) return;
+        if (SelectionBox() is not { } rect || _gliding.Count > 0) return;
         // While the turn handle is held the frame turns with what it holds instead.
         if (_gesture == Gesture.Turning && _changeStarted)
         {
@@ -831,6 +848,8 @@ public sealed partial class PageCanvas : Control
         PenHandle, Points, PointHandle, PickingPoints, LineHandle,
         // Arranging: the turn handle held; the Zoom tool pressed or dragged.
         Turning, Zooming,
+        // A stroke following the ruler, protractor or compass.
+        Guided,
     }
 
     // Which pointer does what: the one that owns the tool, the fingers that pan and pinch, a resting hand.
@@ -883,7 +902,10 @@ public sealed partial class PageCanvas : Control
         Focus();
         StopGlide();
         StopWheel();
+        EndObjectGlide();
         PointerPoint point = e.GetCurrentPoint(this);
+        // The ruler, protractor or compass takes a press on itself before the page does.
+        if (DeskPressed(e, point)) return;
         if (e.Pointer.Type == PointerType.Mouse && (point.Properties.IsMiddleButtonPressed || Tool is EditTool.Hand))
         {
             _gesture = Gesture.Panning;
@@ -915,6 +937,7 @@ public sealed partial class PageCanvas : Control
     void Moved(PointerEventArgs e)
     {
         PointerPoint point = e.GetCurrentPoint(this);
+        if (DeskMoved(e, point.Position)) return;
         FollowLongPress(e, point.Position);
         _keys = e.KeyModifiers;
         if (e.Pointer.Type == PointerType.Mouse && _gesture == Gesture.None && !point.Properties.IsLeftButtonPressed) HoverHandles(point.Position);
@@ -958,6 +981,11 @@ public sealed partial class PageCanvas : Control
             e.Pointer.Capture(null);
             return;
         }
+        if (DeskReleased(e.Pointer, e.GetPosition(this)))
+        {
+            e.Pointer.Capture(null);
+            return;
+        }
         if (_gesture == Gesture.Panning && e.Pointer.Type == PointerType.Mouse)
         {
             _gesture = Gesture.None;
@@ -972,6 +1000,7 @@ public sealed partial class PageCanvas : Control
     {
         base.OnPointerCaptureLost(e);
         if (_held?.Pointer == e.Pointer.Id) StopLongPress();
+        if (DeskReleased(e.Pointer, default, cancelled: true)) return;
         if (_gesture == Gesture.Panning && e.Pointer.Type == PointerType.Mouse)
         {
             _gesture = Gesture.None;
@@ -1006,6 +1035,8 @@ public sealed partial class PageCanvas : Control
     {
         var position = new Point(s.X, s.Y);
         _lastInputTime = s.Time;
+        // The next page is made where the sheet was before the press is handled, so the stroke starts on it.
+        if (Tool is not (EditTool.Hand or EditTool.Zoom) && OnNextSheet(position)) NextSheetAsked?.Invoke(this, EventArgs.Empty);
         if (!ToPage(position, out int page, out Gdi.PointF at)) return;
         if (s.Kind == PointerKind.Pen && !PenSeen)
         {
@@ -1034,7 +1065,7 @@ public sealed partial class PageCanvas : Control
         {
             if (!StartLineHandle(position, _pressClicks)) StartCreating(page, at);
         }
-        else StartWriting(page, s);
+        else if (!StartGuided(page, s)) StartWriting(page, s);
     }
 
     void ToolMoved(PointerSample s)
@@ -1094,6 +1125,9 @@ public sealed partial class PageCanvas : Control
             case Gesture.Zooming:
                 Zooming(position);
                 break;
+            case Gesture.Guided:
+                Guide(position);
+                break;
         }
     }
 
@@ -1114,6 +1148,7 @@ public sealed partial class PageCanvas : Control
             case Gesture.PickingPoints: FinishPickingPoints(); break;
             case Gesture.Turning: FinishTurning(); break;
             case Gesture.Zooming: FinishZooming(); break;
+            case Gesture.Guided: FinishGuided(); break;
         }
         _gesture = Gesture.None;
     }
@@ -1122,6 +1157,11 @@ public sealed partial class PageCanvas : Control
     {
         base.OnPointerWheelChanged(e);
         StopGlide();
+        if (DeskWheeled(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
         {
             StopWheel();
@@ -1187,6 +1227,12 @@ public sealed partial class PageCanvas : Control
                 break;
             case Gesture.Choosing or Gesture.PickingPoints:
                 _loop.Clear();
+                InvalidateVisual();
+                break;
+            case Gesture.Guided:
+                _live = null;
+                _guided = null;
+                _deskLabel = null;
                 InvalidateVisual();
                 break;
             case Gesture.PlacingText or Gesture.PenHandle or Gesture.Zooming or Gesture.None:

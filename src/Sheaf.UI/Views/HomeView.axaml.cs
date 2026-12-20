@@ -65,6 +65,7 @@ public partial class HomeView : UserControl
             e.Handled = true;
         };
         Palettes.Changed += (_, _) => Paint();
+        InitLibrary();
         // A new press starts afresh: a long press's swallowed lift was another press's.
         AddHandler(PointerPressedEvent, (_, _) => _swallowClick = false, RoutingStrategies.Tunnel);
         Paint();
@@ -111,7 +112,7 @@ public partial class HomeView : UserControl
         Bar.Height = phone ? 76 : 64;
         BarGrid.Margin = new Thickness(phone ? 20 : wide ? 20 : 24, 0, (phone ? 16 : wide ? 20 : 24) + (_windowed ? 138 : 0), 0);
         OpenButton.IsVisible = NewButton.IsVisible = !phone;
-        ActionPill.IsVisible = phone;
+        ActionPill.IsVisible = phone && !_choosing;
         SearchButton.IsVisible = phone;
         ThemeButton.IsVisible = !phone;
         SettingsButton.IsVisible = !wide;
@@ -270,6 +271,12 @@ public partial class HomeView : UserControl
         ShelfMeta.Text = meta;
         ShelfBack.IsVisible = _showing == Showing.Shelf;
         NewShelfButton.IsVisible = _showing == Showing.Home;
+        // Every notebook, from every shelf (the sidebar's Notebooks does the same on a wide screen).
+        ShowAllButton.IsVisible = _showing == Showing.Home && shelves.Count > 0;
+        AddPdfButton.IsVisible = _showing is Showing.Home or Showing.Shelf;
+        SelectButton.IsVisible = notebooksShown && notebooks.Any(item => item.Kind == LibraryItem.Kinds.Notebook);
+        if (_choosing && !SelectButton.IsVisible) _choosing = false;
+        Avalonia.Threading.Dispatcher.UIThread.Post(ShowChoice, Avalonia.Threading.DispatcherPriority.Loaded);
 
         Recent.ItemsSource = recent;
         bool recentShown = _showing is Showing.Home or Showing.Recent or Showing.Search;
@@ -297,7 +304,7 @@ public partial class HomeView : UserControl
 
     void OnTileClick(object? sender, RoutedEventArgs e)
     {
-        if (TakeSwallowed() || (sender as Control)?.Tag is not LibraryItem item) return;
+        if (TakeSwallowed() || (sender as Control)?.Tag is not LibraryItem item || ChooseTile(item)) return;
         switch (item.Kind)
         {
             case LibraryItem.Kinds.Shelf: Show(Showing.Shelf, item.Path); break;
@@ -344,6 +351,7 @@ public partial class HomeView : UserControl
     {
         if ((sender as Control)?.Tag is not LibraryItem item || item.Kind == LibraryItem.Kinds.Up) return;
         e.Handled = true;
+        NoteHeldTile(sender);
         List<MenuChoice> items;
         if (item.Kind == LibraryItem.Kinds.Notebook)
         {
@@ -401,10 +409,13 @@ public partial class HomeView : UserControl
         {
             _swallowClick = true;
             Haptics.Tick();
-            SlideMenu.Popover(items, PlacementMode.BottomEdgeAlignedLeft, 4, Math.Max(220, Bounds.Width - 38), Math.Max(200, Bounds.Height - 24)).ShowAt(target);
+            Flyout popover = SlideMenu.Popover(items, PlacementMode.BottomEdgeAlignedLeft, 4, Math.Max(220, Bounds.Width - 38), Math.Max(200, Bounds.Height - 24));
+            _tileMenu = popover;
+            popover.ShowAt(target);
             return;
         }
         var menu = new MenuFlyout();
+        _tileMenu = menu;
         foreach (object item in EditorView.MenuItems(items)) menu.Items.Add(item);
         if (e.TryGetPosition(target, out _)) menu.ShowAt(target, showAtPointer: true);
         else menu.ShowAt(target);

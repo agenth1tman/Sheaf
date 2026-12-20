@@ -91,7 +91,7 @@ public partial class MainView : UserControl
             if (!editor.PutAwayOne()) await editor.CloseAsync();
             return;
         }
-        else return;
+        else if (!Home.PutAwayOne()) return;
         e.Handled = true;
     }
 
@@ -147,6 +147,7 @@ public partial class MainView : UserControl
         EditorView editor = _spare ?? new EditorView();
         _spare = null;
         editor.Fit(Room);
+        editor.Prompt = Prompt;
         editor.Closed += (_, _) => ShowHome(editor);
         _editor = editor;
         // One still flying back into its cover goes at once.
