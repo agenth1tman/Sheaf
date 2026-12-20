@@ -1124,7 +1124,12 @@ public sealed partial class PageCanvas : Control
         }
         else if (TextMarking.IsMarkTool(Tool)) StartMarking(page, at);
         else if (PlacesOnTap(Tool)) StartPlacing(page, at);
-        else if (!StartGuided(page, s)) StartWriting(page, s);
+        else if (StartGuided(page, s)) return;
+        // A highlighter begun on a PDF's words follows them, line by line, as the Highlight tool does.
+        else if (Tool == EditTool.Draw && ToolStyles is { } styles && TextMarking.FollowsWords(styles.Ink) && WordsOf?.Invoke(page) is { Count: > 0 } words
+            && _document is not null && TextMarking.IsOverText(_document.Pages[page], words, at))
+            StartMarking(page, at, TextMarking.HighlightFrom(styles.Ink));
+        else StartWriting(page, s);
     }
 
     void ToolMoved(PointerSample s)

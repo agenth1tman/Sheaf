@@ -96,6 +96,54 @@ static class TestPdfs
         return path;
     }
 
+    /// <summary>An A4 form with a radio group "Leave" of three option buttons (Annual, Sick, Unpaid) in a row, 120 pt apart, 200 pt from the top; none chosen.</summary>
+    public static string WithOptions(string path)
+    {
+        using var document = new PdfDocument();
+        PdfPage page = document.AddPage();
+        page.Width = XUnit.FromPoint(A4Width);
+        page.Height = XUnit.FromPoint(A4Height);
+        var annotations = new PdfArray(document);
+        var group = new PdfDictionary(document);
+        group.Elements.SetName("/FT", "/Btn");
+        group.Elements.SetString("/T", "Leave");
+        group.Elements.SetInteger("/Ff", (1 << 15) | (1 << 14));
+        group.Elements.SetName("/V", "/Off");
+        document.Internals.AddObject(group);
+        var kids = new PdfArray(document);
+        string[] options = ["Annual", "Sick", "Unpaid"];
+        for (int i = 0; i < options.Length; i++)
+        {
+            var widget = new PdfDictionary(document);
+            widget.Elements.SetName("/Type", "/Annot");
+            widget.Elements.SetName("/Subtype", "/Widget");
+            widget.Elements["/Parent"] = group.Reference;
+            double x = 100 + i * 120;
+            widget.Elements["/Rect"] = new PdfRectangle(new XPoint(x, A4Height - 214), new XPoint(x + 14, A4Height - 200));
+            widget.Elements["/P"] = page.Reference;
+            var states = new PdfDictionary(document);
+            states.Elements["/" + options[i]] = new PdfDictionary(document);
+            states.Elements["/Off"] = new PdfDictionary(document);
+            var appearance = new PdfDictionary(document);
+            appearance.Elements["/N"] = states;
+            widget.Elements["/AP"] = appearance;
+            widget.Elements.SetName("/AS", "/Off");
+            document.Internals.AddObject(widget);
+            kids.Elements.Add(widget.Reference!);
+            annotations.Elements.Add(widget.Reference!);
+        }
+        group.Elements["/Kids"] = kids;
+        page.Elements["/Annots"] = annotations;
+        var fields = new PdfArray(document);
+        fields.Elements.Add(group.Reference!);
+        var form = new PdfDictionary(document);
+        form.Elements["/Fields"] = fields;
+        document.Internals.AddObject(form);
+        document.Internals.Catalog.Elements["/AcroForm"] = form.Reference;
+        document.Save(path);
+        return path;
+    }
+
     public static IReadOnlyList<double> PageWidths(string path)
     {
         using PdfDocument document = PdfSharp.Pdf.IO.PdfReader.Open(path, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);

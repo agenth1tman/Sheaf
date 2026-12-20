@@ -29,19 +29,11 @@ public partial class EditorView
     /// <summary>The sheet that makes a signature (shared by the main view, as the equation sheet is).</summary>
     public SignatureSheet? SignatureAsk { get; set; }
 
-    /// <summary>Highlighter colours: soft enough to read the words through, as a reader's highlighter is.</summary>
-    static readonly (string Name, int Argb)[] HighlightColours =
-    [
-        ("Yellow", unchecked((int)0xFFFACC15)), ("Green", unchecked((int)0xFF4ADE80)), ("Sky Blue", unchecked((int)0xFF38BDF8)),
-        ("Pink", unchecked((int)0xFFF472B6)), ("Orange", unchecked((int)0xFFFB923C)), ("Purple", unchecked((int)0xFFA78BFA)),
-    ];
+    /// <summary>Highlighter and sticky-note colours (the Style panel offers the same ones).</summary>
+    static readonly (string Name, int Argb)[] HighlightColours = Named(Shared.Design.Theme.HighlightColors, Shared.Design.Theme.HighlightColorNames),
+        NoteColours = Named(Shared.Design.Theme.NoteColors, Shared.Design.Theme.NoteColorNames);
 
-    /// <summary>Sticky-note colours.</summary>
-    static readonly (string Name, int Argb)[] NoteColours =
-    [
-        ("Yellow", unchecked((int)0xFFFDE047)), ("Green", unchecked((int)0xFF86EFAC)), ("Sky Blue", unchecked((int)0xFF7DD3FC)),
-        ("Pink", unchecked((int)0xFFF9A8D4)), ("Orange", unchecked((int)0xFFFDBA74)),
-    ];
+    static (string Name, int Argb)[] Named(System.Drawing.Color[] colours, string[] names) => [.. colours.Select((colour, i) => (names[i], colour.ToArgb()))];
 
     PageObject? _signature;
     bool _signatureRead;
@@ -104,7 +96,7 @@ public partial class EditorView
             Tell("Signature saved on this device. Tap the page to sign again.");
         };
         Canvas.CommentAsked += (_, asked) => ShowComment(asked.Page, asked.Item);
-        Canvas.FieldTapped += (_, tapped) => FillField(tapped.Page, tapped.Field);
+        Canvas.FieldTapped += (_, tapped) => FillField(tapped.Page, tapped.Field, tapped.Option);
         Canvas.ViewChanged += (_, _) => PlaceFieldEditor();
         FieldEditor.KeyDown += (_, e) =>
         {
@@ -124,6 +116,107 @@ public partial class EditorView
             frame.Bind(Border.BorderBrushProperty, FieldEditor.GetResourceObservable("Accent"));
         };
         ShowModeTools();
+    }
+
+    bool _warmed;
+
+    /// <summary>
+    /// The editor's first-time costs, paid unseen while the app is idle after starting (<see cref="MainView"/> calls
+    /// it once its first menu has been opened unseen).
+    /// </summary>
+    public void Warm()
+    {
+        if (_warmed || !IsEffectivelyVisible || Bounds.Width <= 0) return;
+        IInputElement? focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        // Someone typing already (a text box placed at once): the unseen menu would take the keys and end the typing.
+        // Tried again in a few seconds.
+        if (focused is TextBox)
+        {
+            DispatcherTimer.RunOnce(() => Dispatcher.UIThread.Post(Warm, DispatcherPriority.ApplicationIdle), TimeSpan.FromSeconds(5));
+            return;
+        }
+        _warmed = true;
+        // A tool button pointed at and pressed, unseen: the first press of a session's buttons held the thread 30 ms
+        // (their states' looks and fades made the first time), which a document opened with the app paid at its
+        // first tap, as no cover on Home had been tapped.
+        if (Canvas.Parent is Panel room)
+        {
+            var button = new Button { Classes = { "tool" }, Content = new Icon { Shape = "draw", Width = 20, Height = 20 }, Opacity = 0, IsHitTestVisible = false, Focusable = false,
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
+            room.Children.Add(button);
+            var states = (Avalonia.Controls.IPseudoClasses)button.Classes;
+            Dispatcher.UIThread.Post(() =>
+            {
+                states.Set(":pointerover", true);
+                states.Set(":pressed", true);
+                Dispatcher.UIThread.Post(() =>
+                {
+                    states.Set(":pressed", false);
+                    states.Set(":pointerover", false);
+                    DispatcherTimer.RunOnce(() => room.Children.Remove(button), TimeSpan.FromMilliseconds(400));
+                }, DispatcherPriority.Background);
+            }, DispatcherPriority.Background);
+        }
+        // A menu as the dock's are (icons, ticks, shortcuts, a divider): the first of those cost 70 ms more than the
+        // plain one Home opens. Frosted as theirs are (the frost leaves out what can't be seen).
+        var menu = new MenuFlyout { Placement = PlacementMode.Top, FlyoutPresenterClasses = { "glass", "unseen" } };
+        foreach (object item in MenuItems([new("Edit", "draw", true, () => { }, Keys: "P"), new("-"), new("Comment", "comment", false, () => { })])) menu.Items.Add(item);
+        Control? surface = null;
+        menu.Opened += (_, _) =>
+        {
+            if ((surface = menu.Items.OfType<Control>().FirstOrDefault()?.FindAncestorOfType<MenuFlyoutPresenter>()) is not null) Frost.Add(surface);
+        };
+        // Then a popover with a text box typed into, as a note's comment and a form's field are (the first focus of a
+        // text box sets up the keyboard's text input, 30 ms). Not on Android, where a focused box brings the keyboard up.
+        var box = new TextBox { Width = 200 };
+        var popover = new Flyout { Content = box, Placement = PlacementMode.Top, FlyoutPresenterClasses = { "pen", "unseen" } };
+        popover.Opened += (_, _) => Dispatcher.UIThread.Post(() =>
+        {
+            box.Focus();
+            box.Text = "Sheaf";
+            box.SelectAll();
+            Dispatcher.UIThread.Post(popover.Hide, DispatcherPriority.Background);
+        }, DispatcherPriority.Loaded);
+        popover.Closed += (_, _) => Restore();
+        menu.Opened += (_, _) => Dispatcher.UIThread.Post(menu.Hide, DispatcherPriority.Background);
+        menu.Closed += (_, _) =>
+        {
+            if (surface is not null) Frost.Remove(surface);
+            if (OperatingSystem.IsAndroid() || !IsEffectivelyVisible) Restore();
+            else Dispatcher.UIThread.Post(() => popover.ShowAt(Dock), DispatcherPriority.ApplicationIdle);
+        };
+        menu.ShowAt(Dock);
+        // Meanwhile, on a worker, the page work of a first mark, note, tick and field once on a page of its own: the
+        // code made ready there is ready for the screen's thread too (the first tick placed cost 40 ms, a mark 25).
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var styles = new ToolStyles(Shared.Drawing.PageDrawing.TextWidth);
+                var page = new PageEntry { SourcePage = -1, Width = 595, Height = 842 };
+                PageWord[] words = [new("Sheaf", new System.Drawing.RectangleF(60, 60, 40, 12)), new("notes", new System.Drawing.RectangleF(104, 60, 40, 12))];
+                foreach (EditTool tool in (EditTool[])[EditTool.Highlight, EditTool.Underline, EditTool.Note, EditTool.Check, EditTool.Cross, EditTool.Date])
+                {
+                    PageObject item = styles.Create(tool);
+                    if (TextMarking.IsMarkTool(tool))
+                        page.Objects.AddRange(TextMarking.Marks(item, TextMarking.LinesBetween(page, words, new(62, 64), new(140, 64))));
+                    else
+                    {
+                        item.Offset(200, 200);
+                        page.Objects.Add(item);
+                    }
+                    StyleChoices.Sections([item], tool, null);
+                }
+                using SkiaSharp.SKPicture picture = Shared.Drawing.PageDrawing.Record(page, null, fields: [new Shared.Drawing.DrawnField(FieldKind.Text, "Sheaf", new System.Drawing.RectangleF(60, 300, 200, 20), false),
+                    new Shared.Drawing.DrawnField(FieldKind.CheckBox, "Yes", new System.Drawing.RectangleF(60, 340, 12, 12), false)]);
+            }
+            catch (Exception ex) { Shared.ActivityLog.Error("warming the editor", ex); }
+        });
+
+        void Restore()
+        {
+            if (focused is InputElement { IsEffectivelyVisible: true } element) element.Focus();
+        }
     }
 
     // Modes -------------------------------------------------------------------------------------------------------
@@ -345,46 +438,41 @@ public partial class EditorView
     /// A note's or a mark's comment, written in a frosted popover beside it. It is kept when the popover closes (one undo
     /// step); Delete takes the note or the mark away.
     /// </summary>
-    void ShowComment(int page, PageObject item)
+    /// <summary>
+    /// The comment popover's parts, kept between openings: making its text box and buttons afresh held the screen's
+    /// thread about 13 ms at every note tapped. What it writes to is set at each opening.
+    /// </summary>
+    sealed class CommentPopover
     {
-        if (_document is null || page < 0 || page >= _document.Pages.Count || Canvas.Parent is not Panel room) return;
-        EditDocument document = _document;
-        List<PageObject> objects = document.Pages[page].Objects;
-        PageObject holder = item.Group is { } group ? objects.FirstOrDefault(other => other.Group == group && other.Comment.Length > 0) ?? item : item;
-        bool note = holder.Kind == MarkKind.Note;
-        bool touch = _room == WidthClass.Compact || OperatingSystem.IsAndroid();
-        double width = _room == WidthClass.Compact ? Math.Max(240, Bounds.Width - 24 - 34) : 300;
-        var box = new TextBox
-        {
-            Text = holder.Comment,
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinHeight = 88,
-            MaxHeight = 200,
-            PlaceholderText = note ? "Write a note" : "Add a comment",
-        };
-        Avalonia.Automation.AutomationProperties.SetName(box, note ? "Note" : "Comment");
-        var delete = new Button { Content = note ? "Delete Note" : "Delete", Classes = { "quiet" }, MinHeight = touch ? 44 : 32 };
-        var done = new Button { Content = "Done", Classes = { "primary" }, MinHeight = touch ? 44 : 32, MinWidth = 80 };
+        public required Flyout Flyout { get; init; }
+        public required StackPanel Content { get; init; }
+        public required TextBlock Heading { get; init; }
+        public required TextBox Box { get; init; }
+        public required Button Delete { get; init; }
+        public required Button Done { get; init; }
+        public (EditDocument Document, int Page, List<PageObject> Objects, PageObject Holder)? Target;
+        public bool Deleted;
+    }
+
+    CommentPopover? _comment;
+
+    CommentPopover MakeCommentPopover()
+    {
+        var box = new TextBox { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 88, MaxHeight = 200, VerticalContentAlignment = VerticalAlignment.Top };
+        var delete = new Button { Classes = { "quiet" } };
+        var done = new Button { Content = "Done", Classes = { "primary" }, MinWidth = 80 };
         var buttons = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"), Children = { delete, done } };
         Grid.SetColumn(done, 2);
-        string heading = note ? "NOTE" : ToolStyles.Describe(holder).ToUpperInvariant();
-        var content = new StackPanel
-        {
-            Width = width,
-            Spacing = 10,
-            Children = { new TextBlock { Text = $"{heading} · PAGE {page + 1}", Classes = { "caps" } }, box, buttons },
-        };
-        // On a phone, as wide as the screen less a margin and in its middle; wider, beside the note or mark.
-        bool phone = _room == WidthClass.Compact;
-        var flyout = new Flyout { Content = content, Placement = phone ? PlacementMode.Bottom : PlacementMode.BottomEdgeAlignedLeft, FlyoutPresenterClasses = { "pen" } };
+        var heading = new TextBlock { Classes = { "caps" } };
+        var content = new StackPanel { Spacing = 10, Children = { heading, box, buttons } };
+        var flyout = new Flyout { Content = content, FlyoutPresenterClasses = { "pen" } };
+        var popover = new CommentPopover { Flyout = flyout, Content = content, Heading = heading, Box = box, Delete = delete, Done = done };
         Rise(flyout, () => content.FindAncestorOfType<FlyoutPresenter>(), fromBottom: false);
-        bool deleted = false;
         delete.Click += (_, _) =>
         {
-            deleted = true;
+            popover.Deleted = true;
             flyout.Hide();
-            if (_document != document || !objects.Contains(holder)) return;
+            if (popover.Target is not var (document, page, objects, holder) || _document != document || !objects.Contains(holder)) return;
             _versions.Push(document, page);
             objects.RemoveAll(other => ReferenceEquals(other, holder) || holder.Group is { } g && other.Group == g);
             Canvas.ClearSelection();
@@ -403,7 +491,9 @@ public partial class EditorView
         };
         flyout.Closed += (_, _) =>
         {
-            if (deleted || _document != document || !objects.Contains(holder)) return;
+            var target = popover.Target;
+            popover.Target = null;
+            if (popover.Deleted || target is not var (document, page, objects, holder) || _document != document || !objects.Contains(holder)) return;
             string text = (box.Text ?? "").Replace("\r\n", "\n").TrimEnd();
             if (text == holder.Comment) return;
             _versions.Push(document, page);
@@ -411,6 +501,34 @@ public partial class EditorView
             Canvas.PageChanged(page);
             AfterModeEdit();
         };
+        return popover;
+    }
+
+    void ShowComment(int page, PageObject item)
+    {
+        if (_document is null || page < 0 || page >= _document.Pages.Count || Canvas.Parent is not Panel room) return;
+        EditDocument document = _document;
+        List<PageObject> objects = document.Pages[page].Objects;
+        PageObject holder = item.Group is { } group ? objects.FirstOrDefault(other => other.Group == group && other.Comment.Length > 0) ?? item : item;
+        bool note = holder.Kind == MarkKind.Note;
+        bool touch = _room == WidthClass.Compact || OperatingSystem.IsAndroid();
+        // The kept popover, unless it is still open (or still sinking away) for another: then one of its own.
+        CommentPopover popover = _comment is { Target: null, Flyout.IsOpen: false } kept ? kept : MakeCommentPopover();
+        _comment ??= popover;
+        popover.Target = (document, page, objects, holder);
+        popover.Deleted = false;
+        popover.Content.Width = _room == WidthClass.Compact ? Math.Max(240, Bounds.Width - 24 - 34) : 300;
+        popover.Heading.Text = $"{(note ? "NOTE" : ToolStyles.Describe(holder).ToUpperInvariant())} · PAGE {page + 1}";
+        TextBox box = popover.Box;
+        box.Text = holder.Comment;
+        box.PlaceholderText = note ? "Write a note" : "Add a comment";
+        Avalonia.Automation.AutomationProperties.SetName(box, note ? "Note" : "Comment");
+        popover.Delete.Content = note ? "Delete Note" : "Delete";
+        popover.Delete.MinHeight = popover.Done.MinHeight = touch ? 44 : 32;
+        // On a phone, as wide as the screen less a margin and in its middle; wider, beside the note or mark.
+        bool phone = _room == WidthClass.Compact;
+        Flyout flyout = popover.Flyout;
+        flyout.Placement = phone ? PlacementMode.Bottom : PlacementMode.BottomEdgeAlignedLeft;
         if (_commentAnchor is null)
         {
             _commentAnchor = new Border { Width = 1, Height = 1, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
@@ -489,9 +607,9 @@ public partial class EditorView
 
     /// <summary>
     /// A field tapped on the page: a check box ticks or unticks, a text field is typed into where it is (the Date tool
-    /// puts today's date in it), a choice offers its options there.
+    /// puts today's date in it), an option button is chosen, a choice offers its options there.
     /// </summary>
-    void FillField(int page, FormField field)
+    void FillField(int page, FormField field, string? option = null)
     {
         if (_document is null) return;
         string value = FormFilling.ValueOf(_document, field);
@@ -499,6 +617,9 @@ public partial class EditorView
         {
             case FieldKind.CheckBox:
                 SetField(field, FormFilling.Toggled(value));
+                break;
+            case FieldKind.Radio when option is not null:
+                SetField(field, option);
                 break;
             case FieldKind.Choice or FieldKind.Radio:
                 List<MenuChoice> options = [new("None", null, value.Length == 0, () => SetField(field, ""))];
@@ -535,6 +656,7 @@ public partial class EditorView
         _fieldEditing = (page, field);
         Canvas.FocusedField = field;
         FieldEditor.AcceptsReturn = field.Multiline;
+        FieldEditor.VerticalContentAlignment = field.Multiline ? VerticalAlignment.Top : VerticalAlignment.Center;
         FieldEditor.TextWrapping = field.Multiline ? TextWrapping.Wrap : TextWrapping.NoWrap;
         FieldEditor.Text = FormFilling.ValueOf(_document, field);
         Avalonia.Automation.AutomationProperties.SetName(FieldEditor, field.Label);

@@ -13,8 +13,9 @@ namespace Sheaf.UI.Editor;
 public sealed record ColourChoice(int Argb, object? Session);
 
 /// <summary>
-/// One colour setting in the Style panel: Sheaf's ink colours, the colours picked by hand lately, a "none" where
-/// the setting can be left off (fill, tint), and a full picker that opens under them.
+/// One colour setting in the Style panel: Sheaf's ink colours (a highlighter's or a note's own colours for those), the
+/// colours picked by hand lately, a "none" where the setting can be left off (fill, tint), and a full picker that opens
+/// under them.
 /// </summary>
 public sealed class ColourRow : StackPanel
 {
@@ -24,6 +25,11 @@ public sealed class ColourRow : StackPanel
     readonly ColourPicker _picker = new() { IsVisible = false, Margin = new Thickness(0, 4, 0, 0) };
     readonly bool _allowNone;
     List<int> _recent = [];
+    (Gdi.Color[] Colors, string[] Names) _palette = (Shared.Design.Theme.InkColors, Shared.Design.Theme.InkColorNames);
+    // Every palette's swatches, made once and kept in the row, only the family's showing: making them again (or
+    // moving them in and out of the row, which styles them afresh) took 3 to 5 ms at each change of what is styled.
+    readonly Dictionary<Gdi.Color[], List<Button>> _palettes = [];
+    readonly List<Button> _recentSwatches = [];
     int _shown;
     bool _syncing;
 
@@ -63,7 +69,22 @@ public sealed class ColourRow : StackPanel
             if (value == _caption.Text) return;
             // The swatches are named after the setting, so they're named again.
             _caption.Text = value;
-            Rebuild(force: true);
+            foreach (Button swatch in _swatches.Children.OfType<Button>().Where(button => button.Tag is int)) NameSwatch(swatch);
+            NameMore();
+        }
+    }
+
+    /// <summary>What the row colours, for the colours it offers first (a highlighter's, a note's, or the ink colours).</summary>
+    public Shared.Editing.StyleFamily Family
+    {
+        set
+        {
+            var palette = Shared.Design.Theme.ColorsFor(value);
+            if (palette.Colors == _palette.Colors) return;
+            _palette = palette;
+            Rebuild(force: false);
+            foreach (var (colours, swatches) in _palettes)
+                foreach (Button swatch in swatches) swatch.IsVisible = colours == _palette.Colors;
         }
     }
 
@@ -94,19 +115,33 @@ public sealed class ColourRow : StackPanel
         Picked?.Invoke(this, new ColourChoice(argb, session));
     }
 
-    /// <summary>Makes the swatches again when the recent colours changed (or always, when forced).</summary>
+    /// <summary>
+    /// The first time, makes every palette's swatches; after, makes the recent colours' again when they changed (or
+    /// always, when forced), leaving the rest in place.
+    /// </summary>
     void Rebuild(bool force)
     {
+        if (_swatches.Children.Count == 0)
+        {
+            if (_allowNone) _swatches.Children.Add(Swatch(0, "None"));
+            foreach (var (colours, names) in new[] { Shared.Design.Theme.ColorsFor(Shared.Editing.StyleFamily.Ink), Shared.Design.Theme.ColorsFor(Shared.Editing.StyleFamily.Highlight), Shared.Design.Theme.ColorsFor(Shared.Editing.StyleFamily.Note) })
+            {
+                List<Button> swatches = [.. colours.Select((colour, i) => Swatch(colour.ToArgb(), names[i]))];
+                foreach (Button swatch in swatches) swatch.IsVisible = colours == _palette.Colors;
+                _palettes[colours] = swatches;
+                _swatches.Children.AddRange(swatches);
+            }
+            _swatches.Children.Add(_more);
+            force = true;
+        }
         List<int> recent = [.. RecentColors.All.Select(colour => colour.ToArgb())
-            .Where(argb => !Shared.Design.Theme.InkColors.Any(ink => (ink.ToArgb() & 0xFFFFFF) == (argb & 0xFFFFFF)))];
+            .Where(argb => !_palette.Colors.Any(ink => (ink.ToArgb() & 0xFFFFFF) == (argb & 0xFFFFFF)))];
         if (!force && recent.SequenceEqual(_recent)) return;
         _recent = recent;
-        _swatches.Children.Clear();
-        if (_allowNone) _swatches.Children.Add(Swatch(0, "None"));
-        string[] names = Shared.Design.Theme.InkColorNames;
-        for (int i = 0; i < Shared.Design.Theme.InkColors.Length; i++) _swatches.Children.Add(Swatch(Shared.Design.Theme.InkColors[i].ToArgb(), names[i]));
-        foreach (int argb in recent) _swatches.Children.Add(Swatch(argb, $"Recent colour {ColourCode.Hex(Gdi.Color.FromArgb(argb))}"));
-        _swatches.Children.Add(_more);
+        foreach (Button swatch in _recentSwatches) _swatches.Children.Remove(swatch);
+        _recentSwatches.Clear();
+        _recentSwatches.AddRange(recent.Select(argb => Swatch(argb, $"Recent colour {ColourCode.Hex(Gdi.Color.FromArgb(argb))}")));
+        _swatches.Children.InsertRange(_swatches.Children.IndexOf(_more), _recentSwatches);
         NameMore();
         Show(_shown);
     }
@@ -128,10 +163,13 @@ public sealed class ColourRow : StackPanel
         }
         else swatch.Background = new SolidColorBrush(Palettes.ToColor(argb));
         ToolTip.SetTip(swatch, name);
-        AutomationProperties.SetName(swatch, $"{Caption}: {name}");
+        NameSwatch(swatch);
         swatch.Click += (_, _) => Pick(argb, null);
         return swatch;
     }
+
+    /// <summary>A swatch is named after the setting and its colour ("Line Colour: Blue"), its colour being its tip.</summary>
+    void NameSwatch(Button swatch) => AutomationProperties.SetName(swatch, $"{Caption}: {ToolTip.GetTip(swatch)}");
 
     void NameMore()
     {

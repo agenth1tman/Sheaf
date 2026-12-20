@@ -108,17 +108,25 @@ sealed class SignaturePad : Control
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
+    FormattedText? _hint;
+    (double Scale, bool Bold) _hintFor;
+
     public override void Render(DrawingContext context)
     {
         var bounds = new Rect(Bounds.Size);
         context.DrawRectangle(Paper, null, bounds, 14, 14);
-        double baseline = bounds.Height - 36, inset = 24;
-        context.DrawLine(Line, new Point(inset, baseline), new Point(bounds.Width - inset, baseline));
-        if (_strokes.Count == 0)
+        // The hint follows the system's text size and bold text, as the app's own words do; the line rises to make room.
+        // Made once for each size (the pad draws again at every move of the pen).
+        if (_hint is null || _hintFor != (Sheaf.UI.Theme.TextLook.Scale, Sheaf.UI.Theme.TextLook.Bold))
         {
-            var hint = new FormattedText("Sign above the line", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, 12, Hint);
-            context.DrawText(hint, new Point((bounds.Width - hint.Width) / 2, baseline + 8));
+            _hintFor = (Sheaf.UI.Theme.TextLook.Scale, Sheaf.UI.Theme.TextLook.Bold);
+            _hint = new FormattedText("Sign above the line", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                new Typeface(Sheaf.UI.Theme.TextLook.Sans, FontStyle.Normal, Sheaf.UI.Theme.TextLook.Bold ? FontWeight.SemiBold : FontWeight.Normal), Math.Round(12 * Sheaf.UI.Theme.TextLook.Scale), Hint);
         }
+        FormattedText hint = _hint;
+        double baseline = bounds.Height - Math.Max(36, hint.Height + 16), inset = 24;
+        context.DrawLine(Line, new Point(inset, baseline), new Point(bounds.Width - inset, baseline));
+        if (_strokes.Count == 0) context.DrawText(hint, new Point((bounds.Width - hint.Width) / 2, baseline + 8));
         _pen ??= new Pen(new SolidColorBrush(_ink), LineWidth, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
         foreach (List<Point> stroke in _strokes)
         {
@@ -161,6 +169,8 @@ public sealed class SignatureSheet : Sheet
     readonly Control _drawPart, _typePart, _picturePart;
     readonly Button _draw, _type, _image, _clear, _choose;
     readonly RadioButton[] _inks;
+    // A picture keeps its own colours: the inks are for drawing and typing.
+    readonly StackPanel _inkRow = new() { Orientation = Orientation.Horizontal, Spacing = 8 };
     readonly TextBlock _error = new() { Classes = { "small" }, TextWrapping = TextWrapping.Wrap, IsVisible = false };
     readonly Button _save = new() { Classes = { "primary" }, Content = "Save Signature" };
     readonly Button _cancel = new() { Content = "Cancel" };
@@ -223,8 +233,8 @@ public sealed class SignatureSheet : Sheet
         AutomationProperties.SetName(_name, "Your name");
         _buttons.Children.Add(_cancel);
         _buttons.Children.Add(_save);
-        var inkRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { new TextBlock { Text = "INK", Classes = { "caps" }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) } } };
-        foreach (RadioButton swatch in _inks) inkRow.Children.Add(swatch);
+        _inkRow.Children.Add(new TextBlock { Text = "INK", Classes = { "caps" }, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+        foreach (RadioButton swatch in _inks) _inkRow.Children.Add(swatch);
         Body = new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
@@ -237,7 +247,7 @@ public sealed class SignatureSheet : Sheet
                     new TextBlock { Text = "Sheaf keeps it on this device only, ready for the next PDF you sign.", Classes = { "secondary" }, TextWrapping = TextWrapping.Wrap },
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, Children = { _draw, _type, _image } },
                     new Panel { Children = { _drawPart, _typePart, _picturePart } },
-                    inkRow,
+                    _inkRow,
                     _error,
                 },
             },
@@ -322,6 +332,7 @@ public sealed class SignatureSheet : Sheet
         _drawPart.IsVisible = way == Way.Draw;
         _typePart.IsVisible = way == Way.Type;
         _picturePart.IsVisible = way == Way.Picture;
+        _inkRow.IsVisible = way != Way.Picture;
         _error.IsVisible = false;
         if (way == Way.Type) Avalonia.Threading.Dispatcher.UIThread.Post(() => _name.Focus(), Avalonia.Threading.DispatcherPriority.Loaded);
     }

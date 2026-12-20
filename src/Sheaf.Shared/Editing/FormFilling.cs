@@ -17,6 +17,29 @@ public static class FormFilling
     /// <summary>Where a field shows on its page, in the page's frame: a mirrored page has it mirrored with its content.</summary>
     public static RectangleF BoxOf(PageEntry entry, FormField field) => PageOperations.Unmirror(entry, field.Bounds);
 
+    /// <summary>Where a field takes a tap on its page: each of a radio group's option buttons, or the field's one box.</summary>
+    public static IEnumerable<RectangleF> BoxesOf(PageEntry entry, FormField field) =>
+        field.Buttons.Count > 0 ? field.Buttons.Select(button => PageOperations.Unmirror(entry, button.Bounds)) : [BoxOf(entry, field)];
+
+    /// <summary>The option of the button of a radio group nearest a point, within <paramref name="slack"/> points; null for none, or another kind of field.</summary>
+    public static string? OptionAt(PageEntry entry, FormField field, PointF point, float slack = 0)
+    {
+        string? best = null;
+        float bestDistance = float.MaxValue;
+        foreach (FieldButton button in field.Buttons)
+        {
+            float distance = Distance(PageOperations.Unmirror(entry, button.Bounds), point);
+            if (distance <= slack && distance < bestDistance) { best = button.Option; bestDistance = distance; }
+        }
+        return best;
+    }
+
+    static float Distance(RectangleF box, PointF point)
+    {
+        float dx = Math.Max(0, Math.Max(box.Left - point.X, point.X - box.Right)), dy = Math.Max(0, Math.Max(box.Top - point.Y, point.Y - box.Bottom));
+        return MathF.Sqrt(dx * dx + dy * dy);
+    }
+
     /// <summary>What a field holds now: what was put in it, or what the file has.</summary>
     public static string ValueOf(EditDocument document, FormField field) => document.FieldValues.GetValueOrDefault(field.Name, field.Value);
 
@@ -30,9 +53,7 @@ public static class FormFilling
         foreach (FormField field in On(document, entry))
         {
             if (field.ReadOnly) continue;
-            RectangleF box = BoxOf(entry, field);
-            float dx = Math.Max(0, Math.Max(box.Left - point.X, point.X - box.Right)), dy = Math.Max(0, Math.Max(box.Top - point.Y, point.Y - box.Bottom));
-            float distance = MathF.Sqrt(dx * dx + dy * dy);
+            float distance = BoxesOf(entry, field).Min(box => Distance(box, point));
             if (distance <= slack && distance < bestDistance) { best = field; bestDistance = distance; }
         }
         return best;
@@ -48,7 +69,8 @@ public static class FormFilling
     /// <summary>
     /// The fields a page draws itself, with their values: those changed since the file was opened (the PDF engine still
     /// draws the old value under them), or, where the engine leaves form fields out (Android's), every field that holds
-    /// something.
+    /// something, and every check box and option button, empty ones as their empty box or ring (else a form there shows
+    /// its labels with nothing to tick). A radio group draws each of its buttons, "true" for the one chosen.
     /// </summary>
     public static List<DrawnField> Drawn(EditDocument document, PageEntry entry, bool engineDrawsFields)
     {
@@ -57,7 +79,11 @@ public static class FormFilling
         {
             string value = ValueOf(document, field);
             bool changed = value != field.Value;
-            if (changed || (!engineDrawsFields && value.Length > 0 && value != "false")) drawn.Add(new DrawnField(field.Kind, value, BoxOf(entry, field), field.Multiline));
+            bool button = field.Kind is FieldKind.CheckBox or FieldKind.Radio;
+            if (!changed && (engineDrawsFields || (!button && value.Length == 0))) continue;
+            if (field.Kind == FieldKind.Radio)
+                drawn.AddRange(field.Buttons.Select(button => new DrawnField(FieldKind.Radio, button.Option == value ? "true" : "false", PageOperations.Unmirror(entry, button.Bounds), false)));
+            else drawn.Add(new DrawnField(field.Kind, value, BoxOf(entry, field), field.Multiline));
         }
         return drawn;
     }

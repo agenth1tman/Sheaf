@@ -181,6 +181,9 @@ public sealed class SymbolPanel : Control
 
     public override void Render(DrawingContext context)
     {
+        // See-through but there, so the whole of each cell takes a tap: only what is drawn is hit, and the glyphs alone
+        // left most of each cell (and every gap) dead to the pointer.
+        context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
         _ink = Brush("Text", Brushes.Black);
         IBrush quiet = Brush("Text3", Brushes.Gray), hover = Brush("Hover", Brushes.LightGray), pressed = Brush("Active", Brushes.Gray);
         double top = HintHeight;

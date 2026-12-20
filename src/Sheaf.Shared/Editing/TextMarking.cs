@@ -15,6 +15,15 @@ public static class TextMarking
 
     public static bool IsMarkTool(EditTool tool) => tool is EditTool.Highlight or EditTool.Underline or EditTool.Strikeout;
 
+    /// <summary>
+    /// Whether a pen follows a PDF's words when a stroke begins on them, as the Highlight tool does: a highlighter does
+    /// (as 1.2's does), so a quick swipe across a line in Edit mode highlights its words neatly; begun off them it draws.
+    /// </summary>
+    public static bool FollowsWords(PageObject pen) => pen.Kind == MarkKind.Ink && pen.Pen == PenKind.Highlighter;
+
+    /// <summary>The highlight a word-following pen makes: in its colour and opacity.</summary>
+    public static PageObject HighlightFrom(PageObject pen) => new() { Kind = MarkKind.Highlight, StrokeColor = pen.StrokeColor, Opacity = pen.Opacity };
+
     /// <summary>The word nearest a point, within reach; -1 for none.</summary>
     public static int NearestWord(IReadOnlyList<PageWord> words, PointF point, float reach = Reach)
     {

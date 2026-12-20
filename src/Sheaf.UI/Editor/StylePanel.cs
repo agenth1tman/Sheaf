@@ -203,6 +203,7 @@ public sealed class StylePanel : UserControl
         _text.IsVisible = sections.Text;
         _colour.IsVisible = sections.Colour;
         _colour.Caption = sections.ColourName;
+        _colour.Family = sections.Family;
         _fill.IsVisible = sections.Fill;
         _width.IsVisible = sections.Width;
         _width.Minimum = sections.SmallestWidth;

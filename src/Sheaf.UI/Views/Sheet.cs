@@ -83,6 +83,8 @@ public abstract class Sheet : UserControl
         set
         {
             _footer = value;
+            // Its buttons' words wrap rather than being cut off where they share a phone's width with large text.
+            value.Classes.Add("footer");
             DockPanel.SetDock(value, Dock.Bottom);
             value.Margin = new Thickness(0, 16, 0, 0);
             if (_body is not null) Body = _body;

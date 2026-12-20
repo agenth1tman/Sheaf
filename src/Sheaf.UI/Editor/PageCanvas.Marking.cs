@@ -50,8 +50,8 @@ public partial class PageCanvas
     /// <summary>Android's PDF engine leaves form fields out of its pictures of pages, so there the page draws every field that holds something.</summary>
     static readonly bool EngineDrawsFields = !OperatingSystem.IsAndroid();
 
-    /// <summary>A field was tapped in Fill &amp; Sign, with the tool in hand.</summary>
-    public event EventHandler<(int Page, FormField Field)>? FieldTapped;
+    /// <summary>A field was tapped in Fill &amp; Sign, with the tool in hand (and, for a radio group, the option of the button tapped).</summary>
+    public event EventHandler<(int Page, FormField Field, string? Option)>? FieldTapped;
 
     /// <summary>A note's or a mark's comment is to be written: a note just put down, or one tapped twice.</summary>
     public event EventHandler<(int Page, PageObject Item)>? CommentAsked;
@@ -89,14 +89,15 @@ public partial class PageCanvas
     Gdi.PointF _markFrom;
     bool _markMoved;
 
-    void StartMarking(int page, Gdi.PointF at)
+    /// <summary>A drag that marks words begins: with a mark tool, or a highlighter pen begun on the words (its own <paramref name="style"/>).</summary>
+    void StartMarking(int page, Gdi.PointF at, PageObject? style = null)
     {
         ClearSelection();
         _gesture = Gesture.Marking;
         _livePage = page;
         _markFrom = at;
         _markMoved = false;
-        _markStyle = Styled(Tool, page);
+        _markStyle = style ?? Styled(Tool, page);
         UpdateMarking(at);
     }
 
@@ -214,6 +215,7 @@ public partial class PageCanvas
     // The form's fields --------------------------------------------------------------------------------------------
 
     FormField? _fieldPressed;
+    string? _optionPressed;
 
     /// <summary>
     /// In Fill &amp; Sign a press on a field (with any tool but the signature, which goes where it is put) fills it on
@@ -229,6 +231,7 @@ public partial class PageCanvas
         _gesture = Gesture.FieldTap;
         _livePage = page;
         _fieldPressed = field;
+        _optionPressed = FormFilling.OptionAt(_document.Pages[page], field, at, slack);
         return true;
     }
 
@@ -237,7 +240,7 @@ public partial class PageCanvas
         _gesture = Gesture.None;
         FormField? field = _fieldPressed;
         _fieldPressed = null;
-        if (field is not null) FieldTapped?.Invoke(this, (_livePage, field));
+        if (field is not null) FieldTapped?.Invoke(this, (_livePage, field, _optionPressed));
     }
 
     /// <summary>A field's value changed: its page draws it again.</summary>
@@ -276,8 +279,13 @@ public partial class PageCanvas
             foreach (FormField field in FormFilling.On(document, entry))
             {
                 if (field.ReadOnly) continue;
-                Rect box = OnScreen(i, FormFilling.BoxOf(entry, field));
-                context.DrawRectangle(ReferenceEquals(field, _focusedField) ? _fieldFocusFill : _fieldFill, _fieldPen, box, 2, 2);
+                // A radio group's buttons each tinted, round as they are.
+                double corner = field.Buttons.Count > 0 ? double.MaxValue : 2;
+                foreach (Gdi.RectangleF each in FormFilling.BoxesOf(entry, field))
+                {
+                    Rect box = OnScreen(i, each);
+                    context.DrawRectangle(ReferenceEquals(field, _focusedField) ? _fieldFocusFill : _fieldFill, _fieldPen, box, Math.Min(corner, box.Width / 2), Math.Min(corner, box.Height / 2));
+                }
             }
         }
     }

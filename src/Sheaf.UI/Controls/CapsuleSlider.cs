@@ -192,6 +192,8 @@ public sealed class CapsuleSlider : RangeBase
     {
         double width = Bounds.Width;
         if (width <= 0) return;
+        // The whole control takes a press, not only the capsule drawn in its middle (it is taller, for the finger).
+        context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
         var capsule = new RoundedRect(new Rect(0, (Bounds.Height - CapsuleHeight) / 2, width, CapsuleHeight), CapsuleHeight / 2);
         context.DrawRectangle(Brush("AccentSoft"), new Pen(Brush("Line"), 0.5), capsule);
         double filled = Math.Clamp(_shown, 0, 1) * width;

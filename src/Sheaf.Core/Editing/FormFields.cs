@@ -17,7 +17,14 @@ public enum FieldKind { Text, CheckBox, Choice, Radio }
 /// </summary>
 public sealed record FormField(
     string Name, string Label, FieldKind Kind, string Value, IReadOnlyList<string> Options,
-    int SourcePage, RectangleF Bounds, bool Multiline, bool ReadOnly);
+    int SourcePage, RectangleF Bounds, bool Multiline, bool ReadOnly)
+{
+    /// <summary>A radio group's buttons on its page, each with the option it chooses and where it is (empty for other fields).</summary>
+    public IReadOnlyList<FieldButton> Buttons { get; init; } = [];
+}
+
+/// <summary>One option button of a radio group: the option it chooses and where it shows, as <see cref="FormField.Bounds"/>.</summary>
+public sealed record FieldButton(string Option, RectangleF Bounds);
 
 /// <summary>Reads the fields of a PDF form and writes new values into them.</summary>
 public static class FormFields
@@ -42,8 +49,11 @@ public static class FormFields
             if (PageOf(document, widget) is not int pageIndex) continue;
             PdfPage page = document.Pages[pageIndex];
             string label = terminal.Field.Elements.GetString("/TU") is { Length: > 0 } tooltip ? tooltip : terminal.Name;
+            // Each option button of a group is a widget of its own, somewhere else on the page: a tap on one chooses it.
+            List<FieldButton> buttons = kind != FieldKind.Radio ? [] :
+                [.. terminal.Widgets.Where(each => PageOf(document, each) == pageIndex && OnState(each) is not null).Select(each => new FieldButton(OnState(each)!, VisualBounds(page, each)))];
             fields.Add(new FormField(terminal.Name, label, kind, value, options, pageIndex, VisualBounds(page, widget),
-                (terminal.Flags & MultilineFlag) != 0, (terminal.Flags & ReadOnlyFlag) != 0));
+                (terminal.Flags & MultilineFlag) != 0, (terminal.Flags & ReadOnlyFlag) != 0) { Buttons = buttons });
         }
         return fields;
     }

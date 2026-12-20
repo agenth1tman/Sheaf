@@ -139,9 +139,11 @@ public class CommentAndSignTests
         Assert.Equal(FieldKind.CheckBox, agree.Kind);
         Assert.Equal(["Name", "Agree"], FormFilling.InOrder(document.Fields).Select(field => field.Name));
 
-        // Nothing changed: Windows' engine draws the fields, so the page draws none; Android's doesn't, but they're empty.
+        // Nothing changed: Windows' engine draws the fields, so the page draws none. Android's draws none either, so the
+        // page draws the empty check box (its box); the empty text field shows nothing.
         Assert.Empty(FormFilling.Drawn(document, page, engineDrawsFields: true));
-        Assert.Empty(FormFilling.Drawn(document, page, engineDrawsFields: false));
+        DrawnField empty = Assert.Single(FormFilling.Drawn(document, page, engineDrawsFields: false));
+        Assert.Equal((FieldKind.CheckBox, "false"), (empty.Kind, empty.Value));
         document.FieldValues["Agree"] = FormFilling.Toggled(FormFilling.ValueOf(document, agree));
         Assert.Equal("true", FormFilling.ValueOf(document, agree));
         Assert.True(FormFilling.IsChanged(document, agree));
@@ -150,6 +152,46 @@ public class CommentAndSignTests
 
         // A page added to the document has no fields of its own.
         Assert.Empty(FormFilling.On(document, new PageEntry { Source = -1, Width = 595, Height = 842 }));
+    }
+
+    [Fact]
+    public void AnOptionButtonIsChosenWhereItIsTappedAndSaved()
+    {
+        using var temp = new TempFolder();
+        string source = TestPdfs.WithOptions(temp.File("options.pdf"));
+        EditDocument document = DocumentStore.Open(source, temp.File("work"), null);
+        PageEntry page = document.Pages[0];
+        FormField leave = Assert.Single(FormFilling.On(document, page));
+        Assert.Equal(FieldKind.Radio, leave.Kind);
+        Assert.Equal(["Annual", "Sick", "Unpaid"], leave.Buttons.Select(button => button.Option));
+
+        // The buttons stand at 100, 220 and 340 across, 200-214 down: each takes its own tap, and the gaps none.
+        Assert.Equal("Leave", FormFilling.At(document, page, new PointF(227, 207))?.Name);
+        Assert.Equal("Sick", FormFilling.OptionAt(page, leave, new PointF(227, 207)));
+        Assert.Equal("Unpaid", FormFilling.OptionAt(page, leave, new PointF(340, 218), slack: 8));
+        Assert.Null(FormFilling.At(document, page, new PointF(170, 207)));
+        Assert.Equal(3, FormFilling.BoxesOf(page, leave).Count());
+
+        // Chosen, every button draws: the one chosen with its dot.
+        document.FieldValues["Leave"] = "Sick";
+        List<DrawnField> drawn = FormFilling.Drawn(document, page, engineDrawsFields: true);
+        Assert.Equal(["false", "true", "false"], drawn.Select(each => each.Value));
+        Assert.All(drawn, each => Assert.Equal(FieldKind.Radio, each.Kind));
+        using var bitmap = new SKBitmap(20, 20);
+        using (var canvas = new SKCanvas(bitmap))
+        {
+            canvas.Clear(SKColors.Gray);
+            PageDrawing.DrawField(canvas, drawn[1] with { Box = new RectangleF(3, 3, 14, 14) });
+        }
+        Assert.True(bitmap.GetPixel(10, 10).Red < 60);       // the dot
+        Assert.Equal(SKColors.White, bitmap.GetPixel(4, 4));   // white behind, so the file's own button doesn't show
+        Assert.Equal(SKColors.Gray, bitmap.GetPixel(1, 1));
+
+        // Saved, the file holds the choice and its buttons show it.
+        string saved = temp.File("saved.pdf");
+        DocumentStore.Save(document, saved, keepEditable: true);
+        using PdfDocument pdf = PdfSharp.Pdf.IO.PdfReader.Open(saved, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
+        Assert.Equal("Sick", Assert.Single(FormFields.Read(pdf)).Value);
     }
 
     [Fact]
@@ -188,6 +230,87 @@ public class CommentAndSignTests
             Assert.Equal(1, mark.Opacity);
             Assert.Equal(unchecked((int)0xFF1D4ED8), mark.StrokeColor);
         }
+    }
+
+    [Fact]
+    public void TheStylePanelForATickStylesTheTextsColourOnly()
+    {
+        var styles = new ToolStyles(_ => 40);
+        foreach (EditTool tool in new[] { EditTool.Check, EditTool.Cross })
+        {
+            StyleSections sections = StyleChoices.Sections([], tool, null);
+            Assert.Equal(StyleFamily.Text, sections.Family);
+            Assert.True(sections.Colour);
+            Assert.False(sections.Width || sections.Opacity || sections.PenKind || sections.Text || sections.Fill);
+            Assert.Same(styles.Text, StyleChoices.SourceOf([], tool, null, styles));
+        }
+        // A tick on the page is a drawing, and styles as one.
+        PageObject placed = styles.Create(EditTool.Check);
+        Assert.Equal(StyleFamily.Ink, StyleChoices.Sections([placed], EditTool.Check, null).Family);
+    }
+
+    [Fact]
+    public void AHighlighterPenFollowsTheWordsInItsOwnColour()
+    {
+        var styles = new ToolStyles(_ => 40);
+        Sheaf.Shared.Ink.BrushSet.Apply(styles.Ink, Sheaf.Shared.Ink.BrushSet.ForKind(PenKind.Highlighter));
+        styles.Ink.StrokeColor = unchecked((int)0xFF4ADE80);
+        styles.Ink.Opacity = 0.8f;
+        Assert.True(TextMarking.FollowsWords(styles.Ink));
+        PageObject highlight = TextMarking.HighlightFrom(styles.Ink);
+        Assert.Equal(MarkKind.Highlight, highlight.Kind);
+        Assert.Equal(unchecked((int)0xFF4ADE80), highlight.StrokeColor);
+        Assert.Equal(0.8f, highlight.Opacity);
+        // Its marks are the Highlight tool's: begun on "quick", the two lines to "fox".
+        Assert.True(TextMarking.IsOverText(Page(), Words, new PointF(150, 106)));
+        Assert.False(TextMarking.IsOverText(Page(), Words, new PointF(300, 300)));
+        Assert.Equal(2, TextMarking.Marks(highlight, TextMarking.LinesBetween(Page(), Words, new PointF(150, 106), new PointF(110, 126))).Count);
+        // Other pens draw over words as anywhere else.
+        Sheaf.Shared.Ink.BrushSet.Apply(styles.Ink, Sheaf.Shared.Ink.BrushSet.ForKind(PenKind.Pen));
+        Assert.False(TextMarking.FollowsWords(styles.Ink));
+    }
+
+    [Fact]
+    public void HighlightsAndNotesOfferTheirOwnColours()
+    {
+        Assert.Same(Shared.Design.Theme.HighlightColors, Shared.Design.Theme.ColorsFor(StyleFamily.Highlight).Colors);
+        Assert.Same(Shared.Design.Theme.NoteColors, Shared.Design.Theme.ColorsFor(StyleFamily.Note).Colors);
+        Assert.Same(Shared.Design.Theme.InkColors, Shared.Design.Theme.ColorsFor(StyleFamily.Ink).Colors);
+        Assert.Equal(Shared.Design.Theme.HighlightColors.Length, Shared.Design.Theme.HighlightColorNames.Length);
+        Assert.Equal(Shared.Design.Theme.NoteColors.Length, Shared.Design.Theme.NoteColorNames.Length);
+        // The highlighter's own yellow is the first offered, as the tool starts with it.
+        Assert.Equal(new ToolStyles(_ => 40).Highlight.StrokeColor, Shared.Design.Theme.HighlightColors[0].ToArgb());
+    }
+
+    [Fact]
+    public void APhotographedSignatureLosesItsPaper()
+    {
+        // Greyish paper with a shadow down one side, and a dark blue stroke across it.
+        using var photo = new SKBitmap(300, 100);
+        using (var canvas = new SKCanvas(photo))
+        {
+            canvas.Clear(new SKColor(226, 224, 218));
+            using var shadow = new SKPaint { Color = new SKColor(205, 203, 198) };
+            canvas.DrawRect(0, 0, 30, 100, shadow);
+            using var pen = new SKPaint { Color = new SKColor(25, 35, 90), StrokeWidth = 6, IsStroke = true };
+            canvas.DrawLine(40, 70, 260, 30, pen);
+        }
+        using SKData jpeg = SKImage.FromBitmap(photo).Encode(SKEncodedImageFormat.Jpeg, 90);
+        PageObject scan = Signatures.Picture(jpeg.ToArray())!;
+        using SKBitmap lifted = SKBitmap.Decode(scan.ImageData)!;
+        Assert.True(lifted.GetPixel(200, 10).Alpha < 10);   // the paper
+        Assert.True(lifted.GetPixel(10, 50).Alpha < 60);    // its shadow, nearly gone
+        SKColor stroke = lifted.GetPixel(150, 50);           // the ink, kept in its colour
+        Assert.True(stroke.Alpha > 230);
+        Assert.True(stroke.Blue > stroke.Red);
+
+        // A picture with see-through parts of its own, or with no ink on it, is left as it was.
+        using var cut = new SKBitmap(new SKImageInfo(200, 60, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(cut)) canvas.Clear(SKColors.Transparent);
+        Assert.Null(Signatures.WithoutPaper(SKImage.FromBitmap(cut).Encode(SKEncodedImageFormat.Png, 100).ToArray()));
+        using var blank = new SKBitmap(200, 60);
+        using (var canvas = new SKCanvas(blank)) canvas.Clear(SKColors.White);
+        Assert.Null(Signatures.WithoutPaper(SKImage.FromBitmap(blank).Encode(SKEncodedImageFormat.Png, 100).ToArray()));
     }
 
     [Fact]

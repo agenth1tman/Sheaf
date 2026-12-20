@@ -134,26 +134,52 @@ public partial class MainView : UserControl
         _spare = new EditorView { Opacity = 0, IsHitTestVisible = false, Focusable = false };
         _spare.Fit(Room);
         Place.Children.Add(_spare);
-        Avalonia.Threading.DispatcherTimer.RunOnce(
-            () => Avalonia.Threading.Dispatcher.UIThread.Post(WarmPopups, Avalonia.Threading.DispatcherPriority.ApplicationIdle), TimeSpan.FromSeconds(1));
+        WarmSoon();
     }
 
     bool _warmed;
 
+    /// <summary>A second after starting, once the app has nothing to do, the first-time costs are paid unseen.</summary>
+    void WarmSoon()
+    {
+        if (_warmed) return;
+        Avalonia.Threading.DispatcherTimer.RunOnce(
+            () => Avalonia.Threading.Dispatcher.UIThread.Post(WarmPopups, Avalonia.Threading.DispatcherPriority.ApplicationIdle), TimeSpan.FromSeconds(1));
+    }
+
     /// <summary>
-    /// Opens a menu unseen and closes it again while Home sits idle after starting: the first menu or popover of a
+    /// Opens a menu unseen and closes it again while the app sits idle after starting: the first menu or popover of a
     /// session held the screen's thread about 150 ms (Avalonia making its popup layer and a menu's templates for the
     /// first time), at the first right-click, More or symbol popover. After this, the first costs what any other does.
+    /// A document opened with the app (Open With, a file dropped on it) never shows Home idle, so the editor does it
+    /// then; whatever had the keyboard has it back afterwards. Then the editor pays its own first costs (see
+    /// <see cref="EditorView.Warm"/>).
     /// </summary>
     void WarmPopups()
     {
-        if (_warmed || _editor is not null || !Home.IsVisible || Home.Bounds.Width <= 0) return;
+        Control? over = _editor is { } open ? open : Home.IsVisible ? Home : null;
+        if (_warmed || over is null || over.Bounds.Width <= 0) return;
+        TopLevel? top = TopLevel.GetTopLevel(this);
+        Avalonia.Input.IInputElement? focused = top?.FocusManager?.GetFocusedElement();
+        // Someone typing already (Home's search, a text box placed at once): the menu would take the keys. Later.
+        if (focused is TextBox)
+        {
+            Avalonia.Threading.DispatcherTimer.RunOnce(() => Avalonia.Threading.Dispatcher.UIThread.Post(WarmPopups, Avalonia.Threading.DispatcherPriority.ApplicationIdle), TimeSpan.FromSeconds(5));
+            return;
+        }
         _warmed = true;
         var menu = new MenuFlyout { Placement = Avalonia.Controls.PlacementMode.TopEdgeAlignedLeft };
         menu.FlyoutPresenterClasses.Add("unseen");
         menu.Items.Add(new MenuItem { Header = "Sheaf" });
         menu.Opened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(menu.Hide, Avalonia.Threading.DispatcherPriority.Background);
-        menu.ShowAt(Home);
+        menu.Closed += (_, _) =>
+        {
+            if (focused is Avalonia.Input.InputElement { IsEffectivelyVisible: true } element) element.Focus();
+            // The editor in use (or the one made ahead) next, at the next idle moment.
+            Avalonia.Threading.DispatcherTimer.RunOnce(() => Avalonia.Threading.Dispatcher.UIThread.Post(
+                () => (_editor ?? _spare)?.Warm(), Avalonia.Threading.DispatcherPriority.ApplicationIdle), TimeSpan.FromMilliseconds(300));
+        };
+        menu.ShowAt(over);
     }
 
     /// <summary>The document open now, if any.</summary>
@@ -187,6 +213,7 @@ public partial class MainView : UserControl
         editor.Opacity = 1;
         editor.IsHitTestVisible = true;
         Classes.Set("editing", true);
+        WarmSoon();
         // The window's buttons float over the page in a pill of their own: frosted as the editor's pills are.
         if (Classes.Contains("windowed")) editor.FrostBehind(WindowPill);
         if (from is { } cover && !Motion.Reduced && Home.TranslatePoint(cover.Bounds.Position, Place) is { } at)

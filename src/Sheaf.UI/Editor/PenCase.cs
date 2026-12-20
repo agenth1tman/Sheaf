@@ -195,6 +195,9 @@ public sealed class PenCase : Control
 
     public override void Render(DrawingContext context)
     {
+        // See-through but there: only what is drawn takes the pointer, and the gaps between the pens were dead (a press
+        // there now goes to the nearest pen, as IndexAt allows).
+        context.FillRectangle(Brushes.Transparent, new Rect(Bounds.Size));
         // The pens stand in the case, going down into the dock's bottom edge (cut off exactly there, as in the mock-up,
         // rather than a little above it, which left them floating), and free to rise above its top.
         using (context.PushClip(new Rect(-4, -40, Bounds.Width + 8, Bounds.Height + 40)))

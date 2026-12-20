@@ -78,6 +78,26 @@ public static class Theme
     /// <summary>Spoken names of <see cref="InkColors"/>, in the same order.</summary>
     public static readonly string[] InkColorNames = ["Black", "Red", "Orange", "Yellow", "Green", "Sky blue", "Blue", "White"];
 
+    /// <summary>Highlighter colours: soft enough to read the words through, as a reader's highlighter is.</summary>
+    public static readonly Color[] HighlightColors = [Hex(0xFACC15), Hex(0x4ADE80), Hex(0x38BDF8), Hex(0xF472B6), Hex(0xFB923C), Hex(0xA78BFA)];
+
+    /// <summary>Spoken names of <see cref="HighlightColors"/>, in the same order.</summary>
+    public static readonly string[] HighlightColorNames = ["Yellow", "Green", "Sky blue", "Pink", "Orange", "Purple"];
+
+    /// <summary>Sticky-note colours.</summary>
+    public static readonly Color[] NoteColors = [Hex(0xFDE047), Hex(0x86EFAC), Hex(0x7DD3FC), Hex(0xF9A8D4), Hex(0xFDBA74)];
+
+    /// <summary>Spoken names of <see cref="NoteColors"/>, in the same order.</summary>
+    public static readonly string[] NoteColorNames = ["Yellow", "Green", "Sky blue", "Pink", "Orange"];
+
+    /// <summary>The colours offered first for a style family: highlighters and notes have their own, everything else the ink colours.</summary>
+    public static (Color[] Colors, string[] Names) ColorsFor(Editing.StyleFamily family) => family switch
+    {
+        Editing.StyleFamily.Highlight => (HighlightColors, HighlightColorNames),
+        Editing.StyleFamily.Note => (NoteColors, NoteColorNames),
+        _ => (InkColors, InkColorNames),
+    };
+
     public static Color Hex(int rgb) => Color.FromArgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
 
     public static Color Blend(Color from, Color to, double amount)

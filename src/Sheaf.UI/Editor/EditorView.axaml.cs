@@ -159,9 +159,15 @@ public partial class EditorView : UserControl
         };
         TextEditor.LostFocus += (_, _) =>
         {
-            // Styling the text from the panel keeps it open for typing.
-            if (!FocusInStylePanel() && !_inserting) HideTextEditor();
+            // Styling the text from the panel keeps it open for typing, as More does (pressed, it takes the keyboard
+            // before its menu opens): on a phone its Style is where Symbol and Equation are.
+            if (!FocusInStylePanel() && !_inserting && !_menuWhileTyping && !MoreButton.IsPointerOver
+                && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() != MoreButton) HideTextEditor();
         };
+        // The page pressed while the box is open but the keyboard is elsewhere (in the Style panel, after styling the
+        // text from it): the typing ends, as it would have had the box still had the keyboard.
+        Canvas.AddHandler(PointerPressedEvent, (_, _) => { if (_typing is not null && !TextEditor.IsFocused) HideTextEditor(); },
+            Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         TextEditor.KeyDown += (_, e) =>
         {
             // Ctrl+B, I and U style the chosen words (or what is typed next), as in other apps.
@@ -554,6 +560,11 @@ public partial class EditorView : UserControl
     void HideTextEditor()
     {
         if (_typing is null) return;
+        // The page has the keys back, unless a button took them: a tap on Undo or a pen while typing ended the typing
+        // and, the button losing the keys to the page, lost its own press (on Android, where touch moves the keys as it
+        // lifts, the tap did nothing else).
+        IInputElement? focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        bool keysElsewhere = focused is not null && focused != TextEditor && focused != Canvas;
         _typing = null;
         _inserting = false;
         _symbolsOpen?.Hide();
@@ -562,7 +573,7 @@ public partial class EditorView : UserControl
         Canvas.FinishEditingText(removeIfEmpty: true);
         UpdateState();
         SyncStyle();
-        Canvas.Focus();
+        if (!keysElsewhere) Canvas.Focus();
     }
 
     bool _showingScroll;
@@ -866,6 +877,7 @@ public partial class EditorView : UserControl
         IReadOnlyList<PageObject> selection = Canvas.Selection;
         bool toSelection = _typing is null && StyleChoices.AppliesToSelection(selection, sections.Family);
         bool live = edit.Session is not null;
+        int? colourBefore = _styles.TemplateOf(sections.Family)?.StrokeColor;
         // Drawings chosen on the page don't change the pen: the pen keeps its slot's colour and width. A word styled
         // while typing doesn't change how the next new box starts either.
         bool wordStyle = _typing is { } typed && StyleChange(typed, Tried(typed, edit.Change)) is not null;
@@ -892,7 +904,17 @@ public partial class EditorView : UserControl
             else ChangePreset(_ => pen);
         }
         if (live) StyleRestSoon();
-        else SyncStyle();
+        else
+        {
+            SyncStyle();
+            // The strip's colours show the tool's colour too (a shape's, the text's for a tick, a highlighter's): the
+            // one picked here is lit there as well. The pen's strip follows its kept pen already.
+            if (Canvas.Tool != EditTool.Draw && QuickStrip.IsVisible && _styles.TemplateOf(sections.Family)?.StrokeColor != colourBefore)
+            {
+                _builtKind = "";
+                BuildQuickStrip();
+            }
+        }
     }
 
     // A slider dragged (or − and + pressed in quick succession) changes the style up to once a frame. Rebuilding the

@@ -149,6 +149,15 @@
     <Setter Property="Background" Value="{DynamicResource Danger}" />
   </Style>
 
+  <!-- A sheet's buttons (Sheet.Footer) share a phone's width: with large text their words wrap, centred, rather than
+       being cut off ("Save Signat"). -->
+  <Style Selector=":is(Panel).footer > Button /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <Style Selector=":is(Panel).footer > Button">
+    <Setter Property="TextBlock.TextAlignment" Value="Center" />
+  </Style>
+
   <Style Selector="Button.quiet">
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -334,7 +343,7 @@
     <Setter Property="Padding" Value="6" />
   </Style>
   <!-- The menu opened unseen once after starting, so the first real one doesn't pay Avalonia's first-time costs. -->
-  <Style Selector="MenuFlyoutPresenter.unseen">
+  <Style Selector="MenuFlyoutPresenter.unseen, FlyoutPresenter.unseen">
     <Setter Property="Opacity" Value="0" />
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>

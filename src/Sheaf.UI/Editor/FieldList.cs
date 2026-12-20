@@ -159,6 +159,8 @@ public sealed class FieldList : UserControl
                     TextWrapping = field.Multiline ? TextWrapping.Wrap : TextWrapping.NoWrap,
                     MinHeight = field.Multiline ? 64 : _touch ? 44 : 32,
                     MaxHeight = 140,
+                    // Several lines start at the top, as a page's own box does; one sits in the middle.
+                    VerticalContentAlignment = field.Multiline ? Avalonia.Layout.VerticalAlignment.Top : Avalonia.Layout.VerticalAlignment.Center,
                 };
                 AutomationProperties.SetName(box, field.Label);
                 box.LostFocus += (_, _) =>

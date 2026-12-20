@@ -50,11 +50,12 @@ public static class StyleChoices
 
     /// <summary>
     /// The style family the panel shows: the text being typed, the chosen objects when they share one, or the tool's
-    /// when nothing is chosen.
+    /// when nothing is chosen. Ticks and crosses are written in the text's colour (as one filling in a form writes with
+    /// one pen), so their tool styles the text's colour, not the pen's.
     /// </summary>
     public static StyleFamily FamilyOf(IReadOnlyList<PageObject> selection, EditTool tool, PageObject? typing) =>
         typing is not null ? StyleFamily.Text
-        : selection.Count == 0 ? ToolStyles.FamilyOf(tool)
+        : selection.Count == 0 ? IsTick(tool) ? StyleFamily.Text : ToolStyles.FamilyOf(tool)
         : selection.Select(item => ToolStyles.FamilyOf(item.Kind)).Distinct().Count() == 1 ? ToolStyles.FamilyOf(selection[0].Kind)
         : StyleFamily.None;
 
@@ -80,6 +81,8 @@ public static class StyleChoices
         string title = typing is not null ? "Text box"
             : chosen ? selection.Count == 1 ? KindName(selection[0]) : $"{selection.Count} objects"
             : family == StyleFamily.None ? "" : ToolName(tool);
+        // A tick or cross to come: only its colour (the text's) can change; it is always a plain pen.
+        if (!chosen && typing is null && IsTick(tool)) return new StyleSections(family, title) { Colour = true };
         bool text = family == StyleFamily.Text, shape = family == StyleFamily.Shape, line = family == StyleFamily.Line, image = family == StyleFamily.Image;
         IEnumerable<PageObject> shown = chosen ? selection : [];
         bool plainPen = chosen ? selection.All(item => item.Pen == Core.Editing.PenKind.Pen) : toolPen == Core.Editing.PenKind.Pen;
@@ -127,6 +130,8 @@ public static class StyleChoices
         EditTool.Image => "Picture",
         _ => tool.ToString(),
     };
+
+    static bool IsTick(EditTool tool) => tool is EditTool.Check or EditTool.Cross;
 
     /// <summary>Whether a text box is underlined all through (underlining lives in its stretches of style).</summary>
     public static bool IsUnderlined(PageObject item) => item.Spans.Count > 0 && item.Spans.All(span => span.Underline);

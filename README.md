@@ -398,13 +398,14 @@ above it) follow a PDF's words as you drag, line by line, or mark the box you dr
 handwriting; **Note** puts a sticky note where you tap and opens it to write in. Double-tap a note or a mark (or choose
 it and press Comment) to write its comment, and tap Note again, or the Comments tab of the Layers card, to list every
 note and mark of the document. Notes and comments are saved as real PDF comments, so other readers list them too. In
-Fill & Sign the form's fields show tinted: tap a check box to tick it, a text field to type in it where it is (Tab
-goes to the next field; the Date tool puts today's date in it), a choice to pick from its options, or open **Fields**
-for every field in a list. **Signature** asks for your signature the first time (draw it, type your name, or choose a
-picture of it, in black or blue), keeps it on this device only, and puts it wherever you tap; **Text**, **Date** and
-**Tick** or **Cross** fill in forms that have no fields. Values go into the PDF's own form, so other readers show them.
-Once a pen has been used fingers only scroll, but a finger's tap still fills a field and puts down a note, a
-signature, the date, a tick or a text box.
+Fill & Sign the form's fields show tinted: tap a check box to tick it, an option button to choose it, a text field to
+type in it where it is (Tab goes to the next field; the Date tool puts today's date in it), a choice to pick from its
+options, or open **Fields** for every field in a list. **Signature** asks for your signature the first time (draw it,
+type your name in black or blue, or choose a photo of it, whose paper is made see-through so it sits on the line like
+ink), keeps it on this device only, and puts it wherever you tap; **Text**, **Date** and **Tick** or **Cross** fill in
+forms that have no fields. Values go into the PDF's own form, so other readers show them. Once a pen has been used
+fingers only scroll, but a finger's tap still fills a field and puts down a note, a signature, the date, a tick or a
+text box. In Edit, a highlighter begun on a PDF's words highlights them line by line, as the Highlight tool does.
 
 Word, Excel and PowerPoint conversions work without Office: Sheaf has its own converters and uses them unless you
 choose otherwise. When Microsoft Office or LibreOffice is installed, each conversion tool can use it instead, for an
@@ -610,10 +611,11 @@ The file list, primary button, progress, cancel, result line and Recent files co
 - Sheaf Preview doesn't save an image document by itself (it asks where, the first time): on Android, a picture with
   changes not yet saved is lost if Android closes the app in the background.
 - Comments from other PDF apps (an Acrobat highlight, say) show on the page on Windows (Android's PDF engine leaves
-  them out) but aren't in Sheaf's Comments list and can't be changed in Sheaf. Option buttons of a form (one choice of several) are chosen in the Fields list or by
-  tapping the first of them; the page shows the new choice once the PDF is saved and opened again. A form whose
-  ticked box has no look of its own gets a tick drawn in it when saved. Comment and Fill & Sign were tried with the
-  test tool's simulated mouse, pen and fingers, not a real hand.
+  them out) but aren't in Sheaf's Comments list and can't be changed in Sheaf. Android's PDF engine draws no form
+  fields, so there Sheaf draws what they hold, and every check box and option button (in a plain look of its own,
+  not the form's). A form whose ticked box has no look of its own gets a tick drawn in it when saved. Comment and
+  Fill & Sign were tried with the test tool's simulated mouse, pen and fingers, not a real hand; option buttons with a
+  form made for the test.
 
 ## Where files live and uninstalling
 

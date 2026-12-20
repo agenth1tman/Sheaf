@@ -218,20 +218,17 @@ public partial class EditorView
     void ShowActions(Control under, IEnumerable<(string Name, string? Icon, bool Chosen, Action Act)> items, bool up = false) =>
         ShowMenu(under, [.. items.Select(i => new MenuChoice(i.Name, i.Icon, i.Chosen, i.Act))], up);
 
-    void ShowMenu(Control under, IReadOnlyList<MenuChoice> items, bool up = false)
+    PopupFlyoutBase ShowMenu(Control under, IReadOnlyList<MenuChoice> items, bool up = false)
     {
         PlacementMode placement = up ? PlacementMode.Top : PlacementMode.BottomEdgeAlignedRight;
         double offset = up ? AboveStrip(under) : 0;
-        if (SlideMenu.InUse)
-        {
-            ShowSlideMenu(under, items, placement, offset, up);
-            return;
-        }
+        if (SlideMenu.InUse) return ShowSlideMenu(under, items, placement, offset, up);
         var menu = new MenuFlyout { Placement = placement, VerticalOffset = offset };
         foreach (object item in MenuItems(items)) menu.Items.Add(item);
         // Opens as the popovers do, rising from the dock or dropping from the top bar.
         Rise(menu, () => menu.Items.OfType<Control>().FirstOrDefault()?.FindAncestorOfType<MenuFlyoutPresenter>(), fromBottom: up);
         menu.ShowAt(under);
+        return menu;
     }
 
     /// <summary>
@@ -626,7 +623,10 @@ public partial class EditorView
         if (!PictureButton.IsVisible && _mode == DocumentMode.Edit)
             spare.Add(new("Insert Picture", "image", Sub: [new("Picture From a File…", "image", false, () => _ = InsertPicturesAsync()), new("Paste Picture", "copy", false, () => _ = PasteAsync())]));
         if (spare.Count > 0) spare.Add(new("-"));
-        ShowMenu(MoreButton,
+        // A text box being typed into stays open while the menu is: its Style (on a phone, where Symbol and Equation
+        // are) is for the box. Closed with nothing else taking the keyboard, the box has it back.
+        _menuWhileTyping = _typing is not null;
+        PopupFlyoutBase menu = ShowMenu(MoreButton,
         [
             .. spare,
             new("This Page", "pages", Sub:
@@ -643,6 +643,25 @@ public partial class EditorView
             new("Export", "download", Sub: ExportChoices()),
             .. (!PagesButton.IsVisible ? Array.Empty<MenuChoice>() : [new("-"), new(_stripOpen ? "Hide Pages" : "Show Pages", "pages", false, () => ShowStrip(!_stripOpen))]),
         ]);
+        if (_menuWhileTyping) menu.Closed += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(AfterMenuWhileTyping, Avalonia.Threading.DispatcherPriority.Loaded);
+    }
+
+    bool _menuWhileTyping;
+
+    /// <summary>
+    /// The menu opened while typing has closed: the box keeps the keyboard unless what was chosen took it (the find
+    /// box) or opened the Style panel (whose Symbol and Equation work on the box, as from the strip's Style).
+    /// </summary>
+    void AfterMenuWhileTyping()
+    {
+        _menuWhileTyping = false;
+        if (_typing is null || TextEditor.IsFocused || FocusInStylePanel()) return;
+        IInputElement? focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement();
+        if (focused is null || focused == MoreButton || focused is MenuItem || (focused as Visual)?.FindAncestorOfType<FlyoutPresenter>() is not null)
+        {
+            if (!StyleOpen) TextEditor.Focus();
+        }
+        else HideTextEditor();
     }
 
     /// <summary>The ruling of the page in view (or <paramref name="at"/>), for a blank page; or of every blank page at once.</summary>

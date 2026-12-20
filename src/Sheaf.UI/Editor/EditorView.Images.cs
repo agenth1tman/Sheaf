@@ -314,12 +314,20 @@ public partial class EditorView
                 Notice.IsVisible = shown > 0.01;
                 Frost.InvalidateVisual();
             });
+            // Something chosen while the notice shows (a signature put down after "tap the page to sign"): it moves
+            // below the bar, as it would have come there.
+            SelectionBar.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) PlaceNotice(); };
+            // A capsule while it is one line; wrapped (a narrow screen, large text) its ends would bite into the words, so
+            // it takes the cards' corners.
+            Notice.SizeChanged += (_, e) => Notice.Classes.Set("capsule", e.NewSize.Height < 60);
         }
-        // Below the selection bar when it shows, rather than over its buttons.
-        Notice.Margin = new Thickness(16, SelectionBar.IsVisible ? 136 : 78, 16, 0);
+        PlaceNotice();
         Notice.IsVisible = true;
         _notice.Target = 1;
         _noticeTimer.Stop();
         if (!stay) _noticeTimer.Start();
     }
+
+    /// <summary>Below the selection bar when it shows, rather than over its buttons.</summary>
+    void PlaceNotice() => Notice.Margin = new Thickness(16, SelectionBar.IsVisible ? 136 : 78, 16, 0);
 }

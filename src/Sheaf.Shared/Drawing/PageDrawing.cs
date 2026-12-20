@@ -619,7 +619,8 @@ public static class PageDrawing
 
     /// <summary>
     /// The fields a page draws over its own picture (see <c>FormFilling.Drawn</c>): white behind, so the value the file
-    /// had doesn't show through, then the tick, the choice or the text. Option buttons are left to the page's picture.
+    /// had doesn't show through, then the tick, the option button (a ring, with a dot when chosen), the choice or the
+    /// text.
     /// </summary>
     static void DrawFields(SKCanvas canvas, IReadOnlyList<DrawnField>? fields)
     {
@@ -629,17 +630,35 @@ public static class PageDrawing
 
     public static void DrawField(SKCanvas canvas, DrawnField field)
     {
-        if (field.Kind == FieldKind.Radio) return;
         RectangleF b = field.Box;
         var r = new SKRect(b.Left, b.Top, b.Right, b.Bottom);
         if (r.Width <= 0 || r.Height <= 0) return;
         using var paint = new SKPaint { IsAntialias = true, Color = SKColors.White };
         canvas.DrawRect(r, paint);
         paint.Color = new SKColor(0x18, 0x18, 0x1B);
+        if (field.Kind == FieldKind.Radio)
+        {
+            float radius = Math.Min(r.Width, r.Height) / 2;
+            paint.Style = SKPaintStyle.Stroke;
+            paint.StrokeWidth = Math.Max(0.5f, radius * 0.12f);
+            paint.Color = new SKColor(0x52, 0x52, 0x5B);
+            canvas.DrawCircle(r.MidX, r.MidY, radius - paint.StrokeWidth / 2, paint);
+            if (field.Value != "true") return;
+            paint.Style = SKPaintStyle.Fill;
+            paint.Color = new SKColor(0x18, 0x18, 0x1B);
+            canvas.DrawCircle(r.MidX, r.MidY, radius * 0.5f, paint);
+            return;
+        }
         if (field.Kind == FieldKind.CheckBox)
         {
-            if (field.Value != "true") return;
+            // Its box, as the form's own look has one (the white behind took it away).
             paint.Style = SKPaintStyle.Stroke;
+            paint.StrokeWidth = Math.Max(0.5f, r.Height * 0.06f);
+            paint.Color = new SKColor(0x52, 0x52, 0x5B);
+            float inset = paint.StrokeWidth / 2;
+            canvas.DrawRect(new SKRect(r.Left + inset, r.Top + inset, r.Right - inset, r.Bottom - inset), paint);
+            if (field.Value != "true") return;
+            paint.Color = new SKColor(0x18, 0x18, 0x1B);
             paint.StrokeWidth = Math.Max(1, r.Height * 0.12f);
             paint.StrokeCap = SKStrokeCap.Round;
             paint.StrokeJoin = SKStrokeJoin.Round;
