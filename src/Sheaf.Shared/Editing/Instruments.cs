@@ -271,6 +271,32 @@ public sealed class Instruments
         Move(x - middle.X, y - middle.Y);
     }
 
+    /// <summary>
+    /// How far to move the instrument shown so its knobs (the compass's pin and pencil) are inside the free room
+    /// between the panels, where they can be reached: thrown under the page strip, the ruler hid its close knob there.
+    /// On an axis where they can't all fit, it is centred in the room that way. Zero when they are in already.
+    /// </summary>
+    public PointF IntoRoom(float margin = 28)
+    {
+        PointF[] marks = Shown switch
+        {
+            InstrumentKind.Ruler => [RulerClose, RulerKnob],
+            InstrumentKind.Protractor => [ProtractorClose, ProtractorKnob, ProtractorCentre],
+            InstrumentKind.Compass => [Pin, PencilEnd],
+            _ => [],
+        };
+        if (marks.Length == 0) return PointF.Empty;
+        RectangleF room = Open;
+        static float Axis(float low, float high, float roomLow, float roomHigh)
+        {
+            if (high - low > roomHigh - roomLow) return (roomLow + roomHigh) / 2 - (low + high) / 2;
+            return low < roomLow ? roomLow - low : high > roomHigh ? roomHigh - high : 0;
+        }
+        return new PointF(
+            Axis(marks.Min(p => p.X), marks.Max(p => p.X), room.Left + margin, room.Right - margin),
+            Axis(marks.Min(p => p.Y), marks.Max(p => p.Y), room.Top + margin, room.Bottom - margin));
+    }
+
     /// <summary>A millimetre on the page, in DIPs.</summary>
     public float Millimetre => PointsPerCm / 10 * Zoom;
 

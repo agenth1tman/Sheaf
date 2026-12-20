@@ -251,4 +251,26 @@ public class NotebookParityTests
         Assert.All(points, point => Assert.Equal(desk.CompassRadius, MathF.Sqrt(MathF.Pow(point.X - desk.Pin.X, 2) + MathF.Pow(point.Y - desk.Pin.Y, 2)), 2));
         Assert.Equal(-90, desk.CompassAngle, 3);
     }
+
+    [Fact]
+    public void AThrownInstrumentSettlesWithItsKnobsClearOfThePanels()
+    {
+        // The room between a page strip on the left and a panel on the right.
+        var desk = new Instruments { View = new SizeF(1400, 900), Zoom = 1, Room = new RectangleF(260, 60, 720, 760) };
+        desk.Show(InstrumentKind.Ruler);
+        Assert.Equal(PointF.Empty, desk.IntoRoom());
+        // Thrown left, its close knob under the strip: it is moved back just far enough.
+        desk.Move(-200, 0);
+        PointF shift = desk.IntoRoom();
+        Assert.True(shift.X > 0 && shift.Y == 0);
+        desk.Move(shift.X, shift.Y);
+        Assert.Equal(260 + 28, desk.RulerClose.X, 2);
+        Assert.Equal(PointF.Empty, desk.IntoRoom());
+        // A compass opened wider than the room, upright: centred across it that way, kept in the other.
+        desk.Show(InstrumentKind.Compass);
+        desk.SetPencil(new PointF(desk.Pin.X, desk.Pin.Y + 2000));
+        shift = desk.IntoRoom();
+        desk.Move(shift.X, shift.Y);
+        Assert.Equal(60 + 760 / 2f, (desk.Pin.Y + desk.PencilEnd.Y) / 2, 1);
+    }
 }

@@ -341,7 +341,7 @@ and snap layouts. On Android and other touch screens: hold a finger on the page 
 a pen has been used, or with Select, Lasso or Hand) or on a cover for the same menus, made for fingers, with a tick
 felt in the hand; switches look like Android's; Back closes what is open. The selection, its handles and the lasso
 are in the accent. Going to a page from the strip, or to a page just added, glides there; the page strip can be
-flung and settles at its ends. When the window is too narrow for the page strip and the Style panel beside the page
+flung and settles at its ends, and it glides along to show the page in view. When the window is too narrow for the page strip and the Style panel beside the page
 (a tablet held upright, a narrow window), the strip steps aside for the Style panel and comes back when there is
 room. Motion follows the system's "Animation effects" (Windows) or "Remove animations" (Android) setting.
 
@@ -369,7 +369,7 @@ it up or down, start or rename a section, change its paper, or delete it. Sectio
 page in the strip, the page pill at the top shows the section you're in, and pressing the pill lists the sections to
 go to. **Tidy Handwriting** in the selection bar (and the right-click or long-press menu) tidies the chosen writing,
 which glides to its place. The **ruler**, **protractor** and **compass** are in the Shapes menu, More and the page's
-menu: move one by its body (throw it and it glides), turn it by its knob or with two fingers (it settles on a whole
+menu: move one by its body (throw it and it glides, then settles where its knobs are clear of the panels), turn it by its knob or with two fingers (it settles on a whole
 degree, and onto 0°, 45° or 90° when near), and write along it with the pen: along the ruler's edge, out from the
 protractor's centre at whole degrees, round its rim, or round the compass (a pen on the compass's pencil draws with
 it). The length, angle or radius shows by the pen as you go; right-click or hold the instrument for Set Angle, Make

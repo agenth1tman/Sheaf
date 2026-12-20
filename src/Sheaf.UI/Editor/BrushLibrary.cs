@@ -121,12 +121,7 @@ public sealed class BrushLibrary : UserControl
                         {
                             Background = Brushes.White,
                             CornerRadius = new CornerRadius(10),
-                            Child = new Image
-                            {
-                                Width = PreviewWidth,
-                                Height = PreviewHeight,
-                                Source = BrushPreview.Render(brush, brush.Feel, PreviewColour(brush), brush.Width * (brush.Set == BrushSet.Writing ? 1.3f : 1), brush.Opacity, PreviewWidth, PreviewHeight, scale),
-                            },
+                            Child = Preview(brush, scale),
                         },
                     },
                 },
@@ -136,6 +131,26 @@ public sealed class BrushLibrary : UserControl
             row.Click += (_, _) => Picked?.Invoke(this, brush);
             _rows.Children.Add(row);
         }
+    }
+
+    // Each brush's preview, made on a worker and kept: sixteen drawn on the screen's thread held the library's opening
+    // up 80 to 130 ms. A brush changed in Brush Studio is a new one, so it is drawn again.
+    static readonly Dictionary<(BrushInfo Brush, double Scale), Task<Avalonia.Media.Imaging.Bitmap>> Previews = [];
+
+    static Image Preview(BrushInfo brush, double scale)
+    {
+        var image = new Image { Width = PreviewWidth, Height = PreviewHeight };
+        if (!Previews.TryGetValue((brush, scale), out var made) || made.IsFaulted)
+            Previews[(brush, scale)] = made = Task.Run(() => BrushPreview.Render(brush, brush.Feel, PreviewColour(brush),
+                brush.Width * (brush.Set == BrushSet.Writing ? 1.3f : 1), brush.Opacity, PreviewWidth, PreviewHeight, scale));
+        Show(image, made);
+        return image;
+    }
+
+    static async void Show(Image image, Task<Avalonia.Media.Imaging.Bitmap> made)
+    {
+        try { image.Source = await made; }
+        catch (Exception ex) { Shared.ActivityLog.Error("brush preview", ex); }
     }
 
     /// <summary>Each brush in a colour that shows it off, as Procreate's library does.</summary>

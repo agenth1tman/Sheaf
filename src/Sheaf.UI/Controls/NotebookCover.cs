@@ -76,8 +76,20 @@ public sealed class NotebookCover : Control
         context.DrawText(title, new Point(20 * unit, box.Height - 15 * unit - title.Height));
     }
 
+    // Fitted titles, kept: working one out lays the text out up to nine sizes over, and Home draws every cover afresh
+    // when it is built again (a notebook carried onto a shelf), 18 ms of a 72 ms hold-up at the end of the carry.
+    static readonly Dictionary<(string Title, double Width, double Height, double Unit, Color Ink), FormattedText> FittedTitles = [];
+
     /// <summary>The title as large as fits, from 20 down to 12 (in the design's units), words kept whole where possible.</summary>
     static FormattedText Fitted(string title, Size room, double unit, IBrush ink)
+    {
+        var key = (title, Math.Round(room.Width, 1), Math.Round(room.Height, 1), Math.Round(unit, 3), (ink as ISolidColorBrush)?.Color ?? default);
+        if (FittedTitles.TryGetValue(key, out FormattedText? kept)) return kept;
+        if (FittedTitles.Count > 256) FittedTitles.Clear();
+        return FittedTitles[key] = FitTitle(title, room, unit, ink);
+    }
+
+    static FormattedText FitTitle(string title, Size room, double unit, IBrush ink)
     {
         FormattedText Make(double size) => new(title, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, TitleFace, size * unit, ink)
         {

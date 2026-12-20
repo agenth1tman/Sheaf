@@ -346,14 +346,20 @@ public partial class PageCanvas
         _deskGlide = null;
         _deskTurn?.Catch();
         _deskTurn = null;
+        _deskSettle?.Catch();
+        _deskSettle = null;
     }
 
-    /// <summary>Let go while moving, it glides on and slows to a stop, kept on the screen.</summary>
+    /// <summary>
+    /// Let go while moving, it glides on and slows to a stop, kept on the screen, then settles where its knobs can be
+    /// reached (see <see cref="SettleIntoRoom"/>).
+    /// </summary>
     void ThrowDesk(double speedX, double speedY)
     {
         if (Motion.Reduced || Math.Sqrt(speedX * speedX + speedY * speedY) < 120)
         {
             _desk.KeepInView();
+            SettleIntoRoom();
             return;
         }
         var x = new Glide(0, speedX);
@@ -366,9 +372,35 @@ public partial class PageCanvas
             _desk.Move((float)(x.Position - wasX), (float)(y.Position - wasY));
             _desk.KeepInView();
             InvalidateVisual();
-            return !(x.Stopped && y.Stopped);
+            if (!(x.Stopped && y.Stopped)) return true;
+            SettleIntoRoom();
+            return false;
         });
     }
+
+    /// <summary>Slides the instrument, on the Settle spring, to where its knobs are clear of the panels (at once with reduced motion).</summary>
+    void SettleIntoRoom()
+    {
+        Gdi.PointF shift = _desk.IntoRoom();
+        if (Math.Abs(shift.X) < 0.5f && Math.Abs(shift.Y) < 0.5f) return;
+        if (Motion.Reduced)
+        {
+            _desk.Move(shift.X, shift.Y);
+            InvalidateVisual();
+            return;
+        }
+        double moved = 0;
+        _deskSettle?.Catch();
+        _deskSettle = new SpringMotion(this, MotionTokens.Settle, t =>
+        {
+            _desk.Move((float)((t - moved) * shift.X), (float)((t - moved) * shift.Y));
+            moved = t;
+            InvalidateVisual();
+        });
+        _deskSettle.Target = 1;
+    }
+
+    SpringMotion? _deskSettle;
 
     /// <summary>Eases the ruler's or protractor's angle to <paramref name="target"/> the short way round, on a spring.</summary>
     void EaseAngle(float target)
