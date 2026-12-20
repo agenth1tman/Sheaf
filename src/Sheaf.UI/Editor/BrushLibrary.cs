@@ -10,36 +10,63 @@ namespace Sheaf.UI.Editor;
 /// <summary>
 /// The brush library, as Procreate's (phase 9l): the sets on the left, and each brush of the chosen set with its own
 /// live stroke. Picking a brush puts it in the chosen pen's place in the case. Brushes already in the case carry a star.
+/// Where there isn't room for the sets beside the brushes (a phone, a tablet upright, a narrow window), the sets sit
+/// above them in a row that wraps, and each brush's stroke goes under its name, the width of the card.
 /// </summary>
 public sealed class BrushLibrary : UserControl
 {
     const double RowWidth = 520, PreviewWidth = 330, PreviewHeight = 52;
 
-    readonly StackPanel _sets = new() { Spacing = 2, Width = 168 };
+    const double SetsWidth = 168, Gap = 12;
+
+    readonly Panel _sets;
     readonly StackPanel _rows = new() { Spacing = 2 };
     readonly string _current;
     readonly HashSet<string> _kept;
+    readonly bool _narrow;
+    readonly double _rowWidth;
     string _set;
 
-    public BrushLibrary(string current, IEnumerable<string> kept)
+    /// <param name="room">The room inside the popover: the library fits its width, and scrolls its brushes within its height.</param>
+    public BrushLibrary(string current, IEnumerable<string> kept, Size room)
     {
         _current = current;
         _kept = [.. kept];
         _set = BrushSet.Find(current)?.Set ?? BrushSet.Writing;
+        _narrow = room.Width < SetsWidth + Gap + RowWidth;
+        _rowWidth = _narrow ? Math.Max(240, room.Width) : RowWidth;
         var title = new TextBlock { Text = "Brushes", Classes = { "title" }, Margin = new Thickness(4, 0, 0, 8) };
-        Content = new StackPanel
+        if (_narrow)
         {
-            Children =
+            // The sets in a row above the brushes; the popover scrolls the whole when it is taller than the room.
+            _sets = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 4, LineSpacing = 4, Margin = new Thickness(0, 0, 0, 8) };
+            Content = new StackPanel { Width = _rowWidth, Children = { title, _sets, _rows } };
+        }
+        else
+        {
+            _sets = new StackPanel { Spacing = 2, Width = SetsWidth };
+            Content = new StackPanel
             {
-                title,
-                new StackPanel
+                Children =
                 {
-                    Orientation = Orientation.Horizontal,
-                    Spacing = 12,
-                    Children = { _sets, new ScrollViewer { Content = _rows, Height = 420, Width = RowWidth, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled } },
+                    title,
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = Gap,
+                        Children =
+                        {
+                            _sets,
+                            new ScrollViewer
+                            {
+                                Content = _rows, Height = Math.Clamp(room.Height - 50, 100, 420), Width = RowWidth,
+                                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+                            },
+                        },
+                    },
                 },
-            },
-        };
+            };
+        }
         BuildSets();
         BuildRows();
     }
@@ -56,16 +83,18 @@ public sealed class BrushLibrary : UserControl
             var button = new Button
             {
                 Classes = { "segment" },
-                HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalAlignment = _narrow ? HorizontalAlignment.Left : HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Content = new DockPanel
-                {
-                    Children =
+                Content = _narrow
+                    ? new TextBlock { Text = set, VerticalAlignment = VerticalAlignment.Center }
+                    : new DockPanel
                     {
-                        new TextBlock { Text = count.ToString(), Classes = { "caps" }, [DockPanel.DockProperty] = Dock.Right, VerticalAlignment = VerticalAlignment.Center },
-                        new TextBlock { Text = set, VerticalAlignment = VerticalAlignment.Center },
+                        Children =
+                        {
+                            new TextBlock { Text = count.ToString(), Classes = { "caps" }, [DockPanel.DockProperty] = Dock.Right, VerticalAlignment = VerticalAlignment.Center },
+                            new TextBlock { Text = set, VerticalAlignment = VerticalAlignment.Center },
+                        },
                     },
-                },
             };
             button.Classes.Set("chosen", set == _set);
             Avalonia.Automation.AutomationProperties.SetName(button, set);
@@ -85,6 +114,44 @@ public sealed class BrushLibrary : UserControl
         double scale = Math.Max(1, TopLevel.GetTopLevel(this)?.RenderScaling ?? 2);
         foreach (BrushInfo brush in BrushSet.Library.Where(b => b.Set == _set))
         {
+            var name = new StackPanel
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Children =
+                {
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal,
+                        Spacing = 6,
+                        Children =
+                        {
+                            new TextBlock { Text = brush.Name, FontWeight = FontWeight.Medium },
+                            new Icon { Shape = "star", Width = 12, Height = 12, IsVisible = _kept.Contains(brush.Id), Foreground = Brushes.Goldenrod },
+                        },
+                    },
+                    new TextBlock { Text = BrushSet.IsOwn(brush.Id) ? "Yours" : brush.About, Classes = { "small" }, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis },
+                },
+            };
+            // On paper, as the stroke will be on the page.
+            Image stroke = Preview(brush, scale);
+            var paper = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(10), Child = stroke };
+            Control content;
+            if (_narrow)
+            {
+                // The stroke under the name, as wide as the card allows (drawn at its usual size, scaled to fit).
+                stroke.Width = Math.Min(PreviewWidth, _rowWidth - 24);
+                stroke.Height = PreviewHeight * stroke.Width / PreviewWidth;
+                stroke.Stretch = Stretch.Uniform;
+                paper.HorizontalAlignment = HorizontalAlignment.Left;
+                paper.Margin = new Thickness(0, 6, 0, 0);
+                content = new StackPanel { Children = { name, paper } };
+            }
+            else
+            {
+                name.Width = RowWidth - PreviewWidth - 40;
+                DockPanel.SetDock(name, Dock.Left);
+                content = new DockPanel { Children = { name, paper } };
+            }
             var row = new Button
             {
                 Classes = { "segment" },
@@ -92,39 +159,7 @@ public sealed class BrushLibrary : UserControl
                 Padding = new Thickness(12, 6),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Content = new DockPanel
-                {
-                    Children =
-                    {
-                        new StackPanel
-                        {
-                            Width = RowWidth - PreviewWidth - 40,
-                            VerticalAlignment = VerticalAlignment.Center,
-                            [DockPanel.DockProperty] = Dock.Left,
-                            Children =
-                            {
-                                new StackPanel
-                                {
-                                    Orientation = Orientation.Horizontal,
-                                    Spacing = 6,
-                                    Children =
-                                    {
-                                        new TextBlock { Text = brush.Name, FontWeight = FontWeight.Medium },
-                                        new Icon { Shape = "star", Width = 12, Height = 12, IsVisible = _kept.Contains(brush.Id), Foreground = Brushes.Goldenrod },
-                                    },
-                                },
-                                new TextBlock { Text = BrushSet.IsOwn(brush.Id) ? "Yours" : brush.About, Classes = { "small" }, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis },
-                            },
-                        },
-                        // On paper, as the stroke will be on the page.
-                        new Border
-                        {
-                            Background = Brushes.White,
-                            CornerRadius = new CornerRadius(10),
-                            Child = Preview(brush, scale),
-                        },
-                    },
-                },
+                Content = content,
             };
             row.Classes.Set("chosen", brush.Id == _current);
             Avalonia.Automation.AutomationProperties.SetName(row, brush.Name);

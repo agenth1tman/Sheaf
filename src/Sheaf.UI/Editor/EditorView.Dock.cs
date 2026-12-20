@@ -753,13 +753,16 @@ public partial class EditorView
 
     /// <summary>
     /// The room inside a popover above the pen case: the editor's width up to the popover's widest (900, in
-    /// Styles.axaml), and from the window's top to above the strip.
+    /// Styles.axaml), and from under the top bar to above the strip (it covered the top bar on a phone).
     /// </summary>
     Size PenRoom()
     {
         const double inside = 16 * 2 + 2, widest = 900; // the popover's padding and edge
         double top = Case.TranslatePoint(default, this) is { } at ? at.Y : Bounds.Height;
-        return new Size(Math.Max(200, Math.Min(widest, Bounds.Width - 24) - inside), Math.Max(200, top + AboveStrip(Case) - 8 - inside));
+        return new Size(Math.Max(200, Math.Min(widest, Bounds.Width - 24) - inside),
+            // A phone on its side has little more than this above the strip: the popover scrolls rather than run
+            // down over the strip and the dock.
+            Math.Max(120, top + AboveStrip(Case) - 8 - inside - DocBar.Bounds.Height));
     }
 
     /// <summary>
@@ -864,8 +867,9 @@ public partial class EditorView
         PenSettings settings = _penPanel;
         // Opened again while the last popover still sinks away: it gives the panel up.
         if (settings.Parent is ScrollViewer held) held.Content = null;
+        settings.Fit(PenRoom().Width);
         settings.Show(_presets[_preset]);
-        var flyout = PenFlyout(settings, Case);
+        var flyout = PenFlyout(settings, PenAnchor);
         flyout.Closed += (_, _) =>
         {
             _penSettings = null;
@@ -876,23 +880,29 @@ public partial class EditorView
         };
         _penSettings = settings;
         _penFlyout = flyout;
-        flyout.ShowAt(Case);
+        flyout.ShowAt(PenAnchor);
     }
 
     PenSettings? _penPanel;
     Flyout? _penFlyout;
 
+    /// <summary>
+    /// What the pen's popovers rise from: the pen case, or on a phone the whole dock, so a popover nearly as wide as
+    /// the screen stands in its middle rather than pushed against one side.
+    /// </summary>
+    Control PenAnchor => _room == WidthClass.Compact ? Dock : Case;
+
     /// <summary>The brush library: picking a brush puts it in the chosen pen's place.</summary>
     void ShowLibrary()
     {
-        var library = new BrushLibrary(KeptPens.BrushOf(_presets[_preset]).Id, [.. _presets.Select(p => KeptPens.BrushOf(p).Id)]);
-        var flyout = PenFlyout(library, Case);
+        var library = new BrushLibrary(KeptPens.BrushOf(_presets[_preset]).Id, [.. _presets.Select(p => KeptPens.BrushOf(p).Id)], PenRoom());
+        var flyout = PenFlyout(library, PenAnchor);
         library.Picked += (_, brush) =>
         {
             flyout.Hide();
             ChangePreset(pen => KeptPens.WithBrush(pen, brush));
         };
-        flyout.ShowAt(Case);
+        flyout.ShowAt(PenAnchor);
     }
 
     /// <summary>
@@ -904,7 +914,7 @@ public partial class EditorView
     {
         PenPreset pen = _presets[_preset];
         var studio = new BrushStudio(KeptPens.BrushOf(pen), pen.Color, PenRoom());
-        var flyout = PenFlyout(studio, Case, scrolls: false);
+        var flyout = PenFlyout(studio, PenAnchor, scrolls: false);
         studio.Closed += (_, _) => flyout.Hide();
         studio.Finished += (_, brush) =>
         {
@@ -924,7 +934,7 @@ public partial class EditorView
             PenPresets.Save(_presets);
             UsePreset(_preset);
         };
-        flyout.ShowAt(Case);
+        flyout.ShowAt(PenAnchor);
     }
 
     // The quick-options strip ----------------------------------------------------------------------------------

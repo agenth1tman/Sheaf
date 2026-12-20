@@ -18,12 +18,14 @@ namespace Sheaf.UI.Editor;
 /// </summary>
 public sealed class PenSettings : UserControl
 {
-    const double Wide = 352;
+    const double Widest = 352;
+    double _wide = Widest;
+    readonly StackPanel _body;
 
     static readonly string[] Kinds = ["fountain", "ball", "fineliner", "pencil", "highlighter", "marker"];
 
     readonly TextBlock _title = new() { Classes = { "title" }, VerticalAlignment = VerticalAlignment.Center };
-    const double PreviewWidth = Wide - 24, PreviewHeight = 66;
+    const double PreviewWidth = Widest - 24, PreviewHeight = 66;
     readonly Image _preview = new() { Height = PreviewHeight, Width = PreviewWidth, Stretch = Stretch.Uniform };
     readonly StackPanel _kinds = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
     readonly StackPanel _widths = new() { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
@@ -53,9 +55,9 @@ public sealed class PenSettings : UserControl
         head.Children.Add(more);
         head.Children.Add(studio);
 
-        Content = new StackPanel
+        Content = _body = new StackPanel
         {
-            Width = Wide,
+            Width = Widest,
             Spacing = 10,
             Children =
             {
@@ -226,6 +228,21 @@ public sealed class PenSettings : UserControl
         _pressureText.Text = $"{Math.Round((pen.Pressure ?? 1) * 100)} %";
     }
 
+    /// <summary>
+    /// Fits the panel to the room inside its popover: as wide as it is meant to be where there's room, narrower on a
+    /// small phone or a narrow window (it was always 352 DIPs, and ran off the screen there).
+    /// </summary>
+    public void Fit(double room)
+    {
+        double wide = Math.Clamp(room, 240, Widest);
+        if (Math.Abs(wide - _wide) < 0.5) return;
+        _wide = wide;
+        _body.Width = wide;
+        _preview.Width = wide - 24;
+        _preview.Height = PreviewHeight * (wide - 24) / PreviewWidth;
+        if (_pen is not null) BuildKinds(KeptPens.BrushOf(_pen).BasedOn, _pen);
+    }
+
     /// <summary>Shows a pen: built the first time, updated in place after.</summary>
     public void Show(PenPreset pen)
     {
@@ -261,7 +278,7 @@ public sealed class PenSettings : UserControl
             var button = new Button
             {
                 Classes = { "segment" },
-                Width = (Wide - 10) / Kinds.Length,
+                Width = (_wide - 10) / Kinds.Length,
                 Padding = new Thickness(0, 4),
                 Content = new StackPanel
                 {
