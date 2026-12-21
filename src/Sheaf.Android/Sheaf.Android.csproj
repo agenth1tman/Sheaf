@@ -8,7 +8,7 @@
     <RootNamespace>Sheaf.Android</RootNamespace>
     <ApplicationId>io.github.agenth1tman.sheaf</ApplicationId>
     <ApplicationTitle>Sheaf</ApplicationTitle>
-    <ApplicationVersion>5</ApplicationVersion>
+    <ApplicationVersion>6</ApplicationVersion>
     <!-- A preview of the next version, beside the WinForms 1.2 releases. -->
     <Version>$(PreviewVersion)</Version>
     <ApplicationDisplayVersion>$(PreviewVersion)</ApplicationDisplayVersion>
@@ -30,9 +30,26 @@
     <UseDefaultPublishRuntimeIdentifier>false</UseDefaultPublishRuntimeIdentifier>
   </PropertyGroup>
 
+  <!-- A measuring build ("-p:SheafMeasure=true", for an emulator, never shipped): the release build as people get
+       it, compiled ahead of time, with the inspector reachable so frames can be timed where a Debug build's can't. -->
+  <PropertyGroup Condition="'$(SheafMeasure)' == 'true'">
+    <DefineConstants>$(DefineConstants);MEASURE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(SheafMeasure)' == 'true'">
+    <!-- The frame probe reaches Avalonia's private parts by name, which trimming would take away. -->
+    <TrimmerRootAssembly Include="Avalonia.Base" RootMode="All" />
+  </ItemGroup>
+
   <ItemGroup>
     <Using Remove="Android.App" />
     <Using Remove="Android.Widget" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- A young generation of 32 MB rather than Mono's 4: every collection of it stops all the app's threads for a
+         moment, and writing or scrolling filled 4 MB every second or so. The pause grows with what survives, not
+         with the size, so they are an eighth as often and no longer. -->
+    <AndroidEnvironment Include="environment.txt" />
   </ItemGroup>
 
   <ItemGroup>

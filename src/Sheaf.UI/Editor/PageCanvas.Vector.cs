@@ -59,24 +59,15 @@ public sealed partial class PageCanvas
     // Hold to snap -----------------------------------------------------------------------------------------
 
     readonly StrokeHold _hold = new();
-    DispatcherTimer? _holdTimerField;
+    RestTimer? _holdTimerField;
     bool _snapped;
     // The stroke as it was before it snapped, and where the pen was held: moving on from there takes the snap back.
     PageObject? _beforeSnap;
     Point _heldAt;
 
-    DispatcherTimer _holdTimer
-    {
-        get
-        {
-            if (_holdTimerField is null)
-            {
-                _holdTimerField = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(StrokeHold.Milliseconds) };
-                _holdTimerField.Tick += (_, _) => SnapHeldStroke();
-            }
-            return _holdTimerField;
-        }
-    }
+    // Put off at every move of the pen that isn't a tremble, a hundred and more times a second: a rest timer, which
+    // such a touch costs nothing.
+    RestTimer _holdTimer => _holdTimerField ??= new RestTimer(TimeSpan.FromMilliseconds(StrokeHold.Milliseconds), SnapHeldStroke);
 
     void StartHold(Point at)
     {
@@ -85,8 +76,7 @@ public sealed partial class PageCanvas
         if (Tool != EditTool.Draw) return;
         _heldAt = at;
         _hold.Start(at.X, at.Y);
-        _holdTimer.Stop();
-        _holdTimer.Start();
+        _holdTimer.Touch();
     }
 
     /// <summary>The pen moved on: the wait to snap starts again, unless it only trembled.</summary>
@@ -94,8 +84,7 @@ public sealed partial class PageCanvas
     {
         if (Tool != EditTool.Draw || !_hold.Moved(at.X, at.Y)) return;
         _heldAt = at;
-        _holdTimer.Stop();
-        _holdTimer.Start();
+        _holdTimer.Touch();
     }
 
     /// <summary>A pen stroke held still: if it looks like a shape, it becomes that shape, in the same pen.</summary>
@@ -106,6 +95,8 @@ public sealed partial class PageCanvas
         _beforeSnap = _live;
         _live = shape;
         _snapped = true;
+        // The shape is drawn by the canvas, as shapes being drawn are.
+        Ink?.Clear();
         InvalidateVisual();
     }
 

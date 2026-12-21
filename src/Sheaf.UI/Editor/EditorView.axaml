@@ -276,6 +276,8 @@
     <Panel Grid.Row="1">
       <Panel>
       <e:PageCanvas x:Name="Canvas" />
+      <!-- The stroke being written, over the pages: only its own box is drawn again as the pen moves. -->
+      <e:InkOverlay x:Name="Ink" />
       <!-- The canvas draws and scrolls the pages itself; these show where the view is and can be dragged. -->
       <ScrollBar x:Name="PageScrollY" Orientation="Vertical" HorizontalAlignment="Right" AllowAutoHide="False" IsVisible="False" />
       <ScrollBar x:Name="PageScrollX" Orientation="Horizontal" VerticalAlignment="Bottom" AllowAutoHide="False" IsVisible="False" Margin="0,0,10,0" />
@@ -417,6 +419,8 @@
           </Button>
         </StackPanel>
       </Border>
+      <!-- A phone's sheet for the pen's settings, the brushes and Brush Studio, over the dock. -->
+      <e:DockSheet x:Name="PenSheet" />
       </Panel>
     </Panel>
 

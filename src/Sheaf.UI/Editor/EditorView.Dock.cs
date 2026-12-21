@@ -85,7 +85,7 @@ public partial class EditorView
     ulong _pillLastTime;
     bool _pillDragging;
     // The finger held still while dragging: the pill's stretch draws back in.
-    readonly Avalonia.Threading.DispatcherTimer _pillRest = new() { Interval = TimeSpan.FromMilliseconds(70) };
+    RestTimer? _pillRest;
 
     /// <summary>The strip's options that are one choice among several (a tool's modes), in order along the strip.</summary>
     List<(Button Button, Rect Rect)> Choices() => _stripKind is not ("select" or "eraser" or "mark" or "check") ? [] :
@@ -100,12 +100,11 @@ public partial class EditorView
     /// </summary>
     void LetStripPillDrag()
     {
-        _pillRest.Tick += (_, _) =>
+        _pillRest = new RestTimer(TimeSpan.FromMilliseconds(70), () =>
         {
-            _pillRest.Stop();
             _pillSpeed = 0;
             StripPill.Rest();
-        };
+        });
         QuickItems.AddHandler(PointerPressedEvent, (_, e) =>
         {
             _pillFrom = null;
@@ -134,8 +133,7 @@ public partial class EditorView
             }
             if (Along(at.X - _pillGrab) is { } rect) StripPill.DragTo(rect, _pillSpeed);
             LightUnder(at.X - _pillGrab);
-            _pillRest.Stop();
-            _pillRest.Start();
+            _pillRest.Touch();
         }, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
         QuickItems.AddHandler(PointerReleasedEvent, (_, e) =>
         {
@@ -714,7 +712,7 @@ public partial class EditorView
 
     void KeepPensNow()
     {
-        if (!_penKeeping.IsEnabled) return;
+        if (!_penKeeping.IsWaiting) return;
         _penKeeping.Stop();
         PenPresets.Save(_presets);
         UsePreset(_preset);
@@ -820,8 +818,7 @@ public partial class EditorView
         const double inside = 16 * 2 + 2, widest = 900; // the popover's padding and edge
         double top = Case.TranslatePoint(default, this) is { } at ? at.Y : Bounds.Height;
         // A phone's sheet: the screen's width less a small margin, and all the height under the top bar.
-        if (_room == WidthClass.Compact)
-            return new Size(Math.Max(200, Bounds.Width - 16 - inside), Math.Max(160, Bounds.Height - DocBar.Bounds.Height - 16 - inside));
+        if (_room == WidthClass.Compact) return DockSheet.RoomIn(Canvas.Bounds.Size, DocBar.Bounds.Height);
         return new Size(Math.Max(200, Math.Min(widest, Bounds.Width - 24) - inside),
             // A phone on its side has little more than this above the strip: the popover scrolls rather than run
             // down over the strip and the dock.
@@ -841,11 +838,110 @@ public partial class EditorView
     }
 
     /// <summary>The chosen pen's settings, in place above it in the case.</summary>
-    void ShowPenSettings(int slot)
+    /// <param name="use">Whether the pen is taken in hand first (not when only coming back to it from its brushes).</param>
+    void ShowPenSettings(int slot, bool use = true)
     {
-        UsePreset(slot);
-        // One panel, made the first time and kept: made afresh at every opening, its controls were built and templated
-        // again in the frame the popover appeared, which held its rise up.
+        if (use || slot != _preset) UsePreset(slot);
+        PenSettings settings = PenPanel();
+        if (_room == WidthClass.Compact)
+        {
+            // On a phone a sheet of the editor's own, which keeps the panel styled and laid out between openings.
+            PenSheet.TopClear = DocBar.Bounds.Height;
+            settings.Fit(PenRoom().Width, phone: true);
+            settings.Show(_presets[_preset]);
+            _penSettings = settings;
+            PenSheet.Show(PenWrap(settings));
+            // The brushes are made ready behind it for More Brushes, once it has risen.
+            if (_library is null)
+                Avalonia.Threading.DispatcherTimer.RunOnce(() => Avalonia.Threading.Dispatcher.UIThread.Post(KeepLibrary, Avalonia.Threading.DispatcherPriority.ApplicationIdle), TimeSpan.FromMilliseconds(700));
+            return;
+        }
+        // Opened again while the last popover still sinks away: it gives the panel up.
+        if (settings.Parent is ScrollViewer held) held.Content = null;
+        settings.Fit(PenRoom().Width, _room == WidthClass.Compact);
+        settings.Show(_presets[_preset]);
+        var flyout = PenFlyout(settings, PenAnchor);
+        flyout.Closed += (_, _) =>
+        {
+            _penSettings = null;
+            if (_penFlyout == flyout) _penFlyout = null;
+            // Let the panel go from this popover, so the next one can hold it.
+            if (flyout.Content is ScrollViewer wrap) wrap.Content = null;
+            flyout.Content = null;
+        };
+        _penSettings = settings;
+        _penFlyout = flyout;
+        flyout.ShowAt(PenAnchor);
+    }
+
+    // The pen's settings as a phone's sheet keeps them: in a scroller of their own.
+    ScrollViewer? _penWrap;
+
+    ScrollViewer PenWrap(PenSettings settings)
+    {
+        if (_penWrap is null)
+        {
+            _penWrap = new ScrollViewer { HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, AllowAutoHide = true };
+            // Solid, as the sheet is: the brushes are made ready under it while it shows.
+            _penWrap.Bind(ScrollViewer.BackgroundProperty, this.GetResourceObservable("GlassSheet"));
+        }
+        if (!ReferenceEquals(_penWrap.Content, settings))
+        {
+            if (settings.Parent is ScrollViewer held) held.Content = null;
+            _penWrap.Content = settings;
+        }
+        return _penWrap;
+    }
+
+    /// <summary>
+    /// On a phone, puts the pen's settings into their sheet ahead of the first tap (styled, templated, laid out, the
+    /// pen's preview drawn), at a quiet moment after the editor shows: the first opening then costs what any other does.
+    /// </summary>
+    /// <remarks>In three steps with room for input between them: all at once it held the screen a quarter of a second.</remarks>
+    void KeepPenSheet() => KeepPenSheet(0);
+
+    void KeepPenSheet(int step)
+    {
+        if (_room != WidthClass.Compact || _closed || Canvas.Bounds.Width <= 0 || PenSheet.IsOpen || _presets.Count == 0) return;
+        void Next(int then, double seconds = 0)
+        {
+            void Post() => Avalonia.Threading.Dispatcher.UIThread.Post(() => KeepPenSheet(then), Avalonia.Threading.DispatcherPriority.ApplicationIdle);
+            if (seconds > 0) Avalonia.Threading.DispatcherTimer.RunOnce(Post, TimeSpan.FromSeconds(seconds));
+            else Post();
+        }
+        if (Canvas.IsInteracting)
+        {
+            Next(step, 2);
+            return;
+        }
+        PenSettings settings = PenPanel();
+        if (settings.Parent is ScrollViewer held && held != _penWrap) return;
+        if (step == 0)
+        {
+            // The panel as it is made (its sliders and headings), under the page.
+            if (_penWrap is { Parent: not null }) return;
+            settings.Fit(PenRoom().Width, phone: true);
+            PenSheet.TopClear = DocBar.Bounds.Height;
+            PenSheet.Keep(PenWrap(settings));
+            Next(1);
+        }
+        else if (step == 1)
+        {
+            // Then the pen's own parts: its kinds, widths and colours.
+            settings.Show(_presets[Math.Clamp(_preset, 0, _presets.Count - 1)]);
+            Next(2, 0.3);
+        }
+        else PenSheet.Rest();
+    }
+
+    /// <summary>The pen's sheet is made ready a moment from now (the editor has just shown, or a document just opened in it).</summary>
+    void KeepPenSheetSoon() =>
+        Avalonia.Threading.DispatcherTimer.RunOnce(() => Avalonia.Threading.Dispatcher.UIThread.Post(KeepPenSheet, Avalonia.Threading.DispatcherPriority.ApplicationIdle), TimeSpan.FromMilliseconds(1500));
+
+    /// <summary>One panel, made the first time and kept: made afresh at every opening, its controls were built and
+    /// templated again in the frame the popover appeared, which held its rise up.</summary>
+    PenSettings PenPanel()
+    {
         if (_penPanel is null)
         {
             var made = new PenSettings();
@@ -865,26 +961,14 @@ public partial class EditorView
                 _penFlyout?.Hide();
                 ShowStudio();
             };
-            made.CloseRequested += (_, _) => _penFlyout?.Hide();
+            made.CloseRequested += (_, _) =>
+            {
+                _penFlyout?.Hide();
+                PenSheet.Close();
+            };
             _penPanel = made;
         }
-        PenSettings settings = _penPanel;
-        // Opened again while the last popover still sinks away: it gives the panel up.
-        if (settings.Parent is ScrollViewer held) held.Content = null;
-        settings.Fit(PenRoom().Width, _room == WidthClass.Compact);
-        settings.Show(_presets[_preset]);
-        var flyout = PenFlyout(settings, PenAnchor);
-        flyout.Closed += (_, _) =>
-        {
-            _penSettings = null;
-            if (_penFlyout == flyout) _penFlyout = null;
-            // Let the panel go from this popover, so the next one can hold it.
-            if (flyout.Content is ScrollViewer wrap) wrap.Content = null;
-            flyout.Content = null;
-        };
-        _penSettings = settings;
-        _penFlyout = flyout;
-        flyout.ShowAt(PenAnchor);
+        return _penPanel;
     }
 
     PenSettings? _penPanel;
@@ -900,6 +984,16 @@ public partial class EditorView
     void ShowLibrary()
     {
         bool phone = _room == WidthClass.Compact;
+        if (phone)
+        {
+            // In the pen's sheet, kept there between openings as the pen's settings are.
+            KeepLibrary();
+            if (_library is null) return;
+            _penSettings = null;
+            PenSheet.TopClear = DocBar.Bounds.Height;
+            PenSheet.Show(_library);
+            return;
+        }
         var library = new BrushLibrary(KeptPens.BrushOf(_presets[_preset]).Id, [.. _presets.Select(p => KeptPens.BrushOf(p).Id)], PenRoom(), phone);
         // A phone's library keeps its heading and sets in place and scrolls its brushes itself.
         var flyout = PenFlyout(library, PenAnchor, scrolls: !phone);
@@ -925,18 +1019,25 @@ public partial class EditorView
     {
         PenPreset pen = _presets[_preset];
         var studio = new BrushStudio(KeptPens.BrushOf(pen), pen.Color, PenRoom());
-        var flyout = PenFlyout(studio, PenAnchor, scrolls: false);
-        studio.Closed += (_, _) => flyout.Hide();
+        // On a phone in the pen's sheet (made for this brush, so not kept there); elsewhere a popover.
+        bool phone = _room == WidthClass.Compact;
+        Flyout? flyout = phone ? null : PenFlyout(studio, PenAnchor, scrolls: false);
+        void Hide()
+        {
+            flyout?.Hide();
+            if (phone) PenSheet.Close();
+        }
+        studio.Closed += (_, _) => Hide();
         studio.Finished += (_, brush) =>
         {
-            flyout.Hide();
+            Hide();
             List<OwnBrush> own = [.. OwnBrushes.Load().Where(b => b.Id != brush.Id), brush];
             OwnBrushes.Save(own);
             ChangePreset(p => KeptPens.WithBrush(p, brush.ToInfo()));
         };
         studio.Deleted += (_, id) =>
         {
-            flyout.Hide();
+            Hide();
             OwnBrush? gone = OwnBrushes.Load().FirstOrDefault(b => b.Id == id);
             OwnBrushes.Save([.. OwnBrushes.Load().Where(b => b.Id != id)]);
             BrushInfo back = BrushSet.BuiltIn(gone?.BasedOn) ?? BrushSet.ForKind(_presets[_preset].Kind);
@@ -945,7 +1046,44 @@ public partial class EditorView
             PenPresets.Save(_presets);
             UsePreset(_preset);
         };
-        flyout.ShowAt(PenAnchor);
+        if (flyout is not null) flyout.ShowAt(PenAnchor);
+        else
+        {
+            _penSettings = null;
+            PenSheet.TopClear = DocBar.Bounds.Height;
+            PenSheet.Show(studio, keep: false);
+        }
+    }
+
+    // A phone's brushes, kept in the pen's sheet, and the room they were made for.
+    BrushLibrary? _library;
+    Size _libraryRoom;
+
+    /// <summary>Makes a phone's brushes (or marks the ones kept for the pen in hand) and keeps them in the pen's sheet.</summary>
+    void KeepLibrary()
+    {
+        if (_room != WidthClass.Compact || _closed || Canvas.Bounds.Width <= 0 || _presets.Count == 0) return;
+        Size room = PenRoom();
+        string current = KeptPens.BrushOf(_presets[_preset]).Id;
+        string[] kept = [.. _presets.Select(p => KeptPens.BrushOf(p).Id)];
+        if (_library is not null && _libraryRoom == room)
+        {
+            // Not under the finger: only while something else shows.
+            if (PenSheet.Showing != _library) _library.Show(current, kept);
+            return;
+        }
+        if (_library is not null) PenSheet.Drop(_library);
+        var library = new BrushLibrary(current, kept, room, phone: true);
+        library.BackRequested += (_, _) => ShowPenSettings(_preset, use: false);
+        library.Picked += (_, brush) =>
+        {
+            PenSheet.Close();
+            ChangePreset(pen => KeptPens.WithBrush(pen, brush));
+        };
+        (_library, _libraryRoom) = (library, room);
+        // Made ready under the pen's settings (or under the page), its rows a few at a time; then hidden.
+        library.Made += (_, _) => Avalonia.Threading.DispatcherTimer.RunOnce(PenSheet.Rest, TimeSpan.FromMilliseconds(200));
+        PenSheet.Keep(library);
     }
 
     // The quick-options strip ----------------------------------------------------------------------------------

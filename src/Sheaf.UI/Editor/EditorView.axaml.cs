@@ -24,7 +24,8 @@ public partial class EditorView : UserControl
     readonly string _workFolder = AppPaths.NewWorkFolder();
     readonly EditHistory _versions = new();
     readonly AutosaveSchedule _autosaveSchedule = new();
-    readonly DispatcherTimer _autosave = new() { Interval = TimeSpan.FromSeconds(3) };
+    // Put off at every change (a stroke is two): rest timers, as a timer stopped and started each time costs on Android.
+    readonly RestTimer _autosave;
     readonly ToolStyles _styles = new(PageDrawing.TextWidth);
     List<PenPreset> _presets = PenPresets.Load();
     int _preset;
@@ -41,6 +42,14 @@ public partial class EditorView : UserControl
         PageScrollY.ValueChanged += (_, e) => { if (!_showingScroll) Canvas.ScrollTo(Canvas.OffsetX, e.NewValue); };
         PageScrollX.ValueChanged += (_, e) => { if (!_showingScroll) Canvas.ScrollTo(e.NewValue, Canvas.OffsetY); };
         Canvas.ToolStyles = _styles;
+        PenSheet.Closed += (_, _) =>
+        {
+            _penSettings = null;
+            Canvas.Focus();
+        };
+        // A phone's pen sheet is made ready a moment after the editor shows, while nothing else is going on.
+        Loaded += (_, _) => KeepPenSheetSoon();
+        Canvas.Ink = Ink;
         Strip.Follow(Canvas);
         Canvas.PenOnly = App.Settings.PenOnly;
         Canvas.PenSeen = App.Settings.PenSeen;
@@ -69,10 +78,11 @@ public partial class EditorView : UserControl
         // Two fingers tapped together undo, three redo, as in notebook apps.
         Canvas.UndoRequested += (_, _) => Undo();
         Canvas.RedoRequested += (_, _) => Redo();
-        _autosave.Tick += async (_, _) => await AutosaveAsync();
-        _penKeeping.Tick += (_, _) => KeepPensNow();
-        _reading.Tick += async (_, _) => await ReadHandwritingAsync();
-        _tidying.Tick += (_, _) => TidyAsYouWrite();
+        _autosave = new RestTimer(TimeSpan.FromSeconds(3), () => _ = AutosaveAsync());
+        _penKeeping = new RestTimer(TimeSpan.FromMilliseconds(250), KeepPensNow);
+        _reading = new RestTimer(TimeSpan.FromSeconds(4), () => _ = ReadHandwritingAsync());
+        _tidying = new RestTimer(TimeSpan.FromMilliseconds(1200), () => _ = TidyAsYouWriteAsync());
+        _styleRest = new RestTimer(TimeSpan.FromMilliseconds(150), StyleRested);
 
         BackButton.Click += async (_, _) => await CloseAsync();
         DocBar.SizeChanged += (_, e) => { if (e.WidthChanged) FitDocBar(); };
@@ -230,7 +240,6 @@ public partial class EditorView : UserControl
             else Canvas.Focus();
         };
         StyleBox.Edited += (_, edit) => ApplyStyle(edit);
-        _styleRest.Tick += (_, _) => StyleRested();
         StyleBox.CropRequested += async (_, _) => await CropPictureAsync();
         TextLook.Changed += OnTextLookChanged;
         // The button opens the bar and, tapped again, closes it; Ctrl+F only ever opens it (and puts the cursor in it).
@@ -304,6 +313,8 @@ public partial class EditorView : UserControl
         Crop.Fit(width);
         // On a phone the sheet would cover the page, so it waits to be asked for; wider, the panel is as it was left.
         if (changed && width == WidthClass.Compact) _sheetOpen = false;
+        if (changed) PenSheet.Close();
+        if (width == WidthClass.Compact) KeepPenSheetSoon();
         // The page strip opens by itself only where there is room beside the page; the Pages button opens it anywhere.
         if (changed) ShowStrip(width == WidthClass.Expanded, byHand: false);
         Case.Folded = width == WidthClass.Compact;
@@ -600,17 +611,13 @@ public partial class EditorView : UserControl
         }
     }
 
-    readonly DispatcherTimer _penKeeping = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    readonly RestTimer _penKeeping;
 
     /// <summary>
     /// A slider drag changes the pen up to once a frame: the pen in hand changes at once, but saving the pens and
     /// redrawing their buttons wait until the slider rests, so the drag stays smooth.
     /// </summary>
-    void KeepPensSoon()
-    {
-        _penKeeping.Stop();
-        _penKeeping.Start();
-    }
+    void KeepPensSoon() => _penKeeping.Touch();
 
     /// <summary>
     /// Changes what is chosen, as one undo step; changes with the same <paramref name="session"/> (one drag of a
@@ -922,13 +929,9 @@ public partial class EditorView : UserControl
     // A slider dragged (or − and + pressed in quick succession) changes the style up to once a frame. Rebuilding the
     // strip, the pen case and the panel each time took 6 to 27 ms a step (measured), so the drag lagged: only what it
     // changes changes then, and the rest catches up once it rests.
-    readonly DispatcherTimer _styleRest = new() { Interval = TimeSpan.FromMilliseconds(150) };
+    readonly RestTimer _styleRest;
 
-    void StyleRestSoon()
-    {
-        _styleRest.Stop();
-        _styleRest.Start();
-    }
+    void StyleRestSoon() => _styleRest.Touch();
 
     void StyleRested()
     {
@@ -1225,22 +1228,10 @@ public partial class EditorView : UserControl
         RedoButton.IsEnabled = ready && _versions.CanRedo && !_saving;
         SaveButton.IsEnabled = ready && !_saving;
         SaveButton.Content = _saving ? "Saving…" : (Autosaves || (_isImage && _imageFile is not null) || (_pdfFile is not null && !_untitledPdf)) && !_versions.IsDirty ? "Saved" : "Save";
-        if (ready && Core.Notes.HandwritingReader.Available)
-        {
-            _reading.Stop();
-            _reading.Start();
-        }
-        if (ready && App.Settings.TidyAsYouWrite && _handwriting.HasUntidied(_document!))
-        {
-            _tidying.Stop();
-            _tidying.Start();
-        }
-        if (_autosaveSchedule.Delay(_versions.IsDirty, Autosaves && !_saving && ready, _autosave.IsEnabled, Environment.TickCount64) is { } delay)
-        {
-            _autosave.Interval = TimeSpan.FromMilliseconds(delay);
-            _autosave.Stop();
-            _autosave.Start();
-        }
+        if (ready && Core.Notes.HandwritingReader.Available) _reading.Touch();
+        if (ready && App.Settings.TidyAsYouWrite && _handwriting.HasUntidied(_document!)) _tidying.Touch();
+        if (_autosaveSchedule.Delay(_versions.IsDirty, Autosaves && !_saving && ready, _autosave.IsWaiting, Environment.TickCount64) is { } delay)
+            _autosave.Touch(TimeSpan.FromMilliseconds(delay));
     }
 
     void ShowZoom()
@@ -1255,8 +1246,7 @@ public partial class EditorView : UserControl
 
     // Made afresh, on the worker reading it, for each document opened.
     HandwritingWork _handwriting = new();
-    readonly DispatcherTimer _reading = new() { Interval = TimeSpan.FromSeconds(4) };
-    readonly DispatcherTimer _tidying = new() { Interval = TimeSpan.FromMilliseconds(1200) };
+    readonly RestTimer _reading, _tidying;
     bool _readingNow;
 
     /// <summary>
@@ -1265,11 +1255,10 @@ public partial class EditorView : UserControl
     /// </summary>
     async Task ReadHandwritingAsync()
     {
-        _reading.Stop();
         if (_readingNow || _document is not { } document) return;
         if (Canvas.IsInteracting)
         {
-            _reading.Start();
+            _reading.Touch();
             return;
         }
         _readingNow = true;
@@ -1289,23 +1278,46 @@ public partial class EditorView : UserControl
     /// Tidying as you write: a moment after the pen lifts, what was written since is lined up with what's already on
     /// its line. Its own undo step, so undo gives the writing back as it was.
     /// </summary>
-    void TidyAsYouWrite()
+    /// <remarks>
+    /// The lining up is worked out on a worker from copies of the page's writing, and put on the page only if the
+    /// pen hasn't come back meanwhile: worked out here, a full page held the screen for 50 to 140 ms just as the next
+    /// word was being written.
+    /// </remarks>
+    async Task TidyAsYouWriteAsync()
     {
-        _tidying.Stop();
-        if (!App.Settings.TidyAsYouWrite || _document is not { } document) return;
+        if (_tidyingNow || !App.Settings.TidyAsYouWrite || _document is not { } document) return;
         if (Canvas.IsInteracting)
         {
-            _tidying.Start();
+            _tidying.Touch();
             return;
         }
-        var pages = _handwriting.UntidiedPages(document);
-        if (pages.Count == 0) return;
+        List<HandwritingWork.TidyPlan> plans = [.. _handwriting.UntidiedPages(document).Select(_handwriting.StartTidy).OfType<HandwritingWork.TidyPlan>()];
+        if (plans.Count == 0) return;
+        HandwritingWork handwriting = _handwriting;
+        _tidyingNow = true;
+        try { await Task.Run(() => plans.ForEach(plan => plan.Work())); }
+        catch (Exception ex)
+        {
+            ActivityLog.Error("tidying handwriting", ex);
+            return;
+        }
+        finally { _tidyingNow = false; }
+        if (_closed || _document != document || _handwriting != handwriting) return;
+        // Written on again meanwhile (or the strokes moved, rubbed out or undone): once the pen next rests.
+        List<HandwritingWork.TidyPlan> fit = [.. plans.Where(plan => document.Pages.Contains(plan.Of) && HandwritingWork.StillFits(plan))];
+        if (Canvas.IsInteracting || fit.Count < plans.Count) _tidying.Touch();
+        if (Canvas.IsInteracting || fit.Count == 0) return;
         // Only the pages tidied are copied for undo (copying a whole dense notebook took about 40 ms).
-        _versions.Push(document, [.. pages.Select(page => document.Pages.IndexOf(page))]);
-        _handwriting.TidyFresh(pages);
-        foreach (PageEntry page in pages) Canvas.PageChanged(document.Pages.IndexOf(page));
+        _versions.Push(document, [.. fit.Select(plan => document.Pages.IndexOf(plan.Of))]);
+        foreach (HandwritingWork.TidyPlan plan in fit)
+        {
+            handwriting.FinishTidy(plan);
+            Canvas.PageChanged(document.Pages.IndexOf(plan.Of));
+        }
         UpdateState();
     }
+
+    bool _tidyingNow;
 
     // Finding ----------------------------------------------------------------------------------------------
 
@@ -1431,6 +1443,12 @@ public partial class EditorView : UserControl
     public bool PutAwayOne()
     {
         if (Crop.IsOpen) Crop.Cancel();
+        // A phone's pen sheet: from the brushes or Brush Studio back to the pen, from the pen back to the page.
+        else if (PenSheet.IsOpen)
+        {
+            if (PenSheet.Showing == _penWrap) PenSheet.Close();
+            else ShowPenSettings(_preset, use: false);
+        }
         else if (_fieldEditing is not null) EndFieldEditing(keep: true);
         else if (_symbolsOpen is not null) _symbolsOpen.Hide();
         else if (_typing is not null) HideTextEditor();

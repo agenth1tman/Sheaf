@@ -46,9 +46,9 @@ public sealed class MainActivity : AvaloniaMainActivity
         base.OnCreate(savedInstanceState);
         PlatformServices.Haptics = new AndroidHaptics(this);
         UseFastestScreenRate();
-#if DEBUG
-        // Debug builds only: "adb shell am start -n …/.MainActivity --ei inspect 17890" starts the inspector, reached
-        // from the PC with "adb forward tcp:17890 tcp:17890".
+#if DEBUG || MEASURE
+        // Debug and measuring builds only: "adb shell am start -n …/.MainActivity --ei inspect 17890" starts the
+        // inspector, reached from the PC with "adb forward tcp:17890 tcp:17890".
         int port = Intent?.GetIntExtra("inspect", 0) ?? 0;
         if (port > 0) Sheaf.UI.Inspect.Inspector.Start(port);
 #endif

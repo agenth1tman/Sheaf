@@ -1,0 +1,2 @@
+# Mono's collector on Android (see Sheaf.Android.csproj).
+MONO_GC_PARAMS=major=marksweep-conc,nursery-size=32m

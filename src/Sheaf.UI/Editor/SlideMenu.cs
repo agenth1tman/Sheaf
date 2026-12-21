@@ -15,9 +15,10 @@ namespace Sheaf.UI.Editor;
 /// tap on Back mid-way turns it round with the speed it has. With reduced motion the levels only fade.
 /// </summary>
 /// <remarks>
-/// Every level is built and kept as a child from the start, so the menu is as wide as its widest level and never
-/// changes width while it slides. The height is the one thing laid out per frame: a menu is a few rows, and the
-/// popup has to grow with it.
+/// A level is built when it is first slid to, and kept. (All built from the start, the More menu's sixty rows held a
+/// phone's screen for most of a second before it opened.) So that it doesn't change width as deeper levels come,
+/// the menu is from the start as wide as its widest row will be, worked out from the rows' names. The height is the
+/// one thing laid out per frame: a menu is a few rows, and the popup has to grow with it.
 /// </remarks>
 sealed class SlideMenu : Panel
 {
@@ -73,6 +74,9 @@ sealed class SlideMenu : Panel
     }
 
     readonly Dictionary<IReadOnlyList<MenuChoice>, StackPanel> _levels = [];
+    readonly IReadOnlyList<MenuChoice> _items;
+    // The widest name among the top level's rows and among every level's, once measured (see WidestRow).
+    double _widestRow = -1;
     readonly List<StackPanel> _open = [];
     readonly SpringMotion _slide;
     // Levels slid past on the way back, taken off the stack once the slide has settled there.
@@ -83,6 +87,7 @@ sealed class SlideMenu : Panel
         ClipToBounds = true;
         MinWidth = 220;
         _slide = new SpringMotion(this, MotionTokens.Settle, _ => Place());
+        _items = items;
         _open.Add(Level(items, null));
         Place();
     }
@@ -118,11 +123,7 @@ sealed class SlideMenu : Panel
                 level.Children.Add(Line());
                 continue;
             }
-            if (choice.Sub is { } sub)
-            {
-                StackPanel inner = Level(sub, choice.Name);
-                level.Children.Add(Row(choice.Name, choice.Icon, false, true, () => Open(inner)));
-            }
+            if (choice.Sub is { } sub) level.Children.Add(Row(choice.Name, choice.Icon, false, true, () => Open(Level(sub, choice.Name))));
             else if (choice.Act is { } act)
             {
                 Button row = Row(choice.Name, choice.Icon, choice.Chosen, false, () => Chose?.Invoke(this, act));
@@ -133,6 +134,8 @@ sealed class SlideMenu : Panel
             else level.Children.Add(new TextBlock { Text = choice.Name, Classes = { "small", "secondary" }, TextWrapping = TextWrapping.Wrap, MaxWidth = 300, Margin = new Thickness(12, 10) });
         }
         _levels[items] = level;
+        // Out of sight until the slide places it (a level built as it is opened would show for a frame where it was made).
+        if (from is not null) level.Opacity = 0;
         Children.Add(level);
         return level;
     }
@@ -216,7 +219,34 @@ sealed class SlideMenu : Panel
             level.Measure(new Size(availableSize.Width, double.PositiveInfinity));
             width = Math.Max(width, level.DesiredSize.Width);
         }
-        return new Size(Math.Max(width, MinWidth), SlidHeight());
+        return new Size(Math.Min(Math.Max(Math.Max(width, MinWidth), WidestRow()), availableSize.Width), SlidHeight());
+    }
+
+    /// <summary>
+    /// How wide the widest row of any level will be: the top level's width as built, more by as much as the longest
+    /// name below is longer than the top level's longest.
+    /// </summary>
+    double WidestRow()
+    {
+        if (_widestRow >= 0) return _widestRow;
+        if (_open.Count == 0 || _open[0].DesiredSize.Width <= 0) return 0;
+        var face = new Typeface(Avalonia.Controls.Documents.TextElement.GetFontFamily(this));
+        double size = Avalonia.Controls.Documents.TextElement.GetFontSize(this);
+        double Longest(IReadOnlyList<MenuChoice> items, bool deep)
+        {
+            double longest = 0;
+            foreach (MenuChoice choice in items)
+            {
+                if (choice.Name == "-") continue;
+                // A row that only says something wraps (see Level); the rest are one line.
+                if (choice.Sub is not null || choice.Act is not null)
+                    longest = Math.Max(longest, new Avalonia.Media.TextFormatting.TextLayout(choice.Name, face, size, null).Width);
+                if (deep && choice.Sub is { } sub) longest = Math.Max(longest, Longest(sub, true));
+            }
+            return longest;
+        }
+        double top = Longest(_items, false), all = Math.Max(Longest(_items, true), new Avalonia.Media.TextFormatting.TextLayout("Back", face, size, null).Width);
+        return _widestRow = _open[0].DesiredSize.Width + Math.Max(0, all - top);
     }
 
     /// <summary>Between two levels' heights as the slide goes from one to the other.</summary>

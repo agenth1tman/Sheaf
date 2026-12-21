@@ -606,6 +606,8 @@ public sealed partial class PageCanvas : Control
                 placed.Add(new PlacedPicture(kept.Picture, PageToCanvas(i), new SKRect((float)shown.Left, (float)shown.Top, (float)shown.Right, (float)shown.Bottom), kept.Before, entry, entry.Objects.Count > HeavyObjects));
             }
         PlacedPicture? live = null;
+        // A stroke being written is drawn apart, over the pages (see ShowInk).
+        bool apart = InkApart && Ink!.IsShowing;
         // What is being drawn, the path the Path Pen is placing, or what is being moved, drawn over the pages.
         PageObject? drawn = _live ?? _penPreview;
         // Objects gliding to new places (handwriting tidied), drawn over the page that leaves them out meanwhile.
@@ -632,7 +634,7 @@ public sealed partial class PageCanvas : Control
                     // A stroke being written: a chunked pen goes through its layer (see Wet), any other is drawn
                     // afresh; a shape, or anything changing shape as it moves, draws whole.
                     bool writing = _gesture == Gesture.Writing && !_snapped;
-                    SKPicture? picture = writing && _wet is { Chunked: true } ? null
+                    SKPicture? picture = writing && (apart || _wet is { Chunked: true }) ? null
                         : (writing ? WetPicture(entry) : null) ?? PageDrawing.RecordLive(items, new SKRect(-entry.Width, -entry.Height, entry.Width * 2, entry.Height * 2));
                     if (picture is not null) live = new PlacedPicture(picture, PageToCanvas(page), SKRect.Empty);
                 }
@@ -640,7 +642,7 @@ public sealed partial class PageCanvas : Control
         }
         live ??= MarkingPicture();
         (int, long)? inkInput = null;
-        if (_gesture == Gesture.Writing && InkTiming.Enabled)
+        if (_gesture == Gesture.Writing && !apart && InkTiming.Enabled)
         {
             inkInput = (_strokeNumber, _inputArrived);
             _inputArrived = 0;
@@ -653,7 +655,7 @@ public sealed partial class PageCanvas : Control
             InkTiming.PageUi(InkTiming.Since(started) + _moveWork);
             _moveWork = 0;
         }
-        context.Custom(new PagesDrawing(new Rect(Bounds.Size), background, placed, live, Wet(), inkInput, _raster, timed: true, liveAsPixels));
+        context.Custom(new PagesDrawing(new Rect(Bounds.Size), background, placed, live, apart ? null : Wet(), inkInput, _raster, timed: true, liveAsPixels));
         DrawNextSheet(context);
         DrawFound(context);
         DrawFieldTints(context);
@@ -1155,7 +1157,7 @@ public sealed partial class PageCanvas : Control
                 _builder?.Add(s.X, s.Y, s.Pressure, s.Time);
                 SyncInk();
                 HoldMoved(position);
-                InvalidateVisual();
+                ShowInk();
                 break;
             case Gesture.PenHandle:
                 PullPenHandle(position, shift);
@@ -1399,7 +1401,75 @@ public sealed partial class PageCanvas : Control
         _last = _live.Strokes[0][0];
         _gesture = Gesture.Writing;
         StartHold(new Point(s.X, s.Y));
+        _inkBox = SKRect.Empty;
+        _inkBoxed = 0;
+        _inkBoxStarted = false;
         InvalidateVisual();
+        ShowInk();
+    }
+
+    /// <summary>
+    /// Where the stroke being written is drawn, over the pages (set by the editor). Each pen report then draws only
+    /// the stroke's own box again; without it the canvas draws the stroke itself, and the whole view with it.
+    /// </summary>
+    public InkOverlay? Ink { get; set; }
+
+    bool InkApart => Ink is not null && _gesture == Gesture.Writing && !_snapped && _live is { Strokes.Count: > 0 } && _builder is not null && _wet is not null
+        && _document is not null && _livePage >= 0 && _livePage < _pages.Count;
+
+    // The stroke's box so far in page points (it only grows), and how many of its points are in it.
+    SKRect _inkBox;
+    int _inkBoxed;
+    bool _inkBoxStarted;
+
+    void Grow(Gdi.PointF p)
+    {
+        if (!_inkBoxStarted) _inkBox = new SKRect(p.X, p.Y, p.X, p.Y);
+        else _inkBox = new SKRect(Math.Min(_inkBox.Left, p.X), Math.Min(_inkBox.Top, p.Y), Math.Max(_inkBox.Right, p.X), Math.Max(_inkBox.Bottom, p.Y));
+        _inkBoxStarted = true;
+    }
+
+    /// <summary>The stroke being written changed: the ink's own control draws it at the next frame; the canvas itself isn't drawn again.</summary>
+    void ShowInk()
+    {
+        if (!InkApart)
+        {
+            InvalidateVisual();
+            return;
+        }
+        // The canvas draws itself once more without the stroke, as the ink's own control takes it over.
+        if (!Ink!.IsShowing) InvalidateVisual();
+        Ink.Show(_inkFrame ??= InkFrame);
+    }
+
+    Func<InkDrawing?>? _inkFrame;
+
+    /// <summary>A frame of the stroke being written, made as the ink's control is drawn (once a frame).</summary>
+    InkDrawing? InkFrame()
+    {
+        if (!InkApart) return null;
+        long started = InkTiming.Now;
+        PageEntry entry = _document!.Pages[_livePage];
+        WetStroke? wet = Wet();
+        PlacedPicture? live = wet is null && WetPicture(entry) is { } picture ? new PlacedPicture(picture, PageToCanvas(_livePage), SKRect.Empty) : null;
+        List<Gdi.PointF> stroke = _live!.Strokes[0];
+        for (; _inkBoxed < stroke.Count; _inkBoxed++) Grow(stroke[_inkBoxed]);
+        foreach (Gdi.PointF p in _tail) Grow(p);
+        SKMatrix place = PageToCanvas(_livePage);
+        // Room for the line's width, and more for a brush that scatters (a spray, bristles).
+        float room = ShapeGeometry.PenWidth(_live) * place.ScaleX * (BrushPainter.Paints(_live) ? 4 : 1.5f) + 12;
+        SKRect box = SKRect.Inflate(place.MapRect(_inkBox), room, room);
+        Rect bounds = new Rect(box.Left, box.Top, box.Width, box.Height).Intersect(new Rect(Bounds.Size));
+        (int, long)? inkInput = null;
+        if (InkTiming.Enabled)
+        {
+            inkInput = (_strokeNumber, _inputArrived);
+            _inputArrived = 0;
+            TraceInk();
+            InkTiming.UiWork(InkTiming.Since(started) + _inputWork);
+            _inputWork = 0;
+        }
+        return new InkDrawing(bounds, new Rect(Bounds.Size), live, wet, inkInput);
     }
 
     Gdi.PointF InkToPage(InkPoint p)
@@ -1454,6 +1524,8 @@ public sealed partial class PageCanvas : Control
 
     void EndInk()
     {
+        // The stroke goes onto the page (or is dropped): the ink drawn apart is taken back in the same frame.
+        Ink?.Clear();
         _builder = null;
         _wet?.Dispose();
         _wet = null;

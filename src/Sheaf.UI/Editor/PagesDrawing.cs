@@ -31,6 +31,46 @@ public sealed class PagesDrawing(Rect bounds, SKColor background, IReadOnlyList<
 {
     static readonly SKColor Shadow = new(0, 0, 0, 60);
 
+    // A page's soft shadow: blurred once into a small picture, and its rim laid round each page in eight pieces.
+    // Blurred afresh for every page at every frame, it was a third of what the pages' drawing cost the render
+    // thread on Android (measured 2026-12-21), and the page covers all of it but the rim anyway.
+    const int ShadowPad = 12, ShadowCore = 8, ShadowPixels = 2;
+    static readonly Lazy<SKImage?> ShadowPicture = new(() =>
+    {
+        int size = (2 * ShadowPad + ShadowCore) * ShadowPixels;
+        using SKSurface? surface = SKSurface.Create(new SKImageInfo(size, size, SKColorType.Rgba8888, SKAlphaType.Premul));
+        if (surface is null) return null;
+        surface.Canvas.Clear(SKColors.Transparent);
+        surface.Canvas.Scale(ShadowPixels);
+        using var paint = new SKPaint { Color = Shadow, IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 3) };
+        surface.Canvas.DrawRect(SKRect.Create(ShadowPad, ShadowPad, ShadowCore, ShadowCore), paint);
+        return surface.Snapshot();
+    });
+
+    static void DrawShadow(SKCanvas canvas, SKRect page)
+    {
+        if (page.Width < ShadowCore || page.Height < ShadowCore) return;
+        if (ShadowPicture.Value is not { } picture)
+        {
+            using var blurred = new SKPaint { Color = Shadow, IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 3) };
+            canvas.DrawRect(page, blurred);
+            return;
+        }
+        // Across and down: the rim outside the page, a little of its edge, then the same at the far side.
+        const float edge = ShadowCore / 2f, far = ShadowPad + ShadowCore;
+        ReadOnlySpan<float> from = [0, ShadowPad + edge, far - edge, far + ShadowPad];
+        ReadOnlySpan<float> x = [page.Left - ShadowPad, page.Left + edge, page.Right - edge, page.Right + ShadowPad];
+        ReadOnlySpan<float> y = [page.Top - ShadowPad, page.Top + edge, page.Bottom - edge, page.Bottom + ShadowPad];
+        var sampling = new SKSamplingOptions(SKFilterMode.Linear);
+        for (int row = 0; row < 3; row++)
+            for (int column = 0; column < 3; column++)
+            {
+                if (row == 1 && column == 1) continue;
+                canvas.DrawImage(picture, new SKRect(from[column] * ShadowPixels, from[row] * ShadowPixels, from[column + 1] * ShadowPixels, from[row + 1] * ShadowPixels),
+                    new SKRect(x[column], y[row], x[column + 1], y[row + 1]), sampling);
+            }
+    }
+
     public Rect Bounds { get; } = bounds;
 
     public bool HitTest(Point p) => Bounds.Contains(p);
@@ -52,11 +92,10 @@ public sealed class PagesDrawing(Rect bounds, SKColor background, IReadOnlyList<
         canvas.Save();
         canvas.ClipRect(new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height));
         canvas.Clear(background);
-        using var shadow = new SKPaint { Color = Shadow, IsAntialias = true, MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 3) };
         PageRaster? pixels = raster is not null && raster.Begin(lease.GrContext) ? raster : null;
         foreach (PlacedPicture page in pages)
         {
-            canvas.DrawRect(SKRect.Inflate(page.Shadow, 0.5f, 0.5f), shadow);
+            DrawShadow(canvas, SKRect.Inflate(page.Shadow, 0.5f, 0.5f));
             if (pixels is not null) pixels.Draw(canvas, page.Picture, page.Place, page.Before, slot: page.Slot, heavy: page.Heavy);
             else
             {
@@ -97,6 +136,92 @@ public sealed class PagesDrawing(Rect bounds, SKColor background, IReadOnlyList<
 }
 
 /// <summary>
+/// The stroke being written, drawn over the pages in a control of its own, so a frame of writing draws only the
+/// stroke's own box again and not the whole view.
+/// <para>
+/// Drawn by the page canvas itself, every pen report had the whole screen composed afresh (the pages, the ink's layer
+/// and every bar over them), which a phone's graphics chip can't do at its screen's rate; this way the pages and bars
+/// stay as they are on screen and only a patch round the stroke is drawn. The canvas says when the stroke has
+/// changed (<see cref="Show"/>) and is asked for it once a frame, however many pen reports came in it; it takes the
+/// ink back when the stroke ends, snaps to a shape or is dropped.
+/// </para>
+/// </summary>
+public sealed class InkOverlay : Avalonia.Controls.Control
+{
+    Func<InkDrawing?>? _stroke;
+
+    public InkOverlay() => IsHitTestVisible = false;
+
+    /// <summary>Whether a stroke is showing here.</summary>
+    public bool IsShowing => _stroke is not null;
+
+    /// <summary>The stroke changed: <paramref name="stroke"/> gives it as it is when the next frame is drawn.</summary>
+    public void Show(Func<InkDrawing?> stroke)
+    {
+        _stroke = stroke;
+        InvalidateVisual();
+    }
+
+    public void Clear()
+    {
+        if (_stroke is null) return;
+        _stroke = null;
+        InvalidateVisual();
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        if (_stroke?.Invoke() is { } frame) context.Custom(frame);
+    }
+}
+
+/// <summary>One frame of the stroke being written, for <see cref="InkOverlay"/>.</summary>
+/// <param name="bounds">The stroke's box so far in the view, with room for its width: all that is drawn again.</param>
+/// <param name="view">The whole view (the ink's kept layer is its size).</param>
+/// <param name="live">A pen that isn't chunked: its picture, drawn whole.</param>
+/// <param name="wet">A chunked pen's stroke, drawn through its layer.</param>
+/// <param name="inkInput">The stroke's number and when the oldest pen report this frame shows arrived (for <see cref="InkTiming"/>).</param>
+public sealed class InkDrawing(Rect bounds, Rect view, PlacedPicture? live, WetStroke? wet, (int Stroke, long Arrived)? inkInput) : ICustomDrawOperation
+{
+    public Rect Bounds { get; } = bounds;
+
+    public bool HitTest(Point p) => false;
+
+    public bool Equals(ICustomDrawOperation? other) => false;
+
+    public void Dispose()
+    {
+    }
+
+    bool _counted;
+
+    public void Render(ImmediateDrawingContext context)
+    {
+        long started = InkTiming.Now;
+        if (context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) return;
+        using ISkiaSharpApiLease lease = feature.Lease();
+        SKCanvas canvas = lease.SkCanvas;
+        canvas.Save();
+        canvas.ClipRect(new SKRect((float)Bounds.Left, (float)Bounds.Top, (float)Bounds.Right, (float)Bounds.Bottom));
+        if (live is { } stroke)
+        {
+            canvas.Save();
+            canvas.Concat(stroke.Place);
+            canvas.DrawPicture(stroke.Picture);
+            canvas.Restore();
+        }
+        if (wet is { } ink) ink.Layer.Draw(canvas, lease.GrContext, ink, new SKRect(0, 0, (float)view.Width, (float)view.Height));
+        canvas.Restore();
+        // Counted once: the render thread may draw the same frame again later (something else on screen changed).
+        if (inkInput is { } input && !_counted)
+        {
+            _counted = true;
+            InkTiming.Drawn(input.Stroke, input.Arrived, InkTiming.Since(started));
+        }
+    }
+}
+
+/// <summary>
 /// One frame of a chunked stroke being written: its kept chunks so far (they never change), the rest drawn this
 /// frame only, where it goes and its transparency. Stroke tells strokes apart, so the layer starts afresh for a new one.
 /// </summary>
@@ -116,9 +241,11 @@ public sealed class WetLayer
     SKSizeI _size;
     int _stroke = -1, _drawn;
 
-    public void Draw(SKCanvas canvas, GRContext? gpu, WetStroke ink)
+    /// <param name="view">The whole view, in the canvas's own units, when the canvas is cut to less than it (the ink
+    /// drawn apart from the pages, where only the stroke's own box is drawn again): the layer is still the view's size.</param>
+    public void Draw(SKCanvas canvas, GRContext? gpu, WetStroke ink, SKRect? view = null)
     {
-        SKRectI device = canvas.DeviceClipBounds;
+        SKRectI device = view is { } whole ? SKRectI.Round(canvas.TotalMatrix.MapRect(whole)) : canvas.DeviceClipBounds;
         if (device.Width <= 0 || device.Height <= 0) return;
         // Page points to the layer's own pixels: as the screen maps them, less where the view starts.
         SKMatrix map = SKMatrix.CreateTranslation(-device.Left, -device.Top).PreConcat(canvas.TotalMatrix.PreConcat(ink.Place));

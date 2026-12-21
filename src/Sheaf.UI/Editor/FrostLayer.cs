@@ -41,7 +41,8 @@ public sealed class FrostLayer : Control
     /// <summary>How long the view rests before a fresh picture is made.</summary>
     static readonly TimeSpan Settled = TimeSpan.FromMilliseconds(80);
 
-    readonly DispatcherTimer _renew = new() { Interval = Settled };
+    // Touched at every frame the canvas draws: a rest timer, not a timer stopped and started each time.
+    readonly RestTimer _renew;
     PageCanvas? _canvas;
     readonly List<Control> _bars = [];
     // Replaced, never disposed here: the render thread may still be drawing the last one.
@@ -55,7 +56,7 @@ public sealed class FrostLayer : Control
     public FrostLayer()
     {
         IsHitTestVisible = false;
-        _renew.Tick += (_, _) => Renew();
+        _renew = new RestTimer(Settled, Renew);
         // A bar shown, hidden, moved or resized (the strip rebuilt for another tool): drawn again where it is now.
         LayoutUpdated += (_, _) => InvalidateVisual();
     }
@@ -117,11 +118,7 @@ public sealed class FrostLayer : Control
     }
 
     /// <summary>Something changed: a fresh picture once things have rested a moment.</summary>
-    void Soon()
-    {
-        _renew.Stop();
-        _renew.Start();
-    }
+    void Soon() => _renew.Touch();
 
     /// <summary>The picture can't stand in any longer: a fresh one as soon as the one being painted (if any) is done.</summary>
     void RenewNow()
@@ -137,7 +134,7 @@ public sealed class FrostLayer : Control
         // While a pen writes nothing else is drawn; the page under the bars is caught up once it lifts.
         if (_canvas.IsWriting)
         {
-            _renew.Start();
+            _renew.Touch();
             return;
         }
         if (_painting)

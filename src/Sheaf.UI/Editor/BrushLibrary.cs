@@ -26,8 +26,8 @@ public sealed class BrushLibrary : UserControl
 
     readonly Panel _sets;
     readonly StackPanel _rows = new() { Spacing = 2 };
-    readonly string _current;
-    readonly HashSet<string> _kept;
+    string _current;
+    HashSet<string> _kept;
     readonly bool _narrow, _phone;
     readonly double _rowWidth;
     string _set;
@@ -108,8 +108,46 @@ public sealed class BrushLibrary : UserControl
         BuildRows();
     }
 
+    /// <summary>
+    /// A library kept between openings shown again: the pen's brush chosen, the kept pens' brushes starred, and the
+    /// brush's own set in front. Its rows are made again only when the set or its brushes changed.
+    /// </summary>
+    public void Show(string current, IEnumerable<string> kept)
+    {
+        _current = current;
+        _kept = [.. kept];
+        string set = BrushSet.Find(current)?.Set ?? _set;
+        bool rebuilt = set != _set || !_rowsOf.SequenceEqual(BrushSet.Library.Where(b => b.Set == set).Select(b => b.Id));
+        _set = set;
+        foreach (Button chip in _sets.Children.OfType<Button>())
+        {
+            bool chosen = Equals(chip.Tag, set);
+            chip.Classes.Set("chosen", chosen);
+            if (_phone) chip.BorderThickness = new Thickness(chosen ? 0 : 1);
+        }
+        if (rebuilt)
+        {
+            BuildRows();
+            return;
+        }
+        foreach (Button row in _rows.Children.OfType<Button>())
+        {
+            if (row.Tag is not BrushInfo brush) continue;
+            row.Classes.Set("chosen", brush.Id == _current);
+            if (_stars.TryGetValue(row, out Icon? star)) star.IsVisible = _kept.Contains(brush.Id);
+        }
+    }
+
+    readonly Dictionary<Button, Icon> _stars = [];
+    // The brushes the rows are of (or will be, while a phone's rows are still being made).
+    List<string> _rowsOf = [];
+    int _making;
+
     /// <summary>A brush was picked.</summary>
     public event EventHandler<BrushInfo>? Picked;
+
+    /// <summary>A phone's rows, made a few at a time, are all there.</summary>
+    public event EventHandler? Made;
 
     /// <summary>A phone's back or close button was pressed: back to the pen's settings.</summary>
     public event EventHandler? BackRequested;
@@ -168,65 +206,88 @@ public sealed class BrushLibrary : UserControl
     void BuildRows()
     {
         _rows.Children.Clear();
-        double scale = Math.Max(1, TopLevel.GetTopLevel(this)?.RenderScaling ?? 2);
-        foreach (BrushInfo brush in BrushSet.Library.Where(b => b.Set == _set))
+        _stars.Clear();
+        List<BrushInfo> brushes = [.. BrushSet.Library.Where(b => b.Set == _set)];
+        _rowsOf = [.. brushes.Select(b => b.Id)];
+        int making = ++_making;
+        if (!_phone)
         {
-            var name = new StackPanel
+            foreach (BrushInfo brush in brushes) AddRow(brush);
+            return;
+        }
+        // On a phone a row at a time, between frames: a set's sixteen rows made at once held the screen for a
+        // fifth of a second (on a fast computer's emulator), as the sheet opened or just behind the pen's settings.
+        void More(int from)
+        {
+            if (making != _making) return;
+            if (from < brushes.Count) AddRow(brushes[from]);
+            if (from + 1 < brushes.Count) Avalonia.Threading.Dispatcher.UIThread.Post(() => More(from + 1), Avalonia.Threading.DispatcherPriority.Background);
+            else Made?.Invoke(this, EventArgs.Empty);
+        }
+        More(0);
+    }
+
+    void AddRow(BrushInfo brush)
+    {
+        double scale = Math.Max(1, TopLevel.GetTopLevel(this)?.RenderScaling ?? 2);
+        var star = new Icon { Shape = "star", Width = 12, Height = 12, IsVisible = _kept.Contains(brush.Id), Foreground = Brushes.Goldenrod };
+        var name = new StackPanel
+        {
+            VerticalAlignment = VerticalAlignment.Center,
+            Children =
             {
-                VerticalAlignment = VerticalAlignment.Center,
-                Children =
+                new StackPanel
                 {
-                    new StackPanel
+                    Orientation = Orientation.Horizontal,
+                    Spacing = 6,
+                    Children =
                     {
-                        Orientation = Orientation.Horizontal,
-                        Spacing = 6,
-                        Children =
-                        {
-                            new TextBlock { Text = brush.Name, FontWeight = FontWeight.Medium },
-                            new Icon { Shape = "star", Width = 12, Height = 12, IsVisible = _kept.Contains(brush.Id), Foreground = Brushes.Goldenrod },
-                        },
-                    },
-                    new TextBlock
-                    {
-                        Text = BrushSet.IsOwn(brush.Id) ? "Yours" : brush.About, Classes = { "small" }, Opacity = 0.7,
-                        TextTrimming = _phone ? TextTrimming.None : TextTrimming.CharacterEllipsis, TextWrapping = _phone ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                        new TextBlock { Text = brush.Name, FontWeight = FontWeight.Medium },
+                        star,
                     },
                 },
-            };
-            // On paper, as the stroke will be on the page.
-            Image stroke = Preview(brush, scale);
-            var paper = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(10), Child = stroke };
-            Control content;
-            if (_narrow)
-            {
-                // The stroke under the name, as wide as the card allows (drawn at its usual size, scaled to fit).
-                stroke.Width = _phone ? _rowWidth - 32 : Math.Min(PreviewWidth, _rowWidth - 24);
-                stroke.Height = PreviewHeight * stroke.Width / PreviewWidth;
-                stroke.Stretch = Stretch.Uniform;
-                paper.HorizontalAlignment = HorizontalAlignment.Left;
-                paper.Margin = new Thickness(0, _phone ? 8 : 6, 0, 0);
-                content = new StackPanel { Children = { name, paper } };
-            }
-            else
-            {
-                name.Width = RowWidth - PreviewWidth - 40;
-                DockPanel.SetDock(name, Dock.Left);
-                content = new DockPanel { Children = { name, paper } };
-            }
-            var row = new Button
-            {
-                Classes = { "segment" },
-                CornerRadius = new CornerRadius(_phone ? 18 : 14),
-                Padding = _phone ? new Thickness(16, 12) : new Thickness(12, 6),
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Content = content,
-            };
-            row.Classes.Set("chosen", brush.Id == _current);
-            Avalonia.Automation.AutomationProperties.SetName(row, brush.Name);
-            row.Click += (_, _) => Picked?.Invoke(this, brush);
-            _rows.Children.Add(row);
+                new TextBlock
+                {
+                    Text = BrushSet.IsOwn(brush.Id) ? "Yours" : brush.About, Classes = { "small" }, Opacity = 0.7,
+                    TextTrimming = _phone ? TextTrimming.None : TextTrimming.CharacterEllipsis, TextWrapping = _phone ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                },
+            },
+        };
+        // On paper, as the stroke will be on the page.
+        Image stroke = Preview(brush, scale);
+        var paper = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(10), Child = stroke };
+        Control content;
+        if (_narrow)
+        {
+            // The stroke under the name, as wide as the card allows (drawn at its usual size, scaled to fit).
+            stroke.Width = _phone ? _rowWidth - 32 : Math.Min(PreviewWidth, _rowWidth - 24);
+            stroke.Height = PreviewHeight * stroke.Width / PreviewWidth;
+            stroke.Stretch = Stretch.Uniform;
+            paper.HorizontalAlignment = HorizontalAlignment.Left;
+            paper.Margin = new Thickness(0, _phone ? 8 : 6, 0, 0);
+            content = new StackPanel { Children = { name, paper } };
         }
+        else
+        {
+            name.Width = RowWidth - PreviewWidth - 40;
+            DockPanel.SetDock(name, Dock.Left);
+            content = new DockPanel { Children = { name, paper } };
+        }
+        var row = new Button
+        {
+            Classes = { "segment" },
+            CornerRadius = new CornerRadius(_phone ? 18 : 14),
+            Padding = _phone ? new Thickness(16, 12) : new Thickness(12, 6),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = content,
+        };
+        row.Classes.Set("chosen", brush.Id == _current);
+        row.Tag = brush;
+        _stars[row] = star;
+        Avalonia.Automation.AutomationProperties.SetName(row, brush.Name);
+        row.Click += (_, _) => Picked?.Invoke(this, brush);
+        _rows.Children.Add(row);
     }
 
     // Each brush's preview, made on a worker and kept: sixteen drawn on the screen's thread held the library's opening

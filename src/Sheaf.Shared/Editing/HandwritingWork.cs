@@ -46,6 +46,71 @@ public sealed class HandwritingWork
         }
     }
 
+    /// <summary>
+    /// A page's tidying, worked out away from the screen's thread: copies of its writing as it was (taken by
+    /// <see cref="StartTidy"/>), tidied by <see cref="TidyPlan.Work"/> on a worker, then put onto the page by
+    /// <see cref="FinishTidy"/> if the fresh strokes are still as they were.
+    /// </summary>
+    public sealed class TidyPlan
+    {
+        internal PageEntry Page { get; init; } = null!;
+        internal List<PageObject> Copies { get; init; } = [];
+        internal List<PageWord> Known { get; init; } = [];
+        internal IReadOnlyList<float> Ruling { get; init; } = [];
+        internal HashSet<Guid> Fresh { get; init; } = [];
+        // Each fresh stroke as it was when copied: the object, its points (the same lists, if nothing replaced them) and its box.
+        internal List<(PageObject Item, List<List<PointF>> Strokes, RectangleF Bounds)> Was { get; init; } = [];
+
+        /// <summary>The page this tidies.</summary>
+        public PageEntry Of => Page;
+
+        /// <summary>The tidying itself, on the copies: a page full of writing takes tens of milliseconds.</summary>
+        public void Work() => HandwritingTidy.Tidy(Copies, Known, Ruling, only: Fresh);
+    }
+
+    /// <summary>
+    /// Copies what tidying a page needs (on the screen's thread, where the page may be read), so the work can be done
+    /// on a worker: done there, it held the screen 50 to 140 ms on a full page a moment after every pause of the pen,
+    /// longer on a phone. Null when nothing on the page waits.
+    /// </summary>
+    public TidyPlan? StartTidy(PageEntry page)
+    {
+        var writing = HandwritingReader.Writing(page).ToList();
+        var fresh = writing.Where(item => !_tidied.Contains(item.Id)).ToList();
+        if (fresh.Count == 0) return null;
+        return new TidyPlan
+        {
+            Page = page,
+            Copies = [.. writing.Select(item => item.Clone())],
+            Known = page.HandwritingSignature.Length > 0 ? [.. page.Handwriting] : [],
+            Ruling = HandwritingTidy.Ruling(page),
+            Fresh = [.. fresh.Select(item => item.Id)],
+            Was = [.. fresh.Select(item => (item, item.Strokes, item.Bounds))],
+        };
+    }
+
+    /// <summary>Whether a plan's fresh strokes are on the page still, unchanged since it was made.</summary>
+    public static bool StillFits(TidyPlan plan) =>
+        plan.Was.All(was => ReferenceEquals(was.Item.Strokes, was.Strokes) && was.Item.Bounds == was.Bounds && plan.Page.Objects.Contains(was.Item));
+
+    /// <summary>
+    /// Puts a worked-out plan's tidied strokes onto the page (the caller has checked <see cref="StillFits"/> and kept
+    /// the page for undo), and counts them as tidied.
+    /// </summary>
+    public void FinishTidy(TidyPlan plan)
+    {
+        Dictionary<Guid, PageObject> tidied = plan.Copies.Where(copy => plan.Fresh.Contains(copy.Id)).ToDictionary(copy => copy.Id);
+        foreach (var (item, _, _) in plan.Was)
+        {
+            if (!tidied.TryGetValue(item.Id, out PageObject? copy)) continue;
+            item.Strokes = copy.Strokes;
+            item.Pressures = copy.Pressures;
+            item.Erased = copy.Erased;
+            item.Bounds = copy.Bounds;
+        }
+        _tidied.UnionWith(plan.Fresh);
+    }
+
     /// <summary>The words in some writing: the page's, when read since it last changed, or read now.</summary>
     public static async Task<List<PageWord>> WordsInAsync(PageEntry page, IReadOnlyList<PageObject> writing, bool pageWords)
     {

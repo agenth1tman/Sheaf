@@ -251,8 +251,10 @@ colour and alignment; and a picture's crop, rounded corners, opacity and tint. S
 any of the nine pens, and a pie's sweep is set there too. Its shapes and vector tools match Sheaf's: every shape,
 lines with chosen ends, curves through points (drag a point to bend one, tap a chosen curve to add a point), the
 Path Pen, Vertex Select (press Select again, twice, or D) and hold to snap. Preview 4 was tried on one real phone (a
-Redmi Note 12) and was too slow there; Preview 5 goes after the causes, measured on a PC and emulators, and has not
-yet been run on a real device.
+Redmi Note 12) and was too slow there. Preview 5 made it much better everywhere but inside a document, where writing
+and the pen's menus still lagged on that phone; Preview 6 goes after those (on a phone the pen's settings, the
+brushes and Brush Studio are now a sheet of the editor's own, with a grip to drag it away), measured on an emulator
+and not yet run on a real device.
 
 Sheaf Preview has a new ink engine. Each finger and pen is tracked on its own, so a hand resting on the screen while
 the pen writes draws nothing and doesn't scroll, and a pen landing takes over from a finger. Two fingers tapped
@@ -586,11 +588,12 @@ The file list, primary button, progress, cancel, result line and Recent files co
   pressure through Wintab needs a tablet driver; they were built to Windows' pen and touch input and to the Wintab
   interface but tested here with a mouse only.
 - Tidying straightens and evens handwriting; it doesn't redraw letters in a new hand.
-- Sheaf Preview for Android: Preview 4 ran on one real phone (a Redmi Note 12), where it was slow and jittery.
-  Preview 5's speed work was measured on a Windows PC (on a steady 200 Hz clock, with the screens asleep) and on
-  Android 14 emulators, which run on the PC's processor and graphics card; it has not been run on a real phone or
-  tablet, so its speed there, whether it reaches 120 Hz, pen pressure, palm rejection with a real hand and a mouse on
-  an Android tablet are untested.
+- Sheaf Preview for Android: Previews 4 and 5 ran on one real phone (a Redmi Note 12). Preview 5 was much better
+  there than 4, but writing in a document and the pen's menus still lagged. Preview 6's work on those was measured
+  on a Windows PC and on an Android 14 emulator, which runs on the PC's processor and graphics card; it has not been
+  run on a real phone or tablet, so its speed there, whether it reaches 120 Hz, pen pressure, palm rejection with a
+  real hand and a mouse on an Android tablet are untested. On a phone the editor's other menus (Select, Eraser,
+  Mode, All Pens) still open as popovers, which take a moment longer than the pen's sheet.
 - In Sheaf Preview, the new pens and brushes were tried with a mouse and with the test tool's simulated pen, not with a
   real pen, a finger or on a real Android device. The sliding menus and Brush Studio's phone layout were tried on the
   emulators, not on a real phone or tablet. Windows touch screens get the PC menus (submenus beside), and a finger

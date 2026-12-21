@@ -206,6 +206,7 @@ public static class Inspector
         if (!string.IsNullOrEmpty(control.Name)) node["id"] = control.Name;
         if (TextOf(control) is { Length: > 0 } text && text != NameOf(control)) node["text"] = text;
         if (!control.IsEffectivelyEnabled) node["disabled"] = true;
+        if (control.Opacity < 1) node["opacity"] = Math.Round(control.Opacity, 2);
         string[] states = [.. control.Classes.Where(c => c.StartsWith(':')).Select(c => c[1..])];
         if (states.Length > 0) node["states"] = string.Join(" ", states);
         string[] classes = [.. control.Classes.Where(c => !c.StartsWith(':'))];

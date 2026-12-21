@@ -29,6 +29,9 @@ public static class FrameProbe
 
     // Each list is written by one thread (the UI thread, or whichever thread ticks the renderer) and read after the watch.
     static readonly long[] UiAt = new long[Kept], UiTook = new long[Kept], TickAt = new long[Kept], TickTook = new long[Kept];
+    // The processor time each took, where the system tells a thread its own (Android): a tick there also waits for
+    // the screen's refresh inside the swap, so its length on the clock says little about the work in it.
+    static readonly long[] UiCpu = new long[Kept], TickCpu = new long[Kept];
     static readonly bool[] TickFresh = new bool[Kept];
     static int _ui, _ticks;
     static volatile bool _watching;
@@ -73,12 +76,13 @@ public static class FrameProbe
                 pass();
                 return;
             }
-            long began = Stopwatch.GetTimestamp();
+            long began = Stopwatch.GetTimestamp(), cpu = ThreadCpu();
             pass();
             int i = _ui;
             if (i >= Kept) return;
             UiAt[i] = began;
             UiTook[i] = Stopwatch.GetTimestamp() - began;
+            UiCpu[i] = ThreadCpu() - cpu;
             _ui = i + 1;
         }));
 
@@ -102,12 +106,13 @@ public static class FrameProbe
                 tick(time);
                 return;
             }
-            long before = _lastBatch?.Invoke() ?? 0, began = Stopwatch.GetTimestamp();
+            long before = _lastBatch?.Invoke() ?? 0, began = Stopwatch.GetTimestamp(), cpu = ThreadCpu();
             tick(time);
             int i = _ticks;
             if (i >= Kept) return;
             TickAt[i] = began;
             TickTook[i] = Stopwatch.GetTimestamp() - began;
+            TickCpu[i] = ThreadCpu() - cpu;
             TickFresh[i] = (_lastBatch?.Invoke() ?? 0) != before;
             _ticks = i + 1;
         };
@@ -122,6 +127,7 @@ public static class FrameProbe
     static object? ElementCompositor(TopLevel top) => Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(top)?.Compositor;
 
     static (int Gen0, int Gen1, int Gen2, long Bytes, TimeSpan Paused) _gcAtStart;
+    static long _uiCpuAtStart, _startedAt;
 
     /// <summary>Starts a watch; <see cref="Stop"/> ends it and gives the numbers.</summary>
     public static void Start(TopLevel top)
@@ -129,6 +135,8 @@ public static class FrameProbe
         Hook(top);
         _ui = _ticks = 0;
         _gcAtStart = (GC.CollectionCount(0), GC.CollectionCount(1), GC.CollectionCount(2), GC.GetTotalAllocatedBytes(), GC.GetTotalPauseDuration());
+        _uiCpuAtStart = Avalonia.Threading.Dispatcher.UIThread.CheckAccess() ? ThreadCpu() : 0;
+        _startedAt = Stopwatch.GetTimestamp();
         _watching = true;
     }
 
@@ -155,6 +163,9 @@ public static class FrameProbe
             ["tickWork"] = Stats(tickTook, budget),
             ["uiPass"] = Stats(uiGaps, budget * 1.5),
             ["uiWork"] = Stats(uiTook, budget),
+            // Processor time (Android and Linux only; nothing elsewhere).
+            ["renderCpu"] = Stats([.. Nanos(TickCpu, ticks).Where((_, i) => TickFresh[i])], budget),
+            ["uiCpu"] = Stats(Nanos(UiCpu, ui), budget),
             ["gc"] = new JsonObject
             {
                 ["gen0"] = gc.Item1 - _gcAtStart.Gen0,
@@ -164,8 +175,15 @@ public static class FrameProbe
                 ["pausedMs"] = Math.Round((gc.Item5 - _gcAtStart.Paused).TotalMilliseconds, 2),
             },
         };
+        // All the UI thread did during the watch, input and timers too, not only its frame passes.
+        if (_uiCpuAtStart != 0 && Avalonia.Threading.Dispatcher.UIThread.CheckAccess())
+        {
+            answer["uiCpuTotalMs"] = Math.Round((ThreadCpu() - _uiCpuAtStart) / 1e6, 1);
+            answer["watchedMs"] = Math.Round(Stopwatch.GetElapsedTime(_startedAt).TotalMilliseconds, 1);
+        }
         if (raw)
         {
+            answer["rawRenderCpu"] = Raw(Nanos(TickCpu, ticks));
             answer["rawFreshGaps"] = Raw(freshGaps);
             answer["rawRenderWork"] = Raw(tickTook);
             answer["rawUiWork"] = Raw(uiTook);
@@ -175,6 +193,30 @@ public static class FrameProbe
     }
 
     static JsonArray Raw(double[] values) => new([.. values.Select(v => (JsonNode)Math.Round(v, 2))]);
+
+    static double[] Nanos(long[] nanos, int count)
+    {
+        if (OperatingSystem.IsWindows()) return [];
+        double[] ms = new double[count];
+        for (int i = 0; i < count; i++) ms[i] = nanos[i] / 1e6;
+        return ms;
+    }
+
+    /// <summary>The calling thread's processor time so far in nanoseconds (0 on Windows).</summary>
+    static long ThreadCpu()
+    {
+        if (OperatingSystem.IsWindows()) return 0;
+        // CLOCK_THREAD_CPUTIME_ID
+        return clock_gettime(3, out Timespec time) == 0 ? time.Seconds * 1_000_000_000 + time.Nanos : 0;
+    }
+
+    struct Timespec
+    {
+        public long Seconds, Nanos;
+    }
+
+    [DllImport("libc")]
+    static extern int clock_gettime(int clock, out Timespec time);
 
     static double[] Ms(long[] ticks, int count)
     {
