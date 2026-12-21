@@ -134,13 +134,14 @@ public static class Inspector
             "input" => await PlayAsync(request),
             "key" => await KeyAsync(request),
             "record" => await RecordAsync(top, request),
-            "screenshot" => Screenshot(top, request),
+            "screenshot" => (bool?)request["composed"] ?? false ? await ComposedAsync(top, request) : Screenshot(top, request),
             "invoke" => Invoke(top, request),
             "set" => SetValue(top, request),
             "state" => State(top),
             "frames" => Frames(request),
             "ticks" => await TicksAsync(top, request),
             "stalls" => await StallsAsync(request),
+            "probe" => await ProbeAsync(top, request),
             "inktrace" => Ok(new JsonObject { ["trace"] = Editor.InkTiming.TakeTrace() }),
             "log" => Log(request),
             "resize" => Resize(top, request),
@@ -300,6 +301,23 @@ public static class Inspector
         static JsonArray Gaps(List<double> times) =>
             new([.. times.Zip(times.Skip(1), (a, b) => (JsonNode)Math.Round(b - a, 2))]);
         return Ok(new JsonObject { ["stopwatch"] = Gaps(at), ["clock"] = Gaps(given) });
+    }
+
+    /// <summary>
+    /// Where the frames go (<see cref="FrameProbe"/>) for "ms" milliseconds while playing "steps" if given; or "begin"
+    /// now and "end" in a later command, to watch whatever happens between. "budget" is a frame's time in ms (5 at
+    /// 200 Hz; left out, the usual gap between the renderer's ticks); "raw" adds every frame's numbers.
+    /// </summary>
+    static async Task<JsonObject> ProbeAsync(TopLevel top, JsonObject request)
+    {
+        double budget = (double?)request["budget"] ?? 0;
+        bool raw = (bool?)request["raw"] ?? false;
+        if ((bool?)request["end"] ?? false) return Ok(FrameProbe.Stop(budget, raw));
+        FrameProbe.Start(top);
+        if ((bool?)request["begin"] ?? false) return Ok();
+        Task playing = request["steps"] is not null ? _input!.PlayAsync(Steps(request)) : Task.CompletedTask;
+        await Task.WhenAll(playing, Task.Delay(TimeSpan.FromMilliseconds((double?)request["ms"] ?? 1000)));
+        return Ok(FrameProbe.Stop(budget, raw));
     }
 
     /// <summary>
@@ -469,6 +487,24 @@ public static class Inspector
         using SkiaSharp.SKBitmap small = full.Resize(size, new SkiaSharp.SKSamplingOptions(SkiaSharp.SKCubicResampler.Mitchell));
         using SkiaSharp.SKData data = small.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
         File.WriteAllBytes(file, data.ToArray());
+        return Ok(new JsonObject { ["file"] = file });
+    }
+
+    /// <summary>
+    /// A picture of the window as the render thread composes it ("composed": true): from the kept pictures of bars,
+    /// cards and pages (Controls/Layer, PageRaster) as the screen shows them, where the plain screenshot draws every
+    /// control afresh and so can't show a fault in what is kept.
+    /// </summary>
+    static async Task<JsonObject> ComposedAsync(TopLevel top, JsonObject request)
+    {
+        string file = Path.Combine(Folder, (string?)request["file"] ?? $"shot-{DateTime.Now:HHmmss-fff}.png");
+        var visual = Avalonia.Rendering.Composition.ElementComposition.GetElementVisual(top) ?? throw new InvalidOperationException("The window has no composition visual.");
+        using Bitmap shot = await visual.Compositor.CreateCompositionVisualSnapshot(visual, top.RenderScaling);
+        // The snapshot lives on the graphics card and can't be saved as it is: drawn once into a plain picture.
+        using var plain = new RenderTargetBitmap(shot.PixelSize, new Vector(96, 96));
+        using (Avalonia.Media.DrawingContext context = plain.CreateDrawingContext())
+            context.DrawImage(shot, new Rect(0, 0, shot.PixelSize.Width, shot.PixelSize.Height));
+        plain.Save(file, new PngBitmapEncoderOptions());
         return Ok(new JsonObject { ["file"] = file });
     }
 

@@ -78,6 +78,7 @@ public sealed class FrostLayer : Control
         if (_bars.Contains(surface)) return;
         _bars.Add(surface);
         surface.PropertyChanged += Follow;
+        Watch(surface);
         Soon();
         InvalidateVisual();
     }
@@ -85,8 +86,23 @@ public sealed class FrostLayer : Control
     public void Remove(Control surface)
     {
         surface.PropertyChanged -= Follow;
+        if (_watched.Remove(surface, out Transform? transform)) transform.Changed -= Moved;
         if (_bars.Remove(surface)) InvalidateVisual();
     }
+
+    // A popover's transform is one object changed in place as it moves (no new one each frame), which changes no
+    // property of the popover: its own change is listened for.
+    readonly Dictionary<Control, Transform> _watched = [];
+
+    void Watch(Control surface)
+    {
+        if (_watched.Remove(surface, out Transform? old)) old.Changed -= Moved;
+        if (surface.RenderTransform is not Transform transform) return;
+        transform.Changed += Moved;
+        _watched[surface] = transform;
+    }
+
+    void Moved(object? sender, EventArgs e) => InvalidateVisual();
 
     /// <summary>
     /// A popover growing in or sinking away changes only its transform and opacity, which lay nothing out, so this layer
@@ -95,6 +111,7 @@ public sealed class FrostLayer : Control
     /// </summary>
     void Follow(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
+        if (e.Property == Visual.RenderTransformProperty && sender is Control surface) Watch(surface);
         if (e.Property == Visual.RenderTransformProperty || e.Property == Visual.OpacityProperty || e.Property == Visual.IsVisibleProperty)
             InvalidateVisual();
     }

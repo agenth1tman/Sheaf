@@ -100,6 +100,11 @@
     </Style>
 
     <!-- Covers stand on the ledge: under the pointer one lifts a little, pressed it sinks. -->
+    <!-- Each cover, card and the sidebar is kept as one picture (Controls/Layer): scrolling, a sheet rising over Home
+         or a cover lifting then lays pictures down rather than drawing every board, shadow and word again. -->
+    <Style Selector="Button.tile, Button.card, c|SmoothBorder#Sidebar">
+      <Setter Property="(c:Layer.Kept)" Value="True" />
+    </Style>
     <Style Selector="Button.tile">
       <Setter Property="VerticalAlignment" Value="Top" />
       <Setter Property="RenderTransformOrigin" Value="50%,100%" />
@@ -166,6 +171,40 @@
     </Style>
     <Style Selector="v|HomeView.compact Button.card StackPanel.tall">
       <Setter Property="IsVisible" Value="False" />
+    </Style>
+
+    <!-- The three dots beside a notebook's name: its menu. Quiet until pointed at; a full finger's target on Android. -->
+    <Style Selector="Button.more">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="9" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="MinHeight" Value="0" />
+      <Setter Property="Width" Value="28" />
+      <Setter Property="Height" Value="30" />
+      <Setter Property="Margin" Value="2,0,-6,0" />
+      <Setter Property="(Grid.RowSpan)" Value="2" />
+    </Style>
+    <Style Selector=".android Button.more">
+      <Setter Property="Width" Value="36" />
+      <Setter Property="Height" Value="40" />
+      <Setter Property="Margin" Value="0,-4,-8,-4" />
+    </Style>
+    <!-- Three covers across a phone leave a name little room: it keeps the whole width, and the dots sit on the line
+         under it, beside the page count. -->
+    <Style Selector="v|HomeView.compact Button.tile TextBlock.nbtitle">
+      <Setter Property="(Grid.ColumnSpan)" Value="2" />
+    </Style>
+    <Style Selector="v|HomeView.compact Button.more">
+      <Setter Property="(Grid.Row)" Value="1" />
+      <Setter Property="(Grid.RowSpan)" Value="1" />
+      <Setter Property="Height" Value="28" />
+      <Setter Property="Margin" Value="0,-8,-6,-6" />
+    </Style>
+    <Style Selector="v|HomeView.compact.android Button.more, .android v|HomeView.compact Button.more">
+      <Setter Property="Width" Value="40" />
+      <Setter Property="Height" Value="40" />
+      <Setter Property="Margin" Value="0,-14,-10,-12" />
     </Style>
 
     <Style Selector="TextBlock.nbtitle">
@@ -343,8 +382,15 @@
                           </Border>
                         </Panel>
                       </c:AspectBox>
-                      <TextBlock Text="{Binding Title}" Classes="nbtitle" Margin="0,22,0,2" />
-                      <TextBlock Text="{Binding Details, Converter={x:Static v:HomeView.Capitals}}" Classes="caps" TextTrimming="CharacterEllipsis" />
+                      <!-- The name and, beside it, the notebook's or shelf's menu (a hold or a drag carries the cover). -->
+                      <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" Margin="0,22,0,0">
+                        <TextBlock Text="{Binding Title}" Classes="nbtitle" Margin="0,0,0,2" />
+                        <TextBlock Grid.Row="1" Text="{Binding Details, Converter={x:Static v:HomeView.Capitals}}" Classes="caps" TextTrimming="CharacterEllipsis" />
+                        <Button Grid.Column="1" Classes="more" Click="OnTileMore" VerticalAlignment="Center"
+                                ToolTip.Tip="More" AutomationProperties.Name="{Binding Title, StringFormat='Menu for {0}'}">
+                          <c:Icon Shape="more" Width="18" Height="18" StrokeUnits="2.6" Foreground="{DynamicResource Text2}" />
+                        </Button>
+                      </Grid>
                     </StackPanel>
                   </Button>
                 </DataTemplate>

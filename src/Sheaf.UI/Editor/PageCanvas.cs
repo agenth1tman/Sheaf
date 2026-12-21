@@ -39,6 +39,12 @@ public sealed partial class PageCanvas : Control
     /// </summary>
     readonly record struct Kept(long Version, SKImage? Image, SKPicture Picture, PageObject[] Objects, (SKPicture Old, SKPicture Added)? Before = null, int Depth = 0);
 
+    /// <summary>How many objects make a page heavy: one never drawn itself on the render thread (see PageRaster).</summary>
+    const int HeavyObjects = 250;
+
+    /// <summary>Whether a page has so much on it that it is only ever shown from its pixels.</summary>
+    public bool IsHeavy(int page) => _document is not null && page >= 0 && page < _document.Pages.Count && _document.Pages[page].Objects.Count > HeavyObjects;
+
     /// <summary>Whether <paramref name="now"/> starts with the very objects of <paramref name="before"/> (by reference, not by value).</summary>
     static bool SameStart(PageObject[] now, PageObject[] before)
     {
@@ -597,7 +603,7 @@ public sealed partial class PageCanvas : Control
                     kept = made;
                     _unkept.Remove(entry);
                 }
-                placed.Add(new PlacedPicture(kept.Picture, PageToCanvas(i), new SKRect((float)shown.Left, (float)shown.Top, (float)shown.Right, (float)shown.Bottom), kept.Before));
+                placed.Add(new PlacedPicture(kept.Picture, PageToCanvas(i), new SKRect((float)shown.Left, (float)shown.Top, (float)shown.Right, (float)shown.Bottom), kept.Before, entry, entry.Objects.Count > HeavyObjects));
             }
         PlacedPicture? live = null;
         // What is being drawn, the path the Path Pen is placing, or what is being moved, drawn over the pages.

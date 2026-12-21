@@ -10,8 +10,13 @@ namespace Sheaf.UI.Editor;
 /// <summary>
 /// The brush library, as Procreate's (phase 9l): the sets on the left, and each brush of the chosen set with its own
 /// live stroke. Picking a brush puts it in the chosen pen's place in the case. Brushes already in the case carry a star.
-/// Where there isn't room for the sets beside the brushes (a phone, a tablet upright, a narrow window), the sets sit
+/// Where there isn't room for the sets beside the brushes (a tablet upright, a narrow window), the sets sit
 /// above them in a row that wraps, and each brush's stroke goes under its name, the width of the card.
+/// <para>
+/// On a phone it is a sheet made for a thumb: a heading with the way back to the pen and a button to close, the sets
+/// as one row of chips that scrolls sideways, and under them the brushes scrolling on their own, each a card a finger
+/// can't miss with its name, what it is like in words that wrap rather than being cut, and its stroke.
+/// </para>
 /// </summary>
 public sealed class BrushLibrary : UserControl
 {
@@ -23,20 +28,52 @@ public sealed class BrushLibrary : UserControl
     readonly StackPanel _rows = new() { Spacing = 2 };
     readonly string _current;
     readonly HashSet<string> _kept;
-    readonly bool _narrow;
+    readonly bool _narrow, _phone;
     readonly double _rowWidth;
     string _set;
 
     /// <param name="room">The room inside the popover: the library fits its width, and scrolls its brushes within its height.</param>
-    public BrushLibrary(string current, IEnumerable<string> kept, Size room)
+    /// <param name="phone">Laid out as a phone's sheet.</param>
+    public BrushLibrary(string current, IEnumerable<string> kept, Size room, bool phone = false)
     {
         _current = current;
         _kept = [.. kept];
         _set = BrushSet.Find(current)?.Set ?? BrushSet.Writing;
-        _narrow = room.Width < SetsWidth + Gap + RowWidth;
+        _phone = phone;
+        _narrow = phone || room.Width < SetsWidth + Gap + RowWidth;
         _rowWidth = _narrow ? Math.Max(240, room.Width) : RowWidth;
         var title = new TextBlock { Text = "Brushes", Classes = { "title" }, Margin = new Thickness(4, 0, 0, 8) };
-        if (_narrow)
+        if (phone)
+        {
+            Button Round(string icon, string name)
+            {
+                var button = new Button { Classes = { "tool" }, MinWidth = 44, MinHeight = 44, Content = new Icon { Shape = icon, Width = 20, Height = 20, Foreground = Brushes.Gray }, VerticalAlignment = VerticalAlignment.Center };
+                Avalonia.Automation.AutomationProperties.SetName(button, name);
+                return button;
+            }
+            Button back = Round("chevron-left", "Back to the Pen"), close = Round("close", "Close Brushes");
+            back.Click += (_, _) => BackRequested?.Invoke(this, EventArgs.Empty);
+            close.Click += (_, _) => BackRequested?.Invoke(this, EventArgs.Empty);
+            DockPanel.SetDock(back, Dock.Left);
+            DockPanel.SetDock(close, Dock.Right);
+            title.Margin = new Thickness(6, 0, 0, 0);
+            title.VerticalAlignment = VerticalAlignment.Center;
+            var head = new DockPanel { Margin = new Thickness(-6, -6, -6, 6), Children = { back, close, title } };
+            // One row of sets, scrolling sideways: wrapped onto two lines, the last set sat alone under the others.
+            _sets = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var setsRow = new ScrollViewer
+            {
+                Content = _sets, Margin = new Thickness(0, 0, 0, 10),
+                HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden,
+                VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+            };
+            _rows.Spacing = 6;
+            var brushes = new ScrollViewer { Content = _rows, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled, AllowAutoHide = true };
+            DockPanel.SetDock(head, Dock.Top);
+            DockPanel.SetDock(setsRow, Dock.Top);
+            Content = new DockPanel { Width = _rowWidth, Height = Math.Max(200, room.Height), Children = { head, setsRow, brushes } };
+        }
+        else if (_narrow)
         {
             // The sets in a row above the brushes; the popover scrolls the whole when it is taller than the room.
             _sets = new WrapPanel { Orientation = Orientation.Horizontal, ItemSpacing = 4, LineSpacing = 4, Margin = new Thickness(0, 0, 0, 8) };
@@ -74,6 +111,9 @@ public sealed class BrushLibrary : UserControl
     /// <summary>A brush was picked.</summary>
     public event EventHandler<BrushInfo>? Picked;
 
+    /// <summary>A phone's back or close button was pressed: back to the pen's settings.</summary>
+    public event EventHandler? BackRequested;
+
     void BuildSets()
     {
         _sets.Children.Clear();
@@ -97,14 +137,31 @@ public sealed class BrushLibrary : UserControl
                     },
             };
             button.Classes.Set("chosen", set == _set);
+            if (_phone)
+            {
+                // Chips a finger can hit: the unchosen ones outlined, so they read as buttons.
+                button.MinHeight = 40;
+                button.Padding = new Thickness(16, 0);
+                button.CornerRadius = new CornerRadius(20);
+                button.BorderThickness = new Thickness(set == _set ? 0 : 1);
+            }
             Avalonia.Automation.AutomationProperties.SetName(button, set);
+            button.Tag = set;
             button.Click += (_, _) =>
             {
                 _set = set;
-                BuildSets();
+                // The same buttons, marked again: made afresh, the one just tapped was gone and the keys with it, so
+                // Android's Back then went past the library to the document and closed that.
+                foreach (Button other in _sets.Children.OfType<Button>())
+                {
+                    bool chosen = Equals(other.Tag, set);
+                    other.Classes.Set("chosen", chosen);
+                    if (_phone) other.BorderThickness = new Thickness(chosen ? 0 : 1);
+                }
                 BuildRows();
             };
             _sets.Children.Add(button);
+            if (_phone && set == _set) Avalonia.Threading.Dispatcher.UIThread.Post(button.BringIntoView, Avalonia.Threading.DispatcherPriority.Loaded);
         }
     }
 
@@ -129,7 +186,11 @@ public sealed class BrushLibrary : UserControl
                             new Icon { Shape = "star", Width = 12, Height = 12, IsVisible = _kept.Contains(brush.Id), Foreground = Brushes.Goldenrod },
                         },
                     },
-                    new TextBlock { Text = BrushSet.IsOwn(brush.Id) ? "Yours" : brush.About, Classes = { "small" }, Opacity = 0.7, TextTrimming = TextTrimming.CharacterEllipsis },
+                    new TextBlock
+                    {
+                        Text = BrushSet.IsOwn(brush.Id) ? "Yours" : brush.About, Classes = { "small" }, Opacity = 0.7,
+                        TextTrimming = _phone ? TextTrimming.None : TextTrimming.CharacterEllipsis, TextWrapping = _phone ? TextWrapping.Wrap : TextWrapping.NoWrap,
+                    },
                 },
             };
             // On paper, as the stroke will be on the page.
@@ -139,11 +200,11 @@ public sealed class BrushLibrary : UserControl
             if (_narrow)
             {
                 // The stroke under the name, as wide as the card allows (drawn at its usual size, scaled to fit).
-                stroke.Width = Math.Min(PreviewWidth, _rowWidth - 24);
+                stroke.Width = _phone ? _rowWidth - 32 : Math.Min(PreviewWidth, _rowWidth - 24);
                 stroke.Height = PreviewHeight * stroke.Width / PreviewWidth;
                 stroke.Stretch = Stretch.Uniform;
                 paper.HorizontalAlignment = HorizontalAlignment.Left;
-                paper.Margin = new Thickness(0, 6, 0, 0);
+                paper.Margin = new Thickness(0, _phone ? 8 : 6, 0, 0);
                 content = new StackPanel { Children = { name, paper } };
             }
             else
@@ -155,8 +216,8 @@ public sealed class BrushLibrary : UserControl
             var row = new Button
             {
                 Classes = { "segment" },
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(12, 6),
+                CornerRadius = new CornerRadius(_phone ? 18 : 14),
+                Padding = _phone ? new Thickness(16, 12) : new Thickness(12, 6),
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
                 Content = content,

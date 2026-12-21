@@ -45,6 +45,7 @@ public sealed class MainActivity : AvaloniaMainActivity
     {
         base.OnCreate(savedInstanceState);
         PlatformServices.Haptics = new AndroidHaptics(this);
+        UseFastestScreenRate();
 #if DEBUG
         // Debug builds only: "adb shell am start -n …/.MainActivity --ei inspect 17890" starts the inspector, reached
         // from the PC with "adb forward tcp:17890 tcp:17890".
@@ -53,6 +54,29 @@ public sealed class MainActivity : AvaloniaMainActivity
 #endif
         _ = OpenFromAsync(Intent);
     }
+
+    /// <summary>
+    /// Asks for the screen's highest refresh rate at the size it is showing (120 Hz on a 120 Hz phone). Sheaf draws
+    /// into a surface of its own, as games and video do, and several makers' phones hold such apps to 60 Hz unless they
+    /// ask: every animation then steps at half the rate the rest of the phone moves at.
+    /// </summary>
+    void UseFastestScreenRate()
+    {
+        if (Window is not { Attributes: { } look } window) return;
+        global::Android.Views.Display? screen = OperatingSystem.IsAndroidVersionAtLeast(30) ? Display : OlderDisplay();
+        if (screen?.GetMode() is not { } now || screen.GetSupportedModes() is not { } modes) return;
+        global::Android.Views.Display.Mode best = now;
+        foreach (global::Android.Views.Display.Mode mode in modes)
+            if (mode.PhysicalWidth == now.PhysicalWidth && mode.PhysicalHeight == now.PhysicalHeight && mode.RefreshRate > best.RefreshRate + 0.5f) best = mode;
+        if (best.ModeId == now.ModeId && look.PreferredDisplayModeId == 0) return;
+        look.PreferredDisplayModeId = best.ModeId;
+        window.Attributes = look;
+        Shared.ActivityLog.Write(FormattableString.Invariant($"screen: asked for {best.RefreshRate:0} Hz (was {now.RefreshRate:0})"));
+    }
+
+#pragma warning disable CA1422 // Before Android 11 the activity has no Display of its own.
+    global::Android.Views.Display? OlderDisplay() => WindowManager?.DefaultDisplay;
+#pragma warning restore CA1422
 
     /// <summary>Font size and bold text changed in Android's settings while Sheaf was open: the text follows.</summary>
     public override void OnConfigurationChanged(global::Android.Content.Res.Configuration newConfig)

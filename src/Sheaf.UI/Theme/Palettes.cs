@@ -53,6 +53,8 @@ public static class Palettes
         // glass is Sheaf's look.
         Set(app, "Glass", extras.Glass);
         Set(app, "GlassDense", Gdi.Color.FromArgb(0xDC, extras.Glass));
+        // Over other bars, which the frost behind a sheet does not blur: solid, so they don't show through as ghosts.
+        Set(app, "GlassSheet", Gdi.Color.FromArgb(0xFF, extras.Glass));
         Set(app, "Shadow", extras.Shadow);
         Set(app, "OnAccent", extras.OnAccent);
         Set(app, "Ledge", extras.Ledge);

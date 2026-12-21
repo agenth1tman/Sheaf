@@ -8,7 +8,7 @@
     <RootNamespace>Sheaf.Android</RootNamespace>
     <ApplicationId>io.github.agenth1tman.sheaf</ApplicationId>
     <ApplicationTitle>Sheaf</ApplicationTitle>
-    <ApplicationVersion>4</ApplicationVersion>
+    <ApplicationVersion>5</ApplicationVersion>
     <!-- A preview of the next version, beside the WinForms 1.2 releases. -->
     <Version>$(PreviewVersion)</Version>
     <ApplicationDisplayVersion>$(PreviewVersion)</ApplicationDisplayVersion>
@@ -22,6 +22,9 @@
     <PublishTrimmed>true</PublishTrimmed>
     <RunAOTCompilation>true</RunAOTCompilation>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <!-- The big collections run beside the app rather than stopping it: a pause in the middle of a stroke or a
+         sheet's rise is a dropped frame. -->
+    <AndroidEnableSGenConcurrent>true</AndroidEnableSGenConcurrent>
     <!-- The Android runtimes come from the Android SDK. Since .NET SDK 10.0.4xx a trimmed app also gets the build
          machine's own runtime (win-x64) added for publishing, which has no Android packs to restore. -->
     <UseDefaultPublishRuntimeIdentifier>false</UseDefaultPublishRuntimeIdentifier>

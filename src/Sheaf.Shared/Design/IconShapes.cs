@@ -23,6 +23,7 @@ public static class IconShapes
         ["chevron-right"] = "M9 6l6 6-6 6",
         ["chevron-left"] = "M15 6l-6 6 6 6",
         ["more"] = "M5 12h.01M12 12h.01M19 12h.01",
+        ["sliders"] = "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h10M18 18h2M13 6a2 2 0 1 0 4 0a2 2 0 1 0-4 0M7 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0M14 18a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
         ["search"] = "M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M20 20l-4-4",
         ["folder"] = "M3 7h6l2 2h10v10H3z",
         ["file"] = "M6 3h8l4 4v14H6zM14 3v4h4",

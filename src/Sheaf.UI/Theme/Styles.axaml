@@ -368,6 +368,11 @@
     <Setter Property="Padding" Value="16" />
     <Setter Property="CornerRadius" Value="26" />
   </Style>
+  <!-- A phone's pen sheet: nearly the screen's width, with a sheet's corners. -->
+  <Style Selector="FlyoutPresenter.pen.sheet">
+    <Setter Property="CornerRadius" Value="30" />
+    <Setter Property="Padding" Value="16,16,16,12" />
+  </Style>
   <!-- Menus for fingers (Editor/SlideMenu): the menu's own padding and corners, rows tinted as menu items are. -->
   <Style Selector="FlyoutPresenter.slide">
     <Setter Property="Padding" Value="6" />
@@ -388,6 +393,11 @@
        they lay a denser Glass tint over it (they open over the cards too). -->
   <Style Selector="FlyoutPresenter.glass, MenuFlyoutPresenter.glass">
     <Setter Property="Background" Value="{DynamicResource GlassDense}" />
+  </Style>
+  <!-- A phone's pen sheet lies over the dock and its strip, which the frost doesn't blur (it blurs the page): it lays
+       the glass's colour solid, so the tools don't show through. After the glass above. -->
+  <Style Selector="FlyoutPresenter.pen.sheet">
+    <Setter Property="Background" Value="{DynamicResource GlassSheet}" />
   </Style>
   <Style Selector="ToolTip">
     <Setter Property="Background" Value="{DynamicResource Text}" />

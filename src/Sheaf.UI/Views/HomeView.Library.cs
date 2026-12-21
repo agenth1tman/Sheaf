@@ -15,9 +15,10 @@ namespace Sheaf.UI.Views;
 
 /// <summary>
 /// Home's library work: adding PDFs as notebooks (picked, or dropped from another app), choosing several notebooks to
-/// move or delete together, and carrying a notebook onto a shelf: a mouse drag on its cover, or a hold then a move with
-/// a finger. The cover lifts and follows the pointer, a shelf under it leans out to take it, and let go there it
-/// shrinks into the shelf; let go anywhere else it flies back to its place.
+/// move or delete together, and carrying a notebook onto a shelf or folder: a mouse drag on its cover, or a press held
+/// a moment with a finger or pen (the cover lifts under it, with a tick in the hand). The cover follows the pointer,
+/// a shelf under it leans out to take it, and let go there it shrinks into the shelf; let go anywhere else it flies
+/// back to its place. Its menu is the three dots beside its name.
 /// </summary>
 public partial class HomeView
 {
@@ -41,7 +42,8 @@ public partial class HomeView
         AddHandler(PointerPressedEvent, CarryPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerMovedEvent, CarryMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerReleasedEvent, CarryReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(PointerCaptureLostEvent, (_, e) => { if (_carry is { } carry && carry.Pointer == e.Pointer.Id) LetGo(null); }, RoutingStrategies.Bubble, handledEventsToo: true);
+        AddHandler(PointerCaptureLostEvent, (_, e) => { if (!_taking && _carry is { } carry && carry.Pointer == e.Pointer.Id) LetGo(null); }, RoutingStrategies.Bubble, handledEventsToo: true);
+        _hold.Tick += (_, _) => HeldLongEnough();
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape && _choosing)
@@ -192,11 +194,13 @@ public partial class HomeView
         public required Button Tile;
         public required LibraryItem Item;
         public required long Pointer;
+        public required IPointer Finger;
         public required PointerType Device;
         public required Point Pressed;
-        public Point Grab;
+        public Point Grab, Last;
+        public double LastSeen;
         public Size Size;
-        public bool Lifted, Held;
+        public bool Lifted;
         public NotebookCover? Picture;
         public (Control Target, string Folder)? Over;
         public Point At;
@@ -205,16 +209,37 @@ public partial class HomeView
 
     Carry? _carry;
     PopupFlyoutBase? _tileMenu;
+    PointerType _pressDevice = PointerType.Mouse;
+
+    /// <summary>How long a finger or pen rests on a cover before it lifts (ms), and how far it may stray meanwhile (DIPs).</summary>
+    const int HoldMs = 320;
+    const double HoldReach = 10;
+
+    // A wait for a finger to have rested, not something that moves: a timer is right for it.
+    readonly Avalonia.Threading.DispatcherTimer _hold = new() { Interval = TimeSpan.FromMilliseconds(HoldMs) };
 
     void CarryPressed(object? sender, PointerPressedEventArgs e)
     {
         _pressKeys = e.KeyModifiers;
+        _pressDevice = e.Pointer.Type;
         if (_carry is { Lifted: true }) return;
         _carry = null;
+        _hold.Stop();
         if (_choosing || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed && e.Pointer.Type == PointerType.Mouse) return;
+        // The three dots beside the name are a button of their own inside the cover's: a press there is theirs.
         if ((e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is not { Tag: LibraryItem { Kind: LibraryItem.Kinds.Notebook } item } tile) return;
         if (!Notebooks.IsVisualAncestorOf(tile)) return;
-        _carry = new Carry { Tile = tile, Item = item, Pointer = e.Pointer.Id, Device = e.Pointer.Type, Pressed = e.GetPosition(this) };
+        Point at = e.GetPosition(this);
+        _carry = new Carry { Tile = tile, Item = item, Pointer = e.Pointer.Id, Finger = e.Pointer, Device = e.Pointer.Type, Pressed = at, Last = at, LastSeen = e.Timestamp / 1000.0 };
+        if (e.Pointer.Type != PointerType.Mouse) _hold.Start();
+    }
+
+    /// <summary>A finger or pen has rested on a cover: it lifts, ready to be carried.</summary>
+    void HeldLongEnough()
+    {
+        _hold.Stop();
+        if (_carry is not { Lifted: false } carry || carry.Device == PointerType.Mouse) return;
+        Lift(carry, carry.Last, carry.LastSeen);
     }
 
     void CarryMoved(object? sender, PointerEventArgs e)
@@ -222,11 +247,20 @@ public partial class HomeView
         if (_carry is not { } carry || carry.Pointer != e.Pointer.Id) return;
         Point at = e.GetPosition(this);
         double moved = Math.Abs(at.X - carry.Pressed.X) + Math.Abs(at.Y - carry.Pressed.Y);
+        (carry.Last, carry.LastSeen) = (at, e.Timestamp / 1000.0);
         if (!carry.Lifted)
         {
-            // The mouse carries by dragging; a finger or pen only after holding the cover (its menu opened), else it scrolls.
-            if (carry.Device == PointerType.Mouse ? moved > 6 : carry.Held && moved > 10) Lift(carry, e);
-            else if (carry.Device != PointerType.Mouse && !carry.Held && moved > 10) _carry = null;
+            // The mouse carries by dragging; a finger or pen once it has rested on the cover a moment (HeldLongEnough).
+            // Moved off before that, it is scrolling the page.
+            if (carry.Device == PointerType.Mouse)
+            {
+                if (moved > 6) Lift(carry, at, e.Timestamp / 1000.0);
+            }
+            else if (moved > HoldReach)
+            {
+                _hold.Stop();
+                _carry = null;
+            }
             return;
         }
         Follow(carry, at, e.Timestamp / 1000.0);
@@ -236,6 +270,7 @@ public partial class HomeView
     void CarryReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (_carry is not { } carry || carry.Pointer != e.Pointer.Id) return;
+        _hold.Stop();
         if (!carry.Lifted)
         {
             _carry = null;
@@ -247,22 +282,24 @@ public partial class HomeView
         LetGo(carry.Over);
     }
 
-    /// <summary>The cover held long with a finger: its menu opened; moved on from there, the menu goes and the cover is carried.</summary>
-    void NoteHeldTile(object? sender)
-    {
-        if (_carry is { } carry && ReferenceEquals(carry.Tile, sender) && carry.Device != PointerType.Mouse) carry.Held = true;
-    }
-
-    void Lift(Carry carry, PointerEventArgs e)
+    void Lift(Carry carry, Point at, double time)
     {
         if (carry.Tile.GetVisualDescendants().OfType<NotebookCover>().FirstOrDefault() is not { } board || board.TranslatePoint(default, this) is not { } corner) return;
         _tileMenu?.Hide();
         _tileMenu = null;
         carry.Lifted = true;
+        // A finger's moves now belong to the carry: left with the cover's button, the list under it took them as a
+        // scroll as soon as the finger moved, and the lifted cover stayed where it was.
+        if (carry.Device != PointerType.Mouse)
+        {
+            _taking = true;
+            carry.Finger.Capture(this);
+            _taking = false;
+        }
         carry.Size = board.Bounds.Size;
         carry.Grab = carry.Pressed - corner;
         carry.LastX = carry.Pressed.X;
-        carry.LastTime = e.Timestamp / 1000.0;
+        carry.LastTime = time;
         // Pointer capture stays with the cover's button: moves reach Home through the tunnel above.
         var picture = new NotebookCover { Cover = carry.Item.Cover, Title = carry.Item.Title, Width = carry.Size.Width, Height = carry.Size.Height, IsHitTestVisible = false };
         DragLayer.Children.Add(picture);
@@ -276,8 +313,11 @@ public partial class HomeView
             Place(carry);
         }, 1);
         _lift.Target = Motion.Reduced ? 1 : 1.07;
-        Follow(carry, e.GetPosition(this), e.Timestamp / 1000.0);
+        Follow(carry, at, time);
     }
+
+    // While Home takes the finger from the cover's button, the button's loss of it isn't the carry's end.
+    bool _taking;
 
     SpringMotion? _lift, _flight;
     double _liftScale = 1;
@@ -442,6 +482,7 @@ public partial class HomeView
     {
         if (_carry is not { } carry) return;
         _carry = null;
+        _hold.Stop();
         _scrolling?.Stop();
         _lift?.Catch();
         carry.Over?.Target.Classes.Set("droptarget", false);

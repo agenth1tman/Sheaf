@@ -111,7 +111,8 @@ public sealed class PageStrip : Control
             if (tile.Bottom < -Gap || tile.Top > Bounds.Height + Gap) continue;
             if (_canvas.PictureOf(i) is not { } picture) continue;
             var target = new SKRect((float)tile.Left, (float)tile.Top, (float)tile.Right, (float)tile.Bottom);
-            var place = new PlacedPicture(picture, PageRaster.OnPixels(PageDrawing.Transform(document.Pages[i], target), origin.X, origin.Y, scaling), target);
+            var place = new PlacedPicture(picture, PageRaster.OnPixels(PageDrawing.Transform(document.Pages[i], target), origin.X, origin.Y, scaling), target,
+                Slot: document.Pages[i], Heavy: _canvas.IsHeavy(i));
             if (held) lifted = place with { Shadow = SKRect.Inflate(target, 2, 2) };
             else placed.Add(place);
         }

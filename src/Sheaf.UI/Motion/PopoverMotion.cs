@@ -23,17 +23,24 @@ public static class PopoverMotion
         flyout.Closed += (_, _) => { if (surface is not null) closed?.Invoke(surface); };
         SpringMotion? spring = null;
         bool leaving = false, gone = false;
+        // One transform for the popover's life, changed in place: a new group of transforms at every frame was a
+        // little rubbish for the collector 200 times a second.
+        var grow = new ScaleTransform();
+        var lift = new TranslateTransform();
+        var moved = new TransformGroup { Children = { grow, lift } };
+        // While it moves, the popover is one picture, scaled and faded: drawn afresh at each size, its words and icons
+        // were set again at every frame. Still, it is drawn as itself, sharp.
+        var picture = new BitmapCache();
         void Apply(double t)
         {
             if (surface is null) return;
             // t runs 0 to 1: from slightly small, low and clear to in place. The spring may pass 1 a touch; only the
             // size and lift follow it, the opacity stops at full.
             surface.Opacity = Math.Clamp(t * 1.6, 0, 1);
-            double scale = 0.94 + 0.06 * t;
-            surface.RenderTransform = new TransformGroup
-            {
-                Children = { new ScaleTransform(scale, scale), new TranslateTransform(0, (fromBottom ? 14 : -10) * (1 - t)) },
-            };
+            grow.ScaleX = grow.ScaleY = 0.94 + 0.06 * t;
+            lift.Y = (fromBottom ? 14 : -10) * (1 - t);
+            // Settled in place (the spring ends exactly on 1).
+            if (!leaving && t == 1) surface.CacheMode = null;
             // Nearly out of sight on the way out: now it really closes.
             if (leaving && t < 0.04) Go();
         }
@@ -42,12 +49,14 @@ public static class PopoverMotion
             if (gone) return;
             gone = true;
             spring?.Catch();
+            if (surface is not null) surface.CacheMode = null;
             flyout.Hide();
         }
         flyout.Opened += (_, _) =>
         {
             leaving = gone = false;
             if ((surface = surfaceOf()) is null) return;
+            surface.RenderTransform = Motion.Reduced ? null : moved;
             opened?.Invoke(surface);
             surface.RenderTransformOrigin = new RelativePoint(0.5, fromBottom ? 1 : 0, RelativeUnit.Relative);
             if (Motion.Reduced)
@@ -57,6 +66,7 @@ public static class PopoverMotion
                 surface.Opacity = 1;
                 return;
             }
+            surface.CacheMode = picture;
             Apply(0);
             spring = new SpringMotion(surface, Shared.Design.MotionTokens.Settle, Apply);
             spring.Target = 1;
@@ -76,6 +86,7 @@ public static class PopoverMotion
             }
             // Out from wherever it is, even mid-way in, on the quicker spring.
             spring.Catch();
+            surface.CacheMode = picture;
             spring = new SpringMotion(surface, Shared.Design.MotionTokens.Snappy, Apply, spring.Value);
             spring.Target = 0;
         };

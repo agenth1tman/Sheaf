@@ -419,7 +419,24 @@ public partial class HomeView : UserControl
     {
         if ((sender as Control)?.Tag is not LibraryItem item || item.Kind == LibraryItem.Kinds.Up) return;
         e.Handled = true;
-        NoteHeldTile(sender);
+        // A finger or pen held on a cover picks it up to carry (Library); its menu is the three dots by its name. A
+        // right click, the menu key, and a hold on a shelf's row in the sidebar still open it here.
+        if (_pressDevice != PointerType.Mouse && sender is Button tile && tile.Classes.Contains("tile") && e.TryGetPosition(tile, out _)) return;
+        ShowMenu(TileMenu(item, (Control)sender!), (Control)sender!, e);
+    }
+
+    /// <summary>The three dots beside a notebook's or shelf's name: its menu, dropping from them.</summary>
+    void OnTileMore(object? sender, RoutedEventArgs e)
+    {
+        // The cover's own click mustn't follow (the dots sit inside its button).
+        e.Handled = true;
+        if (sender is not Button dots || dots.FindAncestorOfType<Button>() is not { Tag: LibraryItem item } tile || item.Kind == LibraryItem.Kinds.Up) return;
+        ShowMenu(TileMenu(item, tile), dots, null);
+    }
+
+    /// <summary>What can be done with a notebook, or with a shelf or folder.</summary>
+    List<MenuChoice> TileMenu(LibraryItem item, Control sender)
+    {
         List<MenuChoice> items;
         if (item.Kind == LibraryItem.Kinds.Notebook)
         {
@@ -429,7 +446,7 @@ public partial class HomeView : UserControl
                 PathsEqual(here, folder), () => Try("moving a notebook", () => NotebookLibrary.Move(item.Path, folder))))];
             items =
             [
-                new("Open", "book", false, () => Open(item.Path, sender as Control, item.Cover)),
+                new("Open", "book", false, () => Open(item.Path, sender, item.Cover)),
                 new("Rename…", "edit-text", false, () => _ = RenameNotebookAsync(item)),
                 new("Cover Colour", "paint", Sub: [.. LibraryShelf.Covers.Select(c => new MenuChoice(c.Name, null, c.Argb == item.Cover,
                     () => Try("changing a cover", () => NotebookLibrary.SetCover(item.Path, c.Argb))))]),
@@ -447,7 +464,7 @@ public partial class HomeView : UserControl
                 new("-"),
                 new("Delete…", "trash", false, () => _ = DeleteAsync(item)),
             ];
-        ShowMenu(items, (Control)sender!, e);
+        return items;
     }
 
     void OnRecentMenu(object? sender, ContextRequestedEventArgs e)
@@ -472,13 +489,17 @@ public partial class HomeView : UserControl
     /// A menu as the platform has them: on Android a popover whose submenus slide in place, opened beside what was held,
     /// with a tick felt in the hand; on Windows a menu at the pointer with submenus beside.
     /// </summary>
-    void ShowMenu(IReadOnlyList<MenuChoice> items, Control target, ContextRequestedEventArgs e)
+    /// <param name="e">The hold or right click that asked for it; null when a button did (the three dots).</param>
+    void ShowMenu(IReadOnlyList<MenuChoice> items, Control target, ContextRequestedEventArgs? e)
     {
         if (SlideMenu.InUse)
         {
-            _swallowClick = true;
-            Haptics.Tick();
-            Flyout popover = SlideMenu.Popover(items, PlacementMode.BottomEdgeAlignedLeft, 4, Math.Max(220, Bounds.Width - 38), Math.Max(200, Bounds.Height - 24));
+            // A hold's lift would else press what is under the finger; a button's tap has already been and gone.
+            _swallowClick = e is not null;
+            if (e is not null) Haptics.Tick();
+            Flyout popover = SlideMenu.Popover(items, e is null ? PlacementMode.BottomEdgeAlignedRight : PlacementMode.BottomEdgeAlignedLeft, 4,
+                Math.Max(220, Bounds.Width - 38), Math.Max(200, Bounds.Height - 24));
+            if (e is null) PopoverMotion.Attach(popover, () => (popover.Content as Control)?.FindAncestorOfType<FlyoutPresenter>(), fromBottom: false);
             _tileMenu = popover;
             popover.ShowAt(target);
             return;
@@ -486,7 +507,15 @@ public partial class HomeView : UserControl
         var menu = new MenuFlyout();
         _tileMenu = menu;
         foreach (object item in EditorView.MenuItems(items)) menu.Items.Add(item);
-        if (e.TryGetPosition(target, out _)) menu.ShowAt(target, showAtPointer: true);
+        if (e is null)
+        {
+            // From the dots: dropping from them and settling, as New's menu does from its button.
+            menu.Placement = PlacementMode.BottomEdgeAlignedLeft;
+            menu.VerticalOffset = 4;
+            PopoverMotion.Attach(menu, () => menu.Items.OfType<Control>().FirstOrDefault()?.FindAncestorOfType<MenuFlyoutPresenter>(), fromBottom: false);
+            menu.ShowAt(target);
+        }
+        else if (e.TryGetPosition(target, out _)) menu.ShowAt(target, showAtPointer: true);
         else menu.ShowAt(target);
     }
 

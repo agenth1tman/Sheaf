@@ -72,6 +72,9 @@ public partial class App : Application
             Inspect.Inspector.Start(inspect + 1 < args.Length && int.TryParse(args[inspect + 1], out int port) ? port : Inspect.Inspector.DefaultPort);
         if (args.Contains("--reduce-motion")) Motion.Force(true);
         if (args.Contains("--slide-menus")) Editor.SlideMenu.Force();
+        // "--render-hz 200": frames on a steady clock, for timing them while the screens are asleep.
+        int hz = Array.IndexOf(args, "--render-hz");
+        if (hz >= 0 && hz + 1 < args.Length && double.TryParse(args[hz + 1], System.Globalization.CultureInfo.InvariantCulture, out double rate)) Inspect.FrameProbe.UseSteadyClock(rate);
         if (!args.Contains("--frame-log")) return;
         var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
         timer.Tick += (_, _) =>

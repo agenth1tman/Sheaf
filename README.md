@@ -250,8 +250,9 @@ width, fill, opacity, solid, dashed or dotted lines and line ends; a text box's 
 colour and alignment; and a picture's crop, rounded corners, opacity and tint. Shapes, lines and drawings can be in
 any of the nine pens, and a pie's sweep is set there too. Its shapes and vector tools match Sheaf's: every shape,
 lines with chosen ends, curves through points (drag a point to bend one, tap a chosen curve to add a point), the
-Path Pen, Vertex Select (press Select again, twice, or D) and hold to snap. The Android app has been run on emulated
-phones and tablets, not yet on a real device.
+Path Pen, Vertex Select (press Select again, twice, or D) and hold to snap. Preview 4 was tried on one real phone (a
+Redmi Note 12) and was too slow there; Preview 5 goes after the causes, measured on a PC and emulators, and has not
+yet been run on a real device.
 
 Sheaf Preview has a new ink engine. Each finger and pen is tracked on its own, so a hand resting on the screen while
 the pen writes draws nothing and doesn't scroll, and a pen landing takes over from a finger. Two fingers tapped
@@ -338,8 +339,12 @@ It behaves as each platform does. On Windows: right-click the page or anything o
 copy, paste, duplicate, turn, style, delete; or paste, add or duplicate a page, paper, fit width), with the keyboard
 shortcuts shown; switches look like Windows 11's; covers lift under the pointer; Sheaf's own title bar keeps snapping
 and snap layouts. On Android and other touch screens: hold a finger on the page (where it wouldn't be writing: once
-a pen has been used, or with Select, Lasso or Hand) or on a cover for the same menus, made for fingers, with a tick
-felt in the hand; switches look like Android's; Back closes what is open. The selection, its handles and the lasso
+a pen has been used, or with Select, Lasso or Hand) for the same menus, made for fingers, with a tick felt in the
+hand; switches look like Android's; Back closes what is open. A switch flips on a tap or a deliberate drag across
+it, and a scroll that starts on one scrolls the page. On Home, press and hold a notebook's cover (or drag it with
+the mouse) to pick it up and drop it on a shelf, a folder or the bar of places that rises; its menu is the three
+dots beside its name. On a phone the pen's settings and the brush library are sheets made for a thumb, from the foot
+of the screen. The selection, its handles and the lasso
 are in the accent. Going to a page from the strip, or to a page just added, glides there; the page strip can be
 flung and settles at its ends, and it glides along to show the page in view. When the window is too narrow for the page strip and the Style panel beside the page
 (a tablet held upright, a narrow window), the strip steps aside for the Style panel and comes back when there is
@@ -581,9 +586,11 @@ The file list, primary button, progress, cancel, result line and Recent files co
   pressure through Wintab needs a tablet driver; they were built to Windows' pen and touch input and to the Wintab
   interface but tested here with a mouse only.
 - Tidying straightens and evens handwriting; it doesn't redraw letters in a new hand.
-- Sheaf Preview for Android has run on Android 14 emulators (a phone and a tablet), not on a real device: pen
-  pressure, palm rejection with a real hand, a mouse on an Android tablet, and the speed of real hardware are
-  untested.
+- Sheaf Preview for Android: Preview 4 ran on one real phone (a Redmi Note 12), where it was slow and jittery.
+  Preview 5's speed work was measured on a Windows PC (on a steady 200 Hz clock, with the screens asleep) and on
+  Android 14 emulators, which run on the PC's processor and graphics card; it has not been run on a real phone or
+  tablet, so its speed there, whether it reaches 120 Hz, pen pressure, palm rejection with a real hand and a mouse on
+  an Android tablet are untested.
 - In Sheaf Preview, the new pens and brushes were tried with a mouse and with the test tool's simulated pen, not with a
   real pen, a finger or on a real Android device. The sliding menus and Brush Studio's phone layout were tried on the
   emulators, not on a real phone or tablet. Windows touch screens get the PC menus (submenus beside), and a finger

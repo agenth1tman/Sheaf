@@ -12,8 +12,9 @@ namespace Sheaf.UI.Controls;
 /// On Windows it is Windows 11's toggle: a slim outlined track with a small dot when off, filled with the accent when
 /// on, the dot growing under the pointer and stretching while pressed. On Android it is Material's switch: a taller
 /// track whose thumb is small when off and grows when on, and grows again while pressed. The thumb slides on a spring,
-/// so a quick second tap turns it round mid-way. The thumb can also be dragged: it follows the finger both ways and,
-/// let go, settles on the side it is nearer, which sets the switch; a press that barely moves is a tap. Keyboard Space
+/// so a quick second tap turns it round mid-way. The thumb can also be dragged, deliberately: past a tap's wobble it
+/// follows the finger both ways and, let go most of the way across (or flicked), goes over; less than that it settles
+/// back. A press that barely moves is a tap; one that moves up or down is the page being scrolled. Keyboard Space
 /// toggles it; screen readers see a toggle.
 /// </summary>
 public sealed class Switch : ToggleButton
@@ -27,14 +28,22 @@ public sealed class Switch : ToggleButton
     readonly SpringMotion _on, _hover, _press;
     double _onShown, _hoverShown, _pressShown;
     bool _keyboardFocus;
-    // A drag of the thumb: where the press began, the thumb's place then, whether it has moved past the slop, which
-    // way it last went, and a click to swallow (the drag has set the switch itself).
-    double _pressX, _pressOn, _lastX;
-    bool _pressing, _dragging, _swallowClick;
+    // A drag of the thumb: where the press began, the thumb's place then, whether it has become a drag, which way it
+    // last went, how fast, and a click to swallow (the drag has set the switch itself, or the press was a scroll).
+    Point _pressAt;
+    double _pressOn, _lastX, _dragFrom;
+    bool _pressing, _dragging, _swallowClick, _notATap;
     int _heading;
+    readonly VelocityTracker _speed = new();
 
-    /// <summary>How far the finger moves before a press becomes a drag (DIPs).</summary>
-    const double Slop = 4;
+    /// <summary>
+    /// How far sideways the pointer moves before a press becomes a drag (DIPs): well past a tap's wobble, more for a
+    /// finger than a mouse. At 4 a tap that slid a little became a drag and the switch stayed as it was.
+    /// </summary>
+    static double SlopFor(PointerType device) => device == PointerType.Mouse ? 6 : 12;
+
+    /// <summary>A drag sets the switch only when the thumb was taken this much of the way across, or flicked that way.</summary>
+    const double Deliberate = 0.6, FlickSpeed = 300;
 
     static Switch()
     {
@@ -74,22 +83,37 @@ public sealed class Switch : ToggleButton
     {
         base.OnPointerPressed(e);
         if (!IsEnabled || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-        (_pressing, _dragging, _heading) = (true, false, 0);
-        _pressX = _lastX = e.GetPosition(this).X;
+        (_pressing, _dragging, _notATap, _heading) = (true, false, false, 0);
+        _pressAt = e.GetPosition(this);
+        _lastX = _pressAt.X;
         _pressOn = Math.Clamp(_onShown, 0, 1);
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
-        if (!_pressing) return;
-        double dx = e.GetPosition(this).X - _pressX;
-        if (!_dragging && Math.Abs(dx) < Slop) return;
-        _dragging = true;
+        if (!_pressing || _notATap) return;
+        Point at = e.GetPosition(this);
+        double dx = at.X - _pressAt.X, dy = at.Y - _pressAt.Y;
+        if (!_dragging)
+        {
+            double slop = SlopFor(e.Pointer.Type);
+            // Up or down first: the page under the switch is being scrolled, and the switch stays out of it.
+            if (Math.Abs(dy) > slop && Math.Abs(dy) > Math.Abs(dx))
+            {
+                _notATap = true;
+                return;
+            }
+            if (Math.Abs(dx) < slop || Math.Abs(dx) < Math.Abs(dy) * 1.5) return;
+            _dragging = true;
+            // The thumb starts from where the drag was recognised, so it doesn't jump the slop.
+            _dragFrom = at.X;
+            _speed.Clear();
+        }
+        _speed.Add(e.Timestamp / 1000.0, at.X);
         // The thumb stays under the finger, held at the track's ends.
-        _on.Jump(Math.Clamp(_pressOn + dx / Travel, 0, 1));
-        double x = e.GetPosition(this).X;
-        if (Math.Abs(x - _lastX) > 0.5) (_heading, _lastX) = (Math.Sign(x - _lastX), x);
+        _on.Jump(Math.Clamp(_pressOn + (at.X - _dragFrom) / Travel, 0, 1));
+        if (Math.Abs(at.X - _lastX) > 0.5) (_heading, _lastX) = (Math.Sign(at.X - _lastX), at.X);
         InvalidateVisual();
         e.Handled = true;
     }
@@ -97,16 +121,21 @@ public sealed class Switch : ToggleButton
     protected override void OnPointerReleased(PointerReleasedEventArgs e)
     {
         bool dragged = _dragging;
-        double place = _onShown;
-        _pressing = _dragging = false;
-        // A drag sets the switch to the side it was let go nearer; the click a button makes on release is swallowed.
-        _swallowClick = dragged;
+        double place = _onShown, speed = dragged ? _speed.Speed(e.Timestamp / 1000.0) : 0;
+        // A drag sets the switch itself; a press that turned into a scroll sets nothing. Either way the click a button
+        // makes on release is swallowed.
+        _swallowClick = dragged || _notATap;
+        _pressing = _dragging = _notATap = false;
         base.OnPointerReleased(e);
         _swallowClick = false;
         if (!dragged) return;
-        bool on = place >= 0.5;
+        // Taken most of the way across, or flicked across: it goes over. Anything less settles back where it was.
+        bool was = _pressOn >= 0.5;
+        bool crossed = was ? place <= 1 - Deliberate || speed < -FlickSpeed && place < 0.9 : place >= Deliberate || speed > FlickSpeed && place > 0.1;
+        bool on = crossed ? !was : was;
         if ((IsChecked == true) != on) IsChecked = on;
-        else _on.Target = on ? 1 : 0;
+        // From where the finger left it, with the speed it had.
+        _on.Throw(on ? 1 : 0, Math.Clamp(speed / Travel, -12, 12));
         e.Handled = true;
     }
 
@@ -114,8 +143,8 @@ public sealed class Switch : ToggleButton
     {
         base.OnPointerCaptureLost(e);
         if (!_pressing) return;
-        // Taken away mid-drag (a sheet closing, say): back to the side it is set to.
-        _pressing = _dragging = false;
+        // Taken away mid-drag (a sheet closing, the page starting to scroll): back to the side it is set to.
+        _pressing = _dragging = _notATap = false;
         _on.Target = IsChecked == true ? 1 : 0;
     }
 

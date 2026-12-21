@@ -233,4 +233,26 @@ public class DesignSystemTests
         Assert.True(Atelier.IsLightCover(Atelier.Covers.First(c => c.Name == "Bone").Argb));
         Assert.False(Atelier.IsLightCover(Atelier.Covers.First(c => c.Name == "Lamp Black").Argb));
     }
+
+    /// <summary>
+    /// Every icon the screens ask for by name is one the design system has: a name it lacks draws nothing, and the
+    /// button looks blank (Brush Studio's did, asking for "sliders").
+    /// </summary>
+    [Fact]
+    public void EveryIconTheScreensAskForExists()
+    {
+        string? root = AppContext.BaseDirectory;
+        while (root is not null && !File.Exists(Path.Combine(root, "Sheaf.slnx"))) root = Path.GetDirectoryName(root);
+        Assert.NotNull(root);
+        var asked = new System.Text.RegularExpressions.Regex(@"Shape\s*=\s*""([a-z][a-z0-9-]*)""");
+        var missing = new SortedSet<string>();
+        foreach (string file in Directory.EnumerateFiles(Path.Combine(root, "src", "Sheaf.UI"), "*.*", SearchOption.AllDirectories))
+        {
+            if (!file.EndsWith(".cs", StringComparison.Ordinal) && !file.EndsWith(".axaml", StringComparison.Ordinal)) continue;
+            if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) || file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
+            foreach (System.Text.RegularExpressions.Match match in asked.Matches(File.ReadAllText(file)))
+                if (!IconShapes.Paths.ContainsKey(match.Groups[1].Value)) missing.Add($"{match.Groups[1].Value} ({Path.GetFileName(file)})");
+        }
+        Assert.True(missing.Count == 0, "icons asked for but not in IconShapes: " + string.Join(", ", missing));
+    }
 }

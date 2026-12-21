@@ -10,7 +10,10 @@ namespace Sheaf.UI.Editor;
 /// <summary>A page picture and where it goes, from page points to the canvas.</summary>
 /// <param name="Before">When the page only gained objects since its last picture: that picture, and one of just what was
 /// added. Until the new picture's pixels come, the old pixels with the additions on top show it (see PageRaster).</param>
-public readonly record struct PlacedPicture(SKPicture Picture, SKMatrix Place, SKRect Shadow, (SKPicture Old, SKPicture Added)? Before = null);
+/// <param name="Slot">What the picture is of (its page): while a new picture's pixels are painted, the pixels last shown
+/// for the same page stand in, rather than the whole page being drawn on the render thread.</param>
+/// <param name="Heavy">A page with much on it: never drawn itself on the render thread (see PageRaster).</param>
+public readonly record struct PlacedPicture(SKPicture Picture, SKMatrix Place, SKRect Shadow, (SKPicture Old, SKPicture Added)? Before = null, object? Slot = null, bool Heavy = false);
 
 /// <summary>
 /// What the canvas shows in one frame, handed to the render thread: the background, each page in view as a picture
@@ -54,7 +57,7 @@ public sealed class PagesDrawing(Rect bounds, SKColor background, IReadOnlyList<
         foreach (PlacedPicture page in pages)
         {
             canvas.DrawRect(SKRect.Inflate(page.Shadow, 0.5f, 0.5f), shadow);
-            if (pixels is not null) pixels.Draw(canvas, page.Picture, page.Place, page.Before);
+            if (pixels is not null) pixels.Draw(canvas, page.Picture, page.Place, page.Before, slot: page.Slot, heavy: page.Heavy);
             else
             {
                 canvas.Save();

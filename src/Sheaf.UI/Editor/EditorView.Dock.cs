@@ -788,6 +788,9 @@ public partial class EditorView
     /// </summary>
     Flyout PenFlyout(Control content, Control under, bool scrolls = true)
     {
+        // On a phone it is a sheet over the dock and its strip, from the screen's foot to under the top bar: above
+        // the strip it had barely half the screen, and its last settings were cut off.
+        bool sheet = _room == WidthClass.Compact && under == Dock;
         // No taller than the room above the strip (a phone, a small window, large text): it scrolls instead of
         // covering the strip and the dock, its bar showing only while scrolled or pointed at. Brush Studio fits
         // itself to the room and scrolls its own settings, so it isn't wrapped.
@@ -798,7 +801,12 @@ public partial class EditorView
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
             AllowAutoHide = true,
         };
-        var flyout = new Flyout { Content = body, Placement = PlacementMode.Top, VerticalOffset = AboveStrip(under), FlyoutPresenterClasses = { "pen" } };
+        var flyout = new Flyout
+        {
+            Content = body, Placement = PlacementMode.Top, FlyoutPresenterClasses = { "pen" },
+            VerticalOffset = sheet ? Dock.Bounds.Height + Dock.Margin.Bottom - 8 : AboveStrip(under),
+        };
+        if (sheet) flyout.FlyoutPresenterClasses.Add("sheet");
         Rise(flyout, () => content.FindAncestorOfType<FlyoutPresenter>(), fromBottom: true);
         return flyout;
     }
@@ -811,6 +819,9 @@ public partial class EditorView
     {
         const double inside = 16 * 2 + 2, widest = 900; // the popover's padding and edge
         double top = Case.TranslatePoint(default, this) is { } at ? at.Y : Bounds.Height;
+        // A phone's sheet: the screen's width less a small margin, and all the height under the top bar.
+        if (_room == WidthClass.Compact)
+            return new Size(Math.Max(200, Bounds.Width - 16 - inside), Math.Max(160, Bounds.Height - DocBar.Bounds.Height - 16 - inside));
         return new Size(Math.Max(200, Math.Min(widest, Bounds.Width - 24) - inside),
             // A phone on its side has little more than this above the strip: the popover scrolls rather than run
             // down over the strip and the dock.
@@ -854,12 +865,13 @@ public partial class EditorView
                 _penFlyout?.Hide();
                 ShowStudio();
             };
+            made.CloseRequested += (_, _) => _penFlyout?.Hide();
             _penPanel = made;
         }
         PenSettings settings = _penPanel;
         // Opened again while the last popover still sinks away: it gives the panel up.
         if (settings.Parent is ScrollViewer held) held.Content = null;
-        settings.Fit(PenRoom().Width);
+        settings.Fit(PenRoom().Width, _room == WidthClass.Compact);
         settings.Show(_presets[_preset]);
         var flyout = PenFlyout(settings, PenAnchor);
         flyout.Closed += (_, _) =>
@@ -887,8 +899,15 @@ public partial class EditorView
     /// <summary>The brush library: picking a brush puts it in the chosen pen's place.</summary>
     void ShowLibrary()
     {
-        var library = new BrushLibrary(KeptPens.BrushOf(_presets[_preset]).Id, [.. _presets.Select(p => KeptPens.BrushOf(p).Id)], PenRoom());
-        var flyout = PenFlyout(library, PenAnchor);
+        bool phone = _room == WidthClass.Compact;
+        var library = new BrushLibrary(KeptPens.BrushOf(_presets[_preset]).Id, [.. _presets.Select(p => KeptPens.BrushOf(p).Id)], PenRoom(), phone);
+        // A phone's library keeps its heading and sets in place and scrolls its brushes itself.
+        var flyout = PenFlyout(library, PenAnchor, scrolls: !phone);
+        library.BackRequested += (_, _) =>
+        {
+            flyout.Hide();
+            ShowPenSettings(_preset);
+        };
         library.Picked += (_, brush) =>
         {
             flyout.Hide();

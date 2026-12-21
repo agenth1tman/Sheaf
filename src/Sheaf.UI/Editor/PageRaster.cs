@@ -61,6 +61,8 @@ public sealed class PageRaster
     readonly Dictionary<SKPicture, Entry> _entries = new(ReferenceEqualityComparer.Instance);
     // A page picture made by adding objects to an earlier one: that one, and a picture of what was added.
     readonly Dictionary<SKPicture, (SKPicture Old, SKPicture Added)> _before = new(ReferenceEqualityComparer.Instance);
+    // For each page (its slot), the picture last drawn from its own pixels: they stand in for a newer picture's.
+    readonly Dictionary<object, SKPicture> _shown = new(ReferenceEqualityComparer.Instance);
     readonly Action _redraw;
     GRContext? _gpu;
     long _frame;
@@ -89,6 +91,7 @@ public sealed class PageRaster
             foreach (Entry entry in _entries.Values) Let(entry);
             _entries.Clear();
             _before.Clear();
+            _shown.Clear();
             _gpu = gpu;
         }
         return true;
@@ -106,7 +109,15 @@ public sealed class PageRaster
     /// <param name="exact">Something turned or stretched by hand: pixels made at another angle or size are not
     /// stretched to fit (turned with it, its lines went jagged until it was let go), but the picture is drawn itself
     /// when it isn't too much to draw each frame, and smoothed more when it is.</param>
-    public void Draw(SKCanvas canvas, SKPicture picture, SKMatrix place, (SKPicture Old, SKPicture Added)? before = null, bool exact = false)
+    /// <param name="slot">What the picture is of (its page). Until this picture's pixels are painted, and when it isn't an
+    /// earlier one with more on top (an undo, an erasing, a page seen for the first time after its paper), the pixels
+    /// last shown for the same slot stand in. Drawing a dense page itself meanwhile held the render thread 50 to 170 ms
+    /// (after each undo, and for the page strip after every stroke), with everything else on screen stopped; this way
+    /// the change shows as late as it did and nothing else waits.</param>
+    /// <param name="heavy">A page with much on it: with nothing to stand in, it shows as bare paper until its pixels
+    /// come, as a PDF reader's pages do, rather than being drawn itself (half a second, in a notebook's opening).</param>
+    public void Draw(SKCanvas canvas, SKPicture picture, SKMatrix place, (SKPicture Old, SKPicture Added)? before = null, bool exact = false,
+        object? slot = null, bool heavy = false)
     {
         if (before is { } earlier) _before[picture] = earlier;
         SKMatrix total = canvas.TotalMatrix.PreConcat(place);
@@ -140,10 +151,24 @@ public sealed class PageRaster
         }
         if (entry.Image is null)
         {
-            if (!DrawFromBefore(canvas, picture, place, key, 0)) DrawPicture(canvas, picture, place);
+            if (DrawFromBefore(canvas, picture, place, key, 0) || DrawShown(canvas, slot, total)) return;
+            if (!heavy && picture.ApproximateOperationCount <= ExactMost) DrawPicture(canvas, picture, place);
+            else
+            {
+                canvas.Save();
+                canvas.Concat(place);
+                canvas.DrawRect(picture.CullRect, Paper);
+                canvas.Restore();
+            }
             return;
         }
         _before.Remove(picture);
+        if (slot is not null)
+        {
+            // The pixels that stood in for this picture's have no use now.
+            if (_shown.TryGetValue(slot, out SKPicture? last) && !ReferenceEquals(last, picture) && _entries.Remove(last, out Entry? old)) Let(old);
+            _shown[slot] = picture;
+        }
         if (entry.ImageKey.Near(key))
         {
             canvas.Save();
@@ -196,6 +221,32 @@ public sealed class PageRaster
         return true;
     }
 
+    /// <summary>
+    /// Draws the pixels last shown for a slot (kept in use meanwhile), stretched to this frame's zoom when they were
+    /// made for another. False when the slot has shown none.
+    /// </summary>
+    bool DrawShown(SKCanvas canvas, object? slot, SKMatrix total)
+    {
+        if (slot is null || !_shown.TryGetValue(slot, out SKPicture? last) || !_entries.TryGetValue(last, out Entry? entry) || entry.Image is null) return false;
+        if (!entry.ImageKey.Matrix.TryInvert(out SKMatrix back)) return false;
+        entry.Used = _frame;
+        canvas.Save();
+        if (entry.ImageKey.Near(Key.Of(total)))
+        {
+            canvas.ResetMatrix();
+            canvas.DrawImage(entry.Image, MathF.Round(total.TransX + entry.Origin.X), MathF.Round(total.TransY + entry.Origin.Y));
+        }
+        else
+        {
+            canvas.SetMatrix(total.PreConcat(back).PreConcat(SKMatrix.CreateTranslation(entry.Origin.X, entry.Origin.Y)));
+            canvas.DrawImage(entry.Image, 0, 0, new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.None));
+        }
+        canvas.Restore();
+        return true;
+    }
+
+    static readonly SKPaint Paper = new() { Color = SKColors.White };
+
     bool _asking;
 
     /// <summary>A frame once the zoom has held still, to paint the pages sharp at it (nothing else may ask for one).</summary>
@@ -213,6 +264,16 @@ public sealed class PageRaster
     /// <summary>A frame ends: pages long out of view, past what is kept for scrolling back, let their pixels go.</summary>
     public void End()
     {
+        // Most frames every kept page was drawn and there is nothing to let go: found out without making the lists
+        // below, which were made (and thrown away) two hundred times a second while a page scrolled.
+        bool unused = false;
+        foreach (Entry entry in _entries.Values)
+            if (entry.Used != _frame)
+            {
+                unused = true;
+                break;
+            }
+        if (!unused && _before.Count == 0) return;
         long kept = 0;
         foreach (var (picture, entry) in _entries.Where(pair => pair.Value.Used != _frame).OrderByDescending(pair => pair.Value.Used).ToList())
         {
@@ -225,6 +286,8 @@ public sealed class PageRaster
         // Steps back to pictures no longer kept can't be drawn from.
         foreach (SKPicture gone in _before.Where(pair => !_entries.ContainsKey(pair.Key) && !_entries.ContainsKey(pair.Value.Old)).Select(pair => pair.Key).ToList())
             _before.Remove(gone);
+        foreach (object gone in _shown.Where(pair => !_entries.ContainsKey(pair.Value)).Select(pair => pair.Key).ToList())
+            _shown.Remove(gone);
     }
 
     /// <summary>

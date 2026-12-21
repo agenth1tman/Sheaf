@@ -129,11 +129,39 @@ public abstract class Sheet : UserControl
         {
             _frost.Source = null;
             if (Behind is { } behind) TakeFrost(behind, ++_opened);
+            if (!IsVisible) Still(true);
             _drag = 0;
             if (!IsVisible) _shown.Jump(0);
         }
         IsVisible = true;
+        Moving(true);
         _shown.Target = 1;
+    }
+
+    // While a sheet moves, every frame draws the whole window again: the dim and the frost cover all of it. Drawn
+    // afresh each time (Home's covers and words under the frost, the card's words through a clip, at a new size each
+    // frame) that took 14 to 17 ms a frame at 1,400 by 900, three frames of a 200 Hz screen. So the screen behind is
+    // kept as one picture for as long as any sheet is up, and the card as one picture while it moves: a frame is then
+    // four pictures laid over each other. Still again, the card is drawn as itself, sharp.
+
+    static int _sheetsUp;
+    static readonly Avalonia.Media.BitmapCache BehindPicture = new();
+    bool _still;
+
+    void Still(bool on)
+    {
+        if (_still == on) return;
+        _still = on;
+        _sheetsUp += on ? 1 : -1;
+        if (Behind is { } behind) behind.CacheMode = _sheetsUp > 0 ? BehindPicture : null;
+    }
+
+    readonly Avalonia.Media.BitmapCache _cardPicture = new();
+
+    void Moving(bool on)
+    {
+        if (on == Card.CacheMode is not null) return;
+        Card.CacheMode = on ? _cardPicture : null;
     }
 
     // The frost is taken by the compositor and blurred on a worker, so it comes a frame or two after the card starts
@@ -160,6 +188,7 @@ public abstract class Sheet : UserControl
         if (!IsVisible || _closing) return;
         _closing = true;
         IsHitTestVisible = false;
+        Moving(true);
         _shown.Target = 0;
         if (Motion.Reduced) Finish();
     }
@@ -188,12 +217,16 @@ public abstract class Sheet : UserControl
             _move.Y = (1 - value) * 18;
         }
         if (_closing && value <= 0.001) Finish();
+        // Settled open (the spring ends exactly on 1): the card is drawn as itself again.
+        else if (!_closing && !_dragging && value == 1 && _drag == 0) Moving(false);
     }
 
     void Finish()
     {
         _closing = false;
         IsVisible = false;
+        Moving(false);
+        Still(false);
         _frost.Source = null;
         _drag = 0;
         Closed?.Invoke(this, EventArgs.Empty);
@@ -211,6 +244,7 @@ public abstract class Sheet : UserControl
         _dragStart = e.GetPosition(this).Y - _drag;
         _speed.Clear();
         _speed.Add(e.Timestamp / 1000.0, _drag);
+        Moving(true);
         _shown.Catch();
         e.Pointer.Capture(Card);
         e.Handled = true;

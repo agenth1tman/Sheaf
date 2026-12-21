@@ -15,6 +15,11 @@ namespace Sheaf.UI.Editor;
 /// preview, its three widths, colour, opacity and feel (how much it thins when fast, how long its ends taper, how much
 /// pressure matters), and More Brushes for the library. Changes go out as they are made; the panel updates in place,
 /// so a slider being dragged is never rebuilt under the finger.
+/// <para>
+/// On a phone it is laid out for a thumb (<see cref="Fit"/>): the pen kinds in a row that scrolls sideways with names
+/// that can be read, More Brushes as a row of its own across the sheet, every slider, width and colour a full
+/// finger's target, and a button to close it.
+/// </para>
 /// </summary>
 public sealed class PenSettings : UserControl
 {
@@ -28,6 +33,15 @@ public sealed class PenSettings : UserControl
     const double PreviewWidth = Widest - 24, PreviewHeight = 66;
     readonly Image _preview = new() { Height = PreviewHeight, Width = PreviewWidth, Stretch = Stretch.Uniform };
     readonly StackPanel _kinds = new() { Orientation = Orientation.Horizontal, Spacing = 2 };
+    // The kinds scroll sideways where six don't fit at a size a finger can hit.
+    readonly ScrollViewer _kindsRow = new()
+    {
+        HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden,
+        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
+    };
+    readonly Button _more, _moreRow, _close;
+    readonly CapsuleSlider[] _sliders;
+    bool _phone;
     readonly StackPanel _widths = new() { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
     readonly TextBlock _widthText = Label(""), _opacityText = Label(""), _speedText = Label(""), _taperText = Label(""), _pressureText = Label(""),
         _streamlineText = Label("");
@@ -42,8 +56,33 @@ public sealed class PenSettings : UserControl
 
     public PenSettings()
     {
-        var more = new Button { Classes = { "segment", "chosen" }, Content = "More Brushes", VerticalAlignment = VerticalAlignment.Center };
+        var more = _more = new Button { Classes = { "segment", "chosen" }, Content = "More Brushes", VerticalAlignment = VerticalAlignment.Center };
         more.Click += (_, _) => LibraryRequested?.Invoke(this, EventArgs.Empty);
+        // A phone's More Brushes: a row across the sheet, said in full, with the arrow rows that lead on have.
+        _moreRow = new Button
+        {
+            Classes = { "segment", "chosen" },
+            IsVisible = false,
+            MinHeight = 48,
+            CornerRadius = new CornerRadius(16),
+            Padding = new Thickness(16, 0),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Content = new DockPanel
+            {
+                Children =
+                {
+                    new Icon { Shape = "chevron-right", Width = 18, Height = 18, [DockPanel.DockProperty] = Dock.Right, VerticalAlignment = VerticalAlignment.Center },
+                    new TextBlock { Text = "More Brushes", VerticalAlignment = VerticalAlignment.Center },
+                },
+            },
+        };
+        Avalonia.Automation.AutomationProperties.SetName(_moreRow, "More Brushes");
+        _moreRow.Click += (_, _) => LibraryRequested?.Invoke(this, EventArgs.Empty);
+        _close = new Button { Classes = { "tool" }, IsVisible = false, Content = new Icon { Shape = "close", Width = 18, Height = 18, Foreground = Brushes.Gray }, VerticalAlignment = VerticalAlignment.Center };
+        Avalonia.Automation.AutomationProperties.SetName(_close, "Close Pen Settings");
+        _close.Click += (_, _) => CloseRequested?.Invoke(this, EventArgs.Empty);
+        DockPanel.SetDock(_close, Dock.Right);
         var studio = new Button { Classes = { "tool" }, Content = new Icon { Shape = "sliders", Width = 18, Height = 18, Foreground = Brushes.Gray }, VerticalAlignment = VerticalAlignment.Center };
         ToolTip.SetTip(studio, "Brush Studio: every setting of this brush");
         Avalonia.Automation.AutomationProperties.SetName(studio, "Brush Studio");
@@ -52,8 +91,10 @@ public sealed class PenSettings : UserControl
         DockPanel.SetDock(more, Dock.Right);
         DockPanel.SetDock(studio, Dock.Right);
         head.Children.Add(_title);
+        head.Children.Add(_close);
         head.Children.Add(more);
         head.Children.Add(studio);
+        _kindsRow.Content = _kinds;
 
         Content = _body = new StackPanel
         {
@@ -63,7 +104,8 @@ public sealed class PenSettings : UserControl
             {
                 head,
                 new Border { Background = Brushes.White, CornerRadius = new CornerRadius(14), Padding = new Thickness(12, 2), Height = 70, Child = _preview },
-                _kinds,
+                _moreRow,
+                _kindsRow,
                 Row("Width", _widthText),
                 new DockPanel { Children = { _widths, _width } },
                 Row("Colour", null),
@@ -95,7 +137,8 @@ public sealed class PenSettings : UserControl
             _previewing.Stop();
             if (_pen is not null) Preview(_pen);
         };
-        foreach (CapsuleSlider slider in new[] { _width, _opacity, _speed, _taper, _pressure, _streamline }) slider.MinHeight = 30;
+        _sliders = [_width, _opacity, _speed, _taper, _pressure, _streamline];
+        foreach (CapsuleSlider slider in _sliders) slider.MinHeight = 30;
         _picker.Changed += (_, colour) => Change(pen => pen with { Color = colour.ToArgb() });
         _picker.Finished += (_, colour) =>
         {
@@ -128,6 +171,9 @@ public sealed class PenSettings : UserControl
 
     /// <summary>Brush Studio was pressed: open every setting of the pen's brush.</summary>
     public event EventHandler? StudioRequested;
+
+    /// <summary>A phone's close button was pressed.</summary>
+    public event EventHandler? CloseRequested;
 
     static TextBlock Label(string text) => new() { Text = text, Classes = { "caps" }, VerticalAlignment = VerticalAlignment.Center };
 
@@ -232,15 +278,32 @@ public sealed class PenSettings : UserControl
     /// Fits the panel to the room inside its popover: as wide as it is meant to be where there's room, narrower on a
     /// small phone or a narrow window (it was always 352 DIPs, and ran off the screen there).
     /// </summary>
-    public void Fit(double room)
+    /// <param name="phone">Laid out for a thumb: a sheet as wide as the screen, with a finger's targets.</param>
+    public void Fit(double room, bool phone = false)
     {
-        double wide = Math.Clamp(room, 240, Widest);
-        if (Math.Abs(wide - _wide) < 0.5) return;
+        double wide = phone ? Math.Max(240, room) : Math.Clamp(room, 240, Widest);
+        if (Math.Abs(wide - _wide) < 0.5 && phone == _phone) return;
         _wide = wide;
+        _phone = phone;
         _body.Width = wide;
-        _preview.Width = wide - 24;
-        _preview.Height = PreviewHeight * (wide - 24) / PreviewWidth;
-        if (_pen is not null) BuildKinds(KeptPens.BrushOf(_pen).BasedOn, _pen);
+        _body.Spacing = phone ? 12 : 10;
+        _preview.Width = Math.Min(wide - 24, PreviewWidth * 1.3);
+        _preview.Height = PreviewHeight * _preview.Width / PreviewWidth;
+        _more.IsVisible = !phone;
+        _moreRow.IsVisible = _close.IsVisible = phone;
+        foreach (CapsuleSlider slider in _sliders) slider.MinHeight = phone ? 44 : 30;
+        if (_pen is null) return;
+        BuildKinds(KeptPens.BrushOf(_pen).BasedOn, _pen);
+        BuildWidths(_pen);
+        BuildColours(_pen.Color);
+    }
+
+    /// <summary>A finger's target on a phone, the pointer's elsewhere.</summary>
+    void Size(Button button, double pointer, double finger)
+    {
+        double size = _phone ? finger : pointer;
+        button.Width = button.Height = button.MinWidth = button.MinHeight = size;
+        button.CornerRadius = new CornerRadius(size / 2);
     }
 
     /// <summary>Shows a pen: built the first time, updated in place after.</summary>
@@ -278,15 +341,16 @@ public sealed class PenSettings : UserControl
             var button = new Button
             {
                 Classes = { "segment" },
-                Width = (_wide - 10) / Kinds.Length,
-                Padding = new Thickness(0, 4),
+                // On a phone each kind is wide enough for its name at a size that can be read; the row scrolls.
+                Width = _phone ? Math.Max(76, (_wide - 10) / Kinds.Length) : (_wide - 10) / Kinds.Length,
+                Padding = new Thickness(0, _phone ? 8 : 4),
                 Content = new StackPanel
                 {
-                    Spacing = 2,
+                    Spacing = _phone ? 4 : 2,
                     Children =
                     {
                         new PenIcon { Art = PenArt.ArtOf(id), Ink = Palettes.ToColor(pen.Color), Width = 18, Height = 44, HorizontalAlignment = HorizontalAlignment.Center },
-                        new TextBlock { Text = brush.Name.Replace(" Pen", ""), FontSize = 10, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis },
+                        new TextBlock { Text = brush.Name.Replace(" Pen", ""), FontSize = _phone ? 12 : 10, HorizontalAlignment = HorizontalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis },
                     },
                 },
             };
@@ -295,6 +359,8 @@ public sealed class PenSettings : UserControl
             Avalonia.Automation.AutomationProperties.SetName(button, brush.Name);
             button.Click += (_, _) => Change(p => KeptPens.WithBrush(p, brush));
             _kinds.Children.Add(button);
+            // The pen's own kind is in sight when the row scrolls.
+            if (id == current && _phone) Avalonia.Threading.Dispatcher.UIThread.Post(button.BringIntoView, Avalonia.Threading.DispatcherPriority.Loaded);
         }
     }
 
@@ -308,6 +374,7 @@ public sealed class PenSettings : UserControl
             double size = new[] { 4.0, 7, 11 }[i];
             var dot = new Button { Classes = { "dot" }, Content = new Ellipse { Width = size, Height = size, Fill = new SolidColorBrush(Palettes.ToColor(pen.Color)) } };
             dot.Classes.Set("chosen", KeptPens.ChoiceOf(pen) == i);
+            Size(dot, 30, 44);
             string name = $"Width {i + 1}: {widths[i]:0.##} pt";
             ToolTip.SetTip(dot, name);
             Avalonia.Automation.AutomationProperties.SetName(dot, name);
@@ -324,6 +391,7 @@ public sealed class PenSettings : UserControl
         {
             int argb = Shared.Design.Theme.InkColors[i].ToArgb();
             var swatch = new Button { Classes = { "swatch" }, Background = new SolidColorBrush(Palettes.ToColor(argb)) };
+            Size(swatch, 28, 40);
             swatch.Classes.Set("chosen", (argb & 0xFFFFFF) == (current & 0xFFFFFF));
             ToolTip.SetTip(swatch, names[i]);
             Avalonia.Automation.AutomationProperties.SetName(swatch, names[i]);
@@ -335,6 +403,7 @@ public sealed class PenSettings : UserControl
         {
             int argb = kept.ToArgb();
             var swatch = new Button { Classes = { "swatch" }, Background = new SolidColorBrush(Palettes.ToColor(argb)) };
+            Size(swatch, 28, 40);
             swatch.Classes.Set("chosen", (argb & 0xFFFFFF) == (current & 0xFFFFFF));
             string name = $"Colour #{argb & 0xFFFFFF:X6}";
             ToolTip.SetTip(swatch, name);
@@ -343,6 +412,7 @@ public sealed class PenSettings : UserControl
             _colours.Children.Add(swatch);
         }
         var more = new Button { Classes = { "swatch", "more" }, Content = new Icon { Shape = "plus", Width = 14, Height = 14, Foreground = Brushes.Gray } };
+        Size(more, 28, 40);
         ToolTip.SetTip(more, "Any Colour");
         Avalonia.Automation.AutomationProperties.SetName(more, "Any Colour");
         more.Click += (_, _) =>
